@@ -16,14 +16,22 @@ import {
   MapPin,
   RefreshCw,
   Settings,
-  ShieldCheck,
   Table,
   UserPlus,
   X,
 } from 'lucide-react';
 import { ClientRecord } from './types/client';
 import { fetchClients, fetchStaffFromGas, saveStaffToGas } from './services/api';
-import { exportClientsToCsv } from './utils/helpers';
+import {
+  canStaffEditClient,
+  exportClientsToCsv,
+  getStaffInitials,
+  getStoredBrandLogo,
+  getStoredStaffAvatars,
+  recordLocalClientOwnership,
+  saveStoredBrandLogo,
+  saveStoredStaffAvatar,
+} from './utils/helpers';
 import { AppLoginScreen } from './components/AppLoginScreen';
 import { ClientDirectory } from './components/ClientDirectory';
 import { ClientFormModal } from './components/ClientFormModal';
@@ -133,17 +141,56 @@ export default function App() {
   });
   const [isSyncingStaff, setIsSyncingStaff] = useState(false);
   const [staffSyncStatus, setStaffSyncStatus] = useState<string | null>(null);
+  const [brandLogo, setBrandLogo] = useState<string | null>(() => getStoredBrandLogo());
+  const [staffAvatars, setStaffAvatars] = useState<Record<string, string>>(() =>
+    getStoredStaffAvatars()
+  );
 
   const initialAuth = useMemo(() => readInitialAuthState(staffMembers), []);
   const [loggedInStaffId, setLoggedInStaffId] = useState<string>(initialAuth.staffId);
   const [lastStaffId, setLastStaffId] = useState<string>(initialAuth.lastStaffId);
   const [sessionExpiredNotice, setSessionExpiredNotice] = useState<boolean>(initialAuth.expired);
   const lastActivityWriteRef = useRef<number>(Date.now());
+  const viewHistoryRef = useRef<MainView[]>([]);
+  const formBackHandlerRef = useRef<(() => boolean) | null>(null);
+  const lastRootBackRef = useRef<number>(0);
+  const hasPushedSentinelRef = useRef<boolean>(false);
 
   const loggedInStaff = useMemo(
     () => staffMembers.find((s) => s.id === loggedInStaffId) || null,
     [staffMembers, loggedInStaffId]
   );
+
+  const isSuperAdmin = Boolean(loggedInStaff?.roles.masterAdmin);
+
+  const canEditClient = useCallback(
+    (client: ClientRecord) => canStaffEditClient(client, loggedInStaff),
+    [loggedInStaff]
+  );
+
+  const pushBackHistory = useCallback(() => {
+    try {
+      window.history.pushState({ nawasenaApp: true, ts: Date.now() }, '');
+      hasPushedSentinelRef.current = true;
+    } catch {
+      // Abaikan jika browser membatasi history API
+    }
+  }, []);
+
+  const registerFormBackHandler = useCallback((handler: (() => boolean) | null) => {
+    formBackHandlerRef.current = handler;
+  }, []);
+
+  const activeViewRef = useRef<MainView>(activeView);
+  activeViewRef.current = activeView;
+  const isFormModalOpenRef = useRef<boolean>(isFormModalOpen);
+  isFormModalOpenRef.current = isFormModalOpen;
+  const selectedClientRef = useRef<ClientRecord | null>(selectedClient);
+  selectedClientRef.current = selectedClient;
+  const deletingCountRef = useRef<number>(deletingClients.length);
+  deletingCountRef.current = deletingClients.length;
+  const isSuperAdminRef = useRef<boolean>(isSuperAdmin);
+  isSuperAdminRef.current = isSuperAdmin;
 
   const clearAuthSession = useCallback((expired = false) => {
     try {
@@ -151,6 +198,8 @@ export default function App() {
     } catch {
       // Abaikan
     }
+    viewHistoryRef.current = [];
+    hasPushedSentinelRef.current = false;
     setLoggedInStaffId('');
     setSessionExpiredNotice(expired);
     setSelectedClient(null);
@@ -159,24 +208,30 @@ export default function App() {
     setIsFormModalOpen(false);
   }, []);
 
-  const handleAppLoginSuccess = useCallback((staff: StaffMember) => {
-    const now = Date.now();
-    lastActivityWriteRef.current = now;
-    try {
-      const session: StoredAuthSession = {
-        staffId: staff.id,
-        loginAt: now,
-        lastSeenAt: now,
-      };
-      localStorage.setItem(AUTH_SESSION_STORAGE_KEY, JSON.stringify(session));
-      localStorage.setItem(AUTH_LAST_STAFF_KEY, staff.id);
-    } catch {
-      // Abaikan
-    }
-    setLastStaffId(staff.id);
-    setSessionExpiredNotice(false);
-    setLoggedInStaffId(staff.id);
-  }, []);
+  const handleAppLoginSuccess = useCallback(
+    (staff: StaffMember) => {
+      const now = Date.now();
+      lastActivityWriteRef.current = now;
+      try {
+        const session: StoredAuthSession = {
+          staffId: staff.id,
+          loginAt: now,
+          lastSeenAt: now,
+        };
+        localStorage.setItem(AUTH_SESSION_STORAGE_KEY, JSON.stringify(session));
+        localStorage.setItem(AUTH_LAST_STAFF_KEY, staff.id);
+      } catch {
+        // Abaikan
+      }
+      viewHistoryRef.current = [];
+      setActiveView('kedatangan');
+      setLastStaffId(staff.id);
+      setSessionExpiredNotice(false);
+      setLoggedInStaffId(staff.id);
+      pushBackHistory();
+    },
+    [pushBackHistory]
+  );
 
   const loadClients = useCallback(async () => {
     setIsLoading(true);
@@ -264,6 +319,92 @@ export default function App() {
       void loadClients();
     }
   }, [loggedInStaff?.id, loadClients]);
+
+  // Pastikan Staf biasa tidak bisa membuka tab khusus Super Admin
+  useEffect(() => {
+    if (
+      loggedInStaff &&
+      !isSuperAdmin &&
+      activeView !== 'kedatangan' &&
+      activeView !== 'pengaturan'
+    ) {
+      setActiveView('kedatangan');
+    }
+  }, [loggedInStaff, isSuperAdmin, activeView]);
+
+  // Tangani tombol Back / gestur geser kembali di HP agar kembali ke bagian sebelumnya
+  useEffect(() => {
+    if (!loggedInStaff) return;
+
+    if (!hasPushedSentinelRef.current) {
+      pushBackHistory();
+    }
+
+    const ensureSentinelOnFirstTouch = () => {
+      if (!hasPushedSentinelRef.current) {
+        pushBackHistory();
+      }
+    };
+
+    const handlePopState = () => {
+      if (deletingCountRef.current > 0) {
+        setDeletingClients([]);
+        pushBackHistory();
+        return;
+      }
+
+      if (isFormModalOpenRef.current) {
+        if (formBackHandlerRef.current) {
+          formBackHandlerRef.current();
+        } else {
+          setIsFormModalOpen(false);
+          setEditingClient(null);
+        }
+        pushBackHistory();
+        return;
+      }
+
+      if (selectedClientRef.current) {
+        setSelectedClient(null);
+        pushBackHistory();
+        return;
+      }
+
+      while (viewHistoryRef.current.length > 0) {
+        const prevView = viewHistoryRef.current.pop();
+        if (!prevView) continue;
+        const allowedForRole =
+          isSuperAdminRef.current || prevView === 'kedatangan' || prevView === 'pengaturan';
+        if (allowedForRole && prevView !== activeViewRef.current) {
+          setActiveView(prevView);
+          pushBackHistory();
+          return;
+        }
+      }
+
+      if (activeViewRef.current !== 'kedatangan') {
+        setActiveView('kedatangan');
+        pushBackHistory();
+        return;
+      }
+
+      const now = Date.now();
+      if (now - lastRootBackRef.current < 2500) {
+        return;
+      }
+      lastRootBackRef.current = now;
+      pushBackHistory();
+      setToastVariant('success');
+      setToastMessage('Tekan Kembali sekali lagi untuk keluar dari aplikasi.');
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    window.addEventListener('pointerdown', ensureSentinelOnFirstTouch, { passive: true });
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+      window.removeEventListener('pointerdown', ensureSentinelOnFirstTouch);
+    };
+  }, [loggedInStaff, pushBackHistory]);
 
   // Pantau keluar aplikasi / tidak aktif selama 30 menit
   useEffect(() => {
@@ -408,26 +549,74 @@ export default function App() {
       });
   };
 
+  const handleSelectView = (nextView: MainView) => {
+    if (nextView === activeView) return;
+    if (!isSuperAdmin && nextView !== 'kedatangan' && nextView !== 'pengaturan') {
+      setToastVariant('warning');
+      setToastMessage('Menu ini hanya dapat diakses oleh Super Admin.');
+      return;
+    }
+    const hist = viewHistoryRef.current;
+    if (hist[hist.length - 1] !== activeView) {
+      hist.push(activeView);
+      if (hist.length > 20) hist.shift();
+    }
+    pushBackHistory();
+    setActiveView(nextView);
+  };
+
   const handleOpenCreateForm = () => {
+    pushBackHistory();
     setEditingClient(null);
     setIsFormModalOpen(true);
   };
 
+  const handleOpenDetailClient = (client: ClientRecord) => {
+    pushBackHistory();
+    setSelectedClient(client);
+  };
+
   const handleEditClient = (client: ClientRecord) => {
+    if (!canEditClient(client)) {
+      setToastVariant('warning');
+      setToastMessage(
+        'Akses terbatas: Staf hanya dapat mengedit data klien yang telah diisi oleh dirinya sendiri.'
+      );
+      return;
+    }
+    pushBackHistory();
     setSelectedClient(null);
     setEditingClient(client);
     setIsFormModalOpen(true);
   };
 
   const handleRequestDeleteClient = (client: ClientRecord) => {
+    if (!isSuperAdmin && !canEditClient(client)) {
+      setToastVariant('warning');
+      setToastMessage(
+        'Akses terbatas: Staf hanya dapat menghapus data klien yang diisi oleh dirinya sendiri atau sesuai staf login.'
+      );
+      return;
+    }
+    pushBackHistory();
     setSelectedClient(null);
     setDeletingClients([client]);
   };
 
   const handleBulkDeleteClients = (targets: ClientRecord[]) => {
-    if (targets.length === 0) return;
+    const allowedTargets = isSuperAdmin
+      ? targets
+      : targets.filter((client) => canEditClient(client));
+    if (allowedTargets.length === 0) {
+      setToastVariant('warning');
+      setToastMessage(
+        'Akses terbatas: Staf hanya dapat menghapus data klien yang diisi oleh dirinya sendiri atau sesuai staf login.'
+      );
+      return;
+    }
+    pushBackHistory();
     setSelectedClient(null);
-    setDeletingClients(targets);
+    setDeletingClients(allowedTargets);
   };
 
   const handleClientsDeleted = async (summaryText: string, deletedList: ClientRecord[]) => {
@@ -455,23 +644,63 @@ export default function App() {
     await loadClients();
   };
 
+  const handleUpdateBrandLogo = (nextLogo: string | null) => {
+    try {
+      saveStoredBrandLogo(nextLogo);
+      setBrandLogo(nextLogo);
+      setToastVariant('success');
+      setToastMessage(
+        nextLogo
+          ? 'Logo yayasan berhasil disimpan dan diperbarui pada aplikasi.'
+          : 'Logo yayasan dikembalikan ke ikon bawaan aplikasi.'
+      );
+    } catch (err) {
+      setToastVariant('warning');
+      setToastMessage(
+        err instanceof Error ? err.message : 'Gagal menyimpan logo yayasan ke browser.'
+      );
+    }
+  };
+
+  const handleUpdateStaffAvatar = (staffId: string, nextAvatar: string | null) => {
+    try {
+      const updated = saveStoredStaffAvatar(staffId, nextAvatar);
+      setStaffAvatars(updated);
+      setToastVariant('success');
+      setToastMessage(
+        nextAvatar
+          ? 'Foto profil pegawai berhasil diperbarui.'
+          : 'Foto profil pegawai berhasil dihapus.'
+      );
+    } catch (err) {
+      setToastVariant('warning');
+      setToastMessage(
+        err instanceof Error ? err.message : 'Gagal menyimpan foto profil pegawai ke browser.'
+      );
+    }
+  };
+
   const staffKonselorNames = useMemo(
     () => staffMembers.filter((s) => s.roles.konselor).map((s) => s.name),
     [staffMembers]
   );
 
-  const navButtons: Array<{
-    id: MainView;
-    label: string;
-    icon: typeof ClipboardList;
-  }> = [
-    { id: 'kedatangan', label: 'Data Klien & Kedatangan', icon: ClipboardList },
-    { id: 'bulanan', label: 'Jumlah Klien per Bulan', icon: BarChart3 },
-    { id: 'asal', label: 'Asal Kedatangan', icon: MapPin },
-    { id: 'spreadsheet', label: 'Tampilan Tabel Spreadsheet', icon: Table },
-    { id: 'impor', label: 'Impor File Spreadsheet', icon: FileSpreadsheet },
-    { id: 'pengaturan', label: 'Pengaturan', icon: Settings },
-  ];
+  const navButtons = useMemo(() => {
+    const allButtons: Array<{
+      id: MainView;
+      label: string;
+      icon: typeof ClipboardList;
+      superAdminOnly?: boolean;
+    }> = [
+      { id: 'kedatangan', label: 'Data Klien & Kedatangan', icon: ClipboardList },
+      { id: 'bulanan', label: 'Jumlah Klien per Bulan', icon: BarChart3, superAdminOnly: true },
+      { id: 'asal', label: 'Asal Kedatangan', icon: MapPin, superAdminOnly: true },
+      { id: 'spreadsheet', label: 'Tampilan Tabel Spreadsheet', icon: Table, superAdminOnly: true },
+      { id: 'impor', label: 'Impor File Spreadsheet', icon: FileSpreadsheet, superAdminOnly: true },
+      { id: 'pengaturan', label: 'Pengaturan', icon: Settings },
+    ];
+    return allButtons.filter((btn) => isSuperAdmin || !btn.superAdminOnly);
+  }, [isSuperAdmin]);
 
   if (!loggedInStaff) {
     return (
@@ -480,10 +709,14 @@ export default function App() {
         isSyncingStaff={isSyncingStaff}
         defaultStaffId={lastStaffId}
         sessionExpiredNotice={sessionExpiredNotice}
+        brandLogo={brandLogo}
+        staffAvatars={staffAvatars}
         onLoginSuccess={handleAppLoginSuccess}
       />
     );
   }
+
+  const loggedInStaffAvatar = staffAvatars[loggedInStaff.id];
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-800 font-sans antialiased selection:bg-nawasena-100 selection:text-nawasena-900">
@@ -523,9 +756,19 @@ export default function App() {
           <div className="flex flex-col sm:flex-row justify-between items-center py-4 gap-4">
             {/* Brand / Logo */}
             <div className="flex items-center gap-3 w-full sm:w-auto">
-              <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-nawasena-600 to-emerald-700 flex items-center justify-center text-white shadow-md shrink-0">
-                <HeartHandshake className="w-6 h-6" />
-              </div>
+              {brandLogo ? (
+                <div className="w-11 h-11 rounded-xl bg-white border border-slate-200 p-1 flex items-center justify-center shadow-sm shrink-0 overflow-hidden">
+                  <img
+                    src={brandLogo}
+                    alt="Logo Yayasan Rehabilitasi Nawasena Arsa Indonesia"
+                    className="w-full h-full object-contain"
+                  />
+                </div>
+              ) : (
+                <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-nawasena-600 to-emerald-700 flex items-center justify-center text-white shadow-md shrink-0">
+                  <HeartHandshake className="w-6 h-6" />
+                </div>
+              )}
               <div className="min-w-0">
                 <h1 className="text-lg sm:text-xl font-bold text-slate-900 leading-tight truncate">
                   Yayasan Rehabilitasi Nawasena Arsa Indonesia
@@ -538,10 +781,36 @@ export default function App() {
 
             {/* Action Buttons */}
             <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
-              <div className="inline-flex items-center gap-2 px-3 py-2 text-xs bg-slate-100 border border-slate-200 rounded-xl text-slate-700">
-                <ShieldCheck className="w-3.5 h-3.5 text-nawasena-600 shrink-0" />
-                <span className="font-semibold text-slate-900 truncate max-w-[120px]">
-                  {loggedInStaff.name}
+              <div className="inline-flex items-center gap-2 px-2.5 py-1.5 text-xs bg-slate-100 border border-slate-200 rounded-xl text-slate-700">
+                <button
+                  type="button"
+                  onClick={() => handleSelectView('pengaturan')}
+                  title="Buka Pengaturan untuk mengubah foto profil Anda"
+                  className="inline-flex items-center gap-2 hover:opacity-85 transition text-left"
+                >
+                  {loggedInStaffAvatar ? (
+                    <img
+                      src={loggedInStaffAvatar}
+                      alt={`Foto profil ${loggedInStaff.name}`}
+                      className="w-6 h-6 rounded-full object-cover border border-white shadow-sm shrink-0"
+                    />
+                  ) : (
+                    <span className="w-6 h-6 rounded-full bg-nawasena-600 text-white text-[10px] font-bold flex items-center justify-center shrink-0">
+                      {getStaffInitials(loggedInStaff.name)}
+                    </span>
+                  )}
+                  <span className="font-semibold text-slate-900 truncate max-w-[120px]">
+                    {loggedInStaff.name}
+                  </span>
+                </button>
+                <span
+                  className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-md ${
+                    isSuperAdmin
+                      ? 'bg-nawasena-100 text-nawasena-800'
+                      : 'bg-slate-200 text-slate-700'
+                  }`}
+                >
+                  {isSuperAdmin ? 'Super Admin' : 'Staf'}
                 </span>
                 <button
                   type="button"
@@ -566,15 +835,17 @@ export default function App() {
                 <span className="hidden sm:inline">Muat Ulang</span>
               </button>
 
-              <button
-                type="button"
-                onClick={() => exportClientsToCsv(clients)}
-                disabled={clients.length === 0 || isLoading}
-                className="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-xl hover:bg-slate-50 transition shadow-sm disabled:opacity-40 whitespace-nowrap shrink-0"
-              >
-                <Download className="w-4 h-4 text-slate-500" />
-                <span className="hidden md:inline">Unduh Excel (CSV)</span>
-              </button>
+              {isSuperAdmin && (
+                <button
+                  type="button"
+                  onClick={() => exportClientsToCsv(clients)}
+                  disabled={clients.length === 0 || isLoading}
+                  className="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-xl hover:bg-slate-50 transition shadow-sm disabled:opacity-40 whitespace-nowrap shrink-0"
+                >
+                  <Download className="w-4 h-4 text-slate-500" />
+                  <span className="hidden md:inline">Unduh Excel (CSV)</span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -601,7 +872,7 @@ export default function App() {
                 <button
                   key={btn.id}
                   type="button"
-                  onClick={() => setActiveView(btn.id)}
+                  onClick={() => handleSelectView(btn.id)}
                   className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm rounded-xl transition whitespace-nowrap ${
                     isActive
                       ? 'font-semibold bg-nawasena-600 text-white shadow-sm'
@@ -636,8 +907,10 @@ export default function App() {
               clients={clients}
               isLoading={isLoading}
               error={error}
+              isSuperAdmin={isSuperAdmin}
+              canEditClient={canEditClient}
               onRetry={() => void loadClients()}
-              onSelectClient={(c) => setSelectedClient(c)}
+              onSelectClient={handleOpenDetailClient}
               onEditClient={handleEditClient}
               onDeleteClient={handleRequestDeleteClient}
               onBulkDeleteClients={handleBulkDeleteClients}
@@ -645,16 +918,18 @@ export default function App() {
               onOpenForm={handleOpenCreateForm}
             />
 
-            <TarikDataSection
-              clients={clients}
-              isLoading={isLoading}
-              onNotify={(msg) => setToastMessage(msg)}
-            />
+            {isSuperAdmin && (
+              <TarikDataSection
+                clients={clients}
+                isLoading={isLoading}
+                onNotify={(msg) => setToastMessage(msg)}
+              />
+            )}
           </div>
         )}
 
-        {/* View 2: Jumlah Klien per Bulan */}
-        {activeView === 'bulanan' && (
+        {/* View 2: Jumlah Klien per Bulan (Khusus Super Admin) */}
+        {activeView === 'bulanan' && isSuperAdmin && (
           <MonthlySummaryView
             clients={clients}
             staffKonselorNames={staffKonselorNames}
@@ -662,22 +937,22 @@ export default function App() {
           />
         )}
 
-        {/* View 3: Asal Kedatangan */}
-        {activeView === 'asal' && (
+        {/* View 3: Asal Kedatangan (Khusus Super Admin) */}
+        {activeView === 'asal' && isSuperAdmin && (
           <AsalKedatanganView
             clients={clients}
             isLoading={isLoading}
-            onSelectClient={(c) => setSelectedClient(c)}
+            onSelectClient={handleOpenDetailClient}
           />
         )}
 
-        {/* View 4: Tampilan Tabel Spreadsheet */}
-        {activeView === 'spreadsheet' && (
+        {/* View 4: Tampilan Tabel Spreadsheet (Khusus Super Admin) */}
+        {activeView === 'spreadsheet' && isSuperAdmin && (
           <FullSpreadsheetView
             clients={clients}
             isLoading={isLoading}
             onRefresh={() => void loadClients()}
-            onSelectClient={(c) => setSelectedClient(c)}
+            onSelectClient={handleOpenDetailClient}
             onEditClient={handleEditClient}
             onDeleteClient={handleRequestDeleteClient}
             onBulkDeleteClients={handleBulkDeleteClients}
@@ -685,8 +960,8 @@ export default function App() {
           />
         )}
 
-        {/* View 5: Impor File Spreadsheet */}
-        {activeView === 'impor' && (
+        {/* View 5: Impor File Spreadsheet (Khusus Super Admin) */}
+        {activeView === 'impor' && isSuperAdmin && (
           <SpreadsheetImportView
             existingClients={clients}
             onImportComplete={(summaryText) => {
@@ -704,6 +979,10 @@ export default function App() {
             loggedInStaff={loggedInStaff}
             isSyncingStaff={isSyncingStaff}
             staffSyncStatus={staffSyncStatus}
+            brandLogo={brandLogo}
+            onUpdateBrandLogo={handleUpdateBrandLogo}
+            staffAvatars={staffAvatars}
+            onUpdateStaffAvatar={handleUpdateStaffAvatar}
             onSaveStaff={handleSaveStaff}
             onSyncStaffNow={() => void pushStaffNowToServer()}
             onLogoutApp={() => clearAuthSession(false)}
@@ -722,6 +1001,10 @@ export default function App() {
         editingClient={editingClient}
         existingClients={clients}
         staffMembers={staffMembers}
+        loggedInStaff={loggedInStaff}
+        onRegisterBackHandler={registerFormBackHandler}
+        onPushBackHistory={pushBackHistory}
+        onRecordCreatedByMe={(info) => recordLocalClientOwnership(loggedInStaff, info)}
         onClose={() => {
           setIsFormModalOpen(false);
           setEditingClient(null);
@@ -732,11 +1015,19 @@ export default function App() {
         }
       />
 
-      {/* Modal 2: Detail Lengkap 54 Kolom */}
+      {/* Modal 2: Detail Lengkap Kolom */}
       <ClientDetailModal
         client={selectedClient}
-        onEditClient={handleEditClient}
-        onDeleteClient={handleRequestDeleteClient}
+        onEditClient={
+          selectedClient && (isSuperAdmin || canEditClient(selectedClient))
+            ? handleEditClient
+            : undefined
+        }
+        onDeleteClient={
+          selectedClient && (isSuperAdmin || canEditClient(selectedClient))
+            ? handleRequestDeleteClient
+            : undefined
+        }
         onClose={() => setSelectedClient(null)}
       />
 

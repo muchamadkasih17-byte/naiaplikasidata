@@ -73,6 +73,8 @@ export interface ClientRecord {
   'FOTO KEPULANGAN': string;
   'FOTO'?: string;
   _rowNumber?: number;
+  _createdById?: string;
+  _createdByName?: string;
 
   [key: string]: string | number | PhotoUploadItem[] | undefined;
 }
@@ -131,6 +133,8 @@ export interface ClientPostPayload extends ClientRecord {
   folderId?: string;
   driveFolderId?: string;
   photos?: PhotoUploadItem[];
+  createdById?: string;
+  createdByName?: string;
 }
 
 export interface ColumnDefinition {
@@ -151,7 +155,7 @@ export const SECTION_METADATA: Array<{
     id: 1,
     title: 'Registrasi & Layanan',
     shortTitle: 'Registrasi',
-    description: 'Nomor urut, rekam medis otomatis, tanggal kedatangan, sumber pasien, dan layanan.',
+    description: 'Nomor urut, rekam medis otomatis, tanggal kedatangan, sumber klien, dan layanan.',
   },
   {
     id: 2,
@@ -187,7 +191,7 @@ export const ALL_55_COLUMNS: ColumnDefinition[] = [
   { key: 'L/P', label: 'L/P', section: 1 },
   { key: 'TANGGAL KEDATANGAN', label: 'TANGGAL KEDATANGAN', section: 1, isDate: true },
   { key: 'BULAN', label: 'BULAN', section: 1 },
-  { key: 'SUMBER PASIEN', label: 'SUMBER PASIEN', section: 1 },
+  { key: 'SUMBER PASIEN', label: 'SUMBER KLIEN', section: 1 },
   { key: 'SUMBER BIAYA', label: 'SUMBER BIAYA', section: 1 },
   { key: 'TAT / TAT MEDIS', label: 'TAT / TAT MEDIS', section: 1 },
   { key: 'NOMOR REKOM', label: 'NOMOR REKOM', section: 1 },

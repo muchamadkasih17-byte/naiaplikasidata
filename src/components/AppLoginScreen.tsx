@@ -10,12 +10,15 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { DEFAULT_STAFF_PASSWORD, StaffMember } from './StaffSettingsView';
+import { getStaffInitials } from '../utils/helpers';
 
 interface AppLoginScreenProps {
   staffMembers: StaffMember[];
   isSyncingStaff?: boolean;
   defaultStaffId?: string;
   sessionExpiredNotice?: boolean;
+  brandLogo?: string | null;
+  staffAvatars?: Record<string, string>;
   onLoginSuccess: (staff: StaffMember) => void;
 }
 
@@ -24,6 +27,8 @@ export const AppLoginScreen: React.FC<AppLoginScreenProps> = ({
   isSyncingStaff = false,
   defaultStaffId = '',
   sessionExpiredNotice = false,
+  brandLogo = null,
+  staffAvatars = {},
   onLoginSuccess,
 }) => {
   const [selectedStaffId, setSelectedStaffId] = useState<string>(() => {
@@ -48,6 +53,9 @@ export const AppLoginScreen: React.FC<AppLoginScreenProps> = ({
       setSelectedStaffId(fallback.id);
     }
   }, [staffMembers, selectedStaffId, defaultStaffId]);
+
+  const selectedStaff = staffMembers.find((s) => s.id === selectedStaffId) || null;
+  const selectedStaffAvatar = selectedStaff ? staffAvatars[selectedStaff.id] : undefined;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -75,9 +83,19 @@ export const AppLoginScreen: React.FC<AppLoginScreenProps> = ({
         {/* Header Brand */}
         <div className="px-6 py-6 bg-gradient-to-r from-nawasena-700 to-emerald-700 text-white">
           <div className="flex items-center gap-3.5">
-            <div className="w-12 h-12 rounded-xl bg-white/15 flex items-center justify-center shrink-0 shadow-inner">
-              <HeartHandshake className="w-6 h-6 text-white" />
-            </div>
+            {brandLogo ? (
+              <div className="w-12 h-12 rounded-xl bg-white p-1 flex items-center justify-center shrink-0 shadow-inner overflow-hidden">
+                <img
+                  src={brandLogo}
+                  alt="Logo Yayasan Rehabilitasi Nawasena Arsa Indonesia"
+                  className="w-full h-full object-contain"
+                />
+              </div>
+            ) : (
+              <div className="w-12 h-12 rounded-xl bg-white/15 flex items-center justify-center shrink-0 shadow-inner">
+                <HeartHandshake className="w-6 h-6 text-white" />
+              </div>
+            )}
             <div className="min-w-0">
               <h1 className="text-base font-bold leading-snug">
                 Yayasan Rehabilitasi Nawasena Arsa Indonesia
@@ -90,10 +108,22 @@ export const AppLoginScreen: React.FC<AppLoginScreenProps> = ({
         </div>
 
         <div className="p-6 space-y-5">
-          <div className="flex items-start gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-nawasena-50 text-nawasena-700 flex items-center justify-center shrink-0">
-              <Lock className="w-4 h-4" />
-            </div>
+          <div className="flex items-center gap-3">
+            {selectedStaffAvatar ? (
+              <img
+                src={selectedStaffAvatar}
+                alt={`Foto profil ${selectedStaff?.name || 'pegawai'}`}
+                className="w-11 h-11 rounded-full object-cover border border-slate-200 shadow-sm shrink-0"
+              />
+            ) : selectedStaff ? (
+              <div className="w-11 h-11 rounded-full bg-nawasena-100 text-nawasena-800 border border-nawasena-200 flex items-center justify-center text-xs font-bold shrink-0">
+                {getStaffInitials(selectedStaff.name)}
+              </div>
+            ) : (
+              <div className="w-11 h-11 rounded-full bg-nawasena-50 text-nawasena-700 flex items-center justify-center shrink-0">
+                <Lock className="w-4 h-4" />
+              </div>
+            )}
             <div>
               <h2 className="text-sm font-bold text-slate-900">Masuk ke Aplikasi</h2>
               <p className="text-xs text-slate-500">

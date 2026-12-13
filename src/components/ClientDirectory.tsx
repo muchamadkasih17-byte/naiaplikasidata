@@ -42,6 +42,8 @@ interface ClientDirectoryProps {
   clients: ClientRecord[];
   isLoading: boolean;
   error: string | null;
+  isSuperAdmin: boolean;
+  canEditClient: (client: ClientRecord) => boolean;
   onRetry: () => void;
   onSelectClient: (client: ClientRecord) => void;
   onEditClient: (client: ClientRecord) => void;
@@ -55,6 +57,8 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
   clients,
   isLoading,
   error,
+  isSuperAdmin,
+  canEditClient,
   onRetry,
   onSelectClient,
   onEditClient,
@@ -71,18 +75,21 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
   const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
   const [selectedSet, setSelectedSet] = useState<Set<ClientRecord>>(() => new Set());
 
-  // Bersihkan pilihan yang sudah tidak ada saat data clients diperbarui
+
+  // Bersihkan pilihan yang sudah tidak ada atau tidak dapat dikelola saat data/peran berubah
   useEffect(() => {
     setSelectedSet((prev) => {
       if (prev.size === 0) return prev;
       const clientSet = new Set(clients);
       const next = new Set<ClientRecord>();
       prev.forEach((c) => {
-        if (clientSet.has(c)) next.add(c);
+        if (clientSet.has(c) && (isSuperAdmin || canEditClient(c))) {
+          next.add(c);
+        }
       });
       return next.size === prev.size ? prev : next;
     });
-  }, [clients]);
+  }, [clients, isSuperAdmin, canEditClient]);
 
   // Hitung statistik keseluruhan dari data aktual API
   const overallStats = useMemo(() => {
@@ -124,17 +131,25 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
       }
 
       if (q) {
-        const nama = String(client['NAMA LENGKAP'] || '').toLowerCase();
         const rm = String(client['NO REKAM MEDIS'] || '').toLowerCase();
-        const nik = String(client['NIK'] || '').toLowerCase();
-        const konselor = String(client['NAMA KONSELOR'] || '').toLowerCase();
+        const tat = String(client['TAT / TAT MEDIS'] || '').toLowerCase();
+        const perawatan = String(client['JENIS PERAWATAN'] || '').toLowerCase();
+        const nama = String(client['NAMA LENGKAP'] || '').toLowerCase();
         const sumber = String(client['SUMBER PASIEN'] || '').toLowerCase();
+        const pj = String(client['PJ PENJEMPUTAN'] || '').toLowerCase();
+        const konselor = String(client['NAMA KONSELOR'] || '').toLowerCase();
+        const asst = String(client['ASST. KONSELOR'] || '').toLowerCase();
+        const nik = String(client['NIK'] || '').toLowerCase();
         if (
-          !nama.includes(q) &&
           !rm.includes(q) &&
-          !nik.includes(q) &&
+          !tat.includes(q) &&
+          !perawatan.includes(q) &&
+          !nama.includes(q) &&
+          !sumber.includes(q) &&
+          !pj.includes(q) &&
           !konselor.includes(q) &&
-          !sumber.includes(q)
+          !asst.includes(q) &&
+          !nik.includes(q)
         ) {
           return false;
         }
@@ -143,6 +158,11 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
       return true;
     });
   }, [clients, statusFilter, searchQuery, selectedBulan, selectedSumber, selectedPerawatan]);
+
+  const selectableFilteredClients = useMemo(
+    () => (isSuperAdmin ? filteredClients : filteredClients.filter((c) => canEditClient(c))),
+    [filteredClients, isSuperAdmin, canEditClient]
+  );
 
   const hasActiveFilter = Boolean(
     statusFilter !== 'ALL' || searchQuery || selectedBulan || selectedSumber || selectedPerawatan
@@ -168,9 +188,11 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
   );
 
   const allFilteredSelected =
-    filteredClients.length > 0 && filteredClients.every((c) => selectedSet.has(c));
+    selectableFilteredClients.length > 0 &&
+    selectableFilteredClients.every((c) => selectedSet.has(c));
 
   const toggleSelectOne = (client: ClientRecord) => {
+    if (!isSuperAdmin && !canEditClient(client)) return;
     setSelectedSet((prev) => {
       const next = new Set(prev);
       if (next.has(client)) {
@@ -183,12 +205,13 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
   };
 
   const toggleSelectAllFiltered = () => {
+    if (selectableFilteredClients.length === 0) return;
     setSelectedSet((prev) => {
       const next = new Set(prev);
       if (allFilteredSelected) {
-        filteredClients.forEach((c) => next.delete(c));
+        selectableFilteredClients.forEach((c) => next.delete(c));
       } else {
-        filteredClients.forEach((c) => next.add(c));
+        selectableFilteredClients.forEach((c) => next.add(c));
       }
       return next;
     });
@@ -280,14 +303,14 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
 
       {/* Search & Filter Toolbar */}
       <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex flex-col lg:flex-row gap-3 justify-between items-stretch lg:items-center">
-        <div className="relative w-full lg:w-96">
+        <div className="relative w-full lg:w-[26rem]">
           <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Cari Nama Lengkap, No. Rekam Medis, NIK..."
-            aria-label="Cari Nama Lengkap, No. Rekam Medis, atau NIK"
+            placeholder="Cari No. RM, TAT, Perawatan, Nama Klien, Sumber Klien, PJ, Konselor, Asst..."
+            aria-label="Cari berdasarkan No. Rekam Medis, TAT / TAT Medis, Jenis Perawatan, Nama Lengkap Klien, Sumber Klien, PJ Penjemputan, Konselor, atau Asisten Konselor"
             className="w-full pl-10 pr-4 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-nawasena-500 focus:border-nawasena-500"
           />
         </div>
@@ -310,10 +333,10 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
           <select
             value={selectedSumber}
             onChange={(e) => setSelectedSumber(e.target.value)}
-            aria-label="Filter Sumber Pasien"
+            aria-label="Filter Sumber Klien"
             className="text-sm border border-slate-300 rounded-xl px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-nawasena-500 flex-1 sm:flex-initial"
           >
-            <option value="">Semua Sumber Pasien</option>
+            <option value="">Semua Sumber Klien</option>
             {sumberOptions.map((s) => (
               <option key={s} value={s}>
                 {s}
@@ -368,14 +391,28 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
               <button
                 type="button"
                 onClick={toggleSelectAllFiltered}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition whitespace-nowrap"
+                disabled={selectableFilteredClients.length === 0}
+                title={
+                  selectableFilteredClients.length === 0
+                    ? 'Belum ada data klien milik Anda pada tampilan ini'
+                    : isSuperAdmin
+                      ? 'Pilih semua data yang ditampilkan'
+                      : 'Pilih beberapa / semua data klien yang Anda isi atau tangani'
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed"
               >
                 {allFilteredSelected ? (
                   <CheckSquare className="w-3.5 h-3.5 text-nawasena-600" />
                 ) : (
                   <Square className="w-3.5 h-3.5 text-slate-500" />
                 )}
-                <span>{allFilteredSelected ? 'Batal Pilih Semua' : 'Pilih Semua'}</span>
+                <span>
+                  {allFilteredSelected
+                    ? 'Batal Pilih'
+                    : isSuperAdmin
+                      ? 'Pilih Beberapa / Semua'
+                      : 'Pilih Beberapa (Data Saya)'}
+                </span>
               </button>
             )}
 
@@ -430,14 +467,16 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={handleExportSelectedCsv}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-emerald-800 bg-white border border-emerald-300 hover:bg-emerald-50 rounded-xl shadow-xs transition whitespace-nowrap"
-              >
-                <Download className="w-3.5 h-3.5 text-emerald-600" />
-                <span>Unduh Excel (CSV) Terpilih</span>
-              </button>
+              {isSuperAdmin && (
+                <button
+                  type="button"
+                  onClick={handleExportSelectedCsv}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-emerald-800 bg-white border border-emerald-300 hover:bg-emerald-50 rounded-xl shadow-xs transition whitespace-nowrap"
+                >
+                  <Download className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>Unduh Excel (CSV) Terpilih</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => onBulkDeleteClients(selectedClients)}
@@ -547,6 +586,7 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
               const tglPulang = formatCellValue(client['TANGGAL KEPULANGAN'], true);
               const photoRaw = getClientPhotoRaw(client);
               const isSelected = selectedSet.has(client);
+              const canManage = isSuperAdmin || canEditClient(client);
 
               return (
                 <article
@@ -573,13 +613,15 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
                             </>
                           )}
                         </div>
-                        <input
-                          type="checkbox"
-                          checked={isSelected}
-                          onChange={() => toggleSelectOne(client)}
-                          aria-label={`Pilih klien ${nama}`}
-                          className="w-4 h-4 rounded border-slate-300 text-nawasena-600 focus:ring-nawasena-500 cursor-pointer shrink-0"
-                        />
+                        {canManage && (
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            onChange={() => toggleSelectOne(client)}
+                            aria-label={`Pilih klien ${nama}`}
+                            className="w-4 h-4 rounded border-slate-300 text-nawasena-600 focus:ring-nawasena-500 cursor-pointer shrink-0"
+                          />
+                        )}
                       </div>
 
                       <h3 className="text-base font-bold text-slate-900 truncate mt-1">
@@ -614,15 +656,17 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
                     </span>
 
                     <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => onEditClient(client)}
-                        title="Edit Data Klien"
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-amber-700 bg-amber-50 hover:bg-amber-600 hover:text-white rounded-xl transition whitespace-nowrap"
-                      >
-                        <Pencil className="w-3.5 h-3.5" />
-                        <span>Edit</span>
-                      </button>
+                      {canManage && (
+                        <button
+                          type="button"
+                          onClick={() => onEditClient(client)}
+                          title="Edit Data Klien"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-amber-700 bg-amber-50 hover:bg-amber-600 hover:text-white rounded-xl transition whitespace-nowrap"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                          <span>Edit</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => onSelectClient(client)}
@@ -631,16 +675,18 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
                         <Eye className="w-3.5 h-3.5" />
                         <span>Detail</span>
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => onDeleteClient(client)}
-                        title="Hapus Data Klien"
-                        aria-label={`Hapus ${nama}`}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-600 hover:text-white rounded-xl transition whitespace-nowrap"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span>Hapus</span>
-                      </button>
+                      {canManage && (
+                        <button
+                          type="button"
+                          onClick={() => onDeleteClient(client)}
+                          title="Hapus Data Klien"
+                          aria-label={`Hapus ${nama}`}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-600 hover:text-white rounded-xl transition whitespace-nowrap"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Hapus</span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 </article>
@@ -659,9 +705,10 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
                     <input
                       type="checkbox"
                       checked={allFilteredSelected}
+                      disabled={selectableFilteredClients.length === 0}
                       onChange={toggleSelectAllFiltered}
-                      aria-label="Pilih semua klien yang ditampilkan"
-                      className="w-4 h-4 rounded border-slate-300 text-nawasena-600 focus:ring-nawasena-500 cursor-pointer"
+                      aria-label="Pilih semua klien yang dapat dikelola"
+                      className="w-4 h-4 rounded border-slate-300 text-nawasena-600 focus:ring-nawasena-500 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                     />
                   </th>
                   <th className="py-2.5 px-2.5 bg-slate-50 border-r border-slate-200/70 text-center">
@@ -686,7 +733,7 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
                     Bulan
                   </th>
                   <th className="py-2.5 px-3 bg-slate-50 border-r border-slate-200/70">
-                    Sumber Pasien
+                    Sumber Klien
                   </th>
                   <th className="py-2.5 px-3 bg-slate-50 border-r border-slate-200/70">
                     Nama Lengkap
@@ -736,6 +783,7 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
                   const lama = formatCellValue(client['LAMA PERAWATAN']) || '-';
                   const photoRaw = getClientPhotoRaw(client);
                   const isSelected = selectedSet.has(client);
+                  const canManage = isSuperAdmin || canEditClient(client);
 
                   return (
                     <tr
@@ -745,13 +793,22 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
                       }`}
                     >
                       <td className="py-2.5 px-3 text-center border-r border-slate-100">
-                        <input
-                          type="checkbox"
-                          checked={isSelected}
-                          onChange={() => toggleSelectOne(client)}
-                          aria-label={`Pilih klien ${nama}`}
-                          className="w-4 h-4 rounded border-slate-300 text-nawasena-600 focus:ring-nawasena-500 cursor-pointer"
-                        />
+                        {canManage ? (
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            onChange={() => toggleSelectOne(client)}
+                            aria-label={`Pilih klien ${nama}`}
+                            className="w-4 h-4 rounded border-slate-300 text-nawasena-600 focus:ring-nawasena-500 cursor-pointer"
+                          />
+                        ) : (
+                          <span
+                            className="text-slate-300 select-none"
+                            title="Hanya dapat dipilih/dihapus oleh staf pembuat atau Super Admin"
+                          >
+                            —
+                          </span>
+                        )}
                       </td>
                       <td className="py-2.5 px-2.5 text-center font-mono text-slate-600 tabular-nums border-r border-slate-100">
                         {no}
@@ -844,15 +901,17 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
                       </td>
                       <td className="py-2.5 px-3 text-right sticky right-0 bg-white shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.03)]">
                         <div className="inline-flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => onEditClient(client)}
-                            title="Edit Data Klien"
-                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-amber-700 bg-amber-50 hover:bg-amber-600 hover:text-white rounded-lg transition"
-                          >
-                            <Pencil className="w-3.5 h-3.5" />
-                            <span>Edit</span>
-                          </button>
+                          {canManage && (
+                            <button
+                              type="button"
+                              onClick={() => onEditClient(client)}
+                              title="Edit Data Klien"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-amber-700 bg-amber-50 hover:bg-amber-600 hover:text-white rounded-lg transition"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                              <span>Edit</span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => onSelectClient(client)}
@@ -862,16 +921,18 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
                             <Eye className="w-3.5 h-3.5" />
                             <span>Detail</span>
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => onDeleteClient(client)}
-                            title="Hapus Data Klien"
-                            aria-label={`Hapus ${nama}`}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-600 hover:text-white rounded-lg transition"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            <span>Hapus</span>
-                          </button>
+                          {canManage && (
+                            <button
+                              type="button"
+                              onClick={() => onDeleteClient(client)}
+                              title="Hapus Data Klien"
+                              aria-label={`Hapus ${nama}`}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-600 hover:text-white rounded-lg transition"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>Hapus</span>
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>

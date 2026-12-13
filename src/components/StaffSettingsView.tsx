@@ -1,11 +1,14 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertCircle,
+  Camera,
   CheckCircle2,
   Cloud,
   Edit2,
   Eye,
   EyeOff,
+  HeartHandshake,
+  Image as ImageIcon,
   KeyRound,
   Link2,
   Lock,
@@ -16,6 +19,7 @@ import {
   ShieldCheck,
   Trash2,
   Unlock,
+  Upload,
   UserPlus,
   UsersRound,
 } from 'lucide-react';
@@ -25,6 +29,13 @@ import {
   setGasApiUrl,
   StaffMemberRecord,
 } from '../services/api';
+import {
+  compressLogoImageOnCanvas,
+  compressProfileAvatarOnCanvas,
+  formatIndonesianName,
+  formatInputWithCursor,
+  getStaffInitials,
+} from '../utils/helpers';
 
 export type StaffMember = StaffMemberRecord;
 
@@ -155,6 +166,10 @@ interface StaffSettingsViewProps {
   loggedInStaff?: StaffMember | null;
   isSyncingStaff?: boolean;
   staffSyncStatus?: string | null;
+  brandLogo?: string | null;
+  onUpdateBrandLogo?: (nextLogo: string | null) => void;
+  staffAvatars?: Record<string, string>;
+  onUpdateStaffAvatar?: (staffId: string, nextAvatar: string | null) => void;
   onSaveStaff: (next: StaffMember[]) => void;
   onSyncStaffNow?: () => void;
   onLogoutApp?: () => void;
@@ -167,6 +182,10 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
   loggedInStaff = null,
   isSyncingStaff = false,
   staffSyncStatus = null,
+  brandLogo = null,
+  onUpdateBrandLogo,
+  staffAvatars = {},
+  onUpdateStaffAvatar,
   onSaveStaff,
   onSyncStaffNow,
   onLogoutApp,
@@ -174,6 +193,10 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
   onRefreshClients,
 }) => {
   const [gasUrl, setGasUrl] = useState<string>(() => getGasApiUrl());
+  const [isUploadingLogo, setIsUploadingLogo] = useState(false);
+  const [logoError, setLogoError] = useState<string | null>(null);
+  const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
+  const [avatarError, setAvatarError] = useState<string | null>(null);
 
   // Sesi Verifikasi Karyawan & Master Admin (tersinkron dengan akun login aplikasi)
   const [activeStaffId, setActiveStaffId] = useState<string>(() => loggedInStaff?.id || '');
@@ -488,6 +511,63 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
     return s.roles[roleFilter];
   });
 
+  const handleLogoFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!isMasterAdminVerified) {
+      onNotify('Verifikasi Master Admin (Super Admin) dulu untuk mengubah logo yayasan.');
+      return;
+    }
+    setLogoError(null);
+    setIsUploadingLogo(true);
+    try {
+      const compressedDataUrl = await compressLogoImageOnCanvas(file);
+      onUpdateBrandLogo?.(compressedDataUrl);
+    } catch (err) {
+      setLogoError(err instanceof Error ? err.message : 'Gagal memproses foto logo yayasan.');
+    } finally {
+      setIsUploadingLogo(false);
+    }
+  };
+
+  const handleRemoveBrandLogo = () => {
+    if (!isMasterAdminVerified) {
+      onNotify('Verifikasi Master Admin (Super Admin) dulu untuk menghapus logo yayasan.');
+      return;
+    }
+    setLogoError(null);
+    onUpdateBrandLogo?.(null);
+  };
+
+  const handleAvatarFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!activeStaff) {
+      onNotify('Silakan masuk atau verifikasi akun pegawai terlebih dahulu.');
+      return;
+    }
+    setAvatarError(null);
+    setIsUploadingAvatar(true);
+    try {
+      const compressedAvatar = await compressProfileAvatarOnCanvas(file);
+      onUpdateStaffAvatar?.(activeStaff.id, compressedAvatar);
+    } catch (err) {
+      setAvatarError(err instanceof Error ? err.message : 'Gagal memproses foto profil pegawai.');
+    } finally {
+      setIsUploadingAvatar(false);
+    }
+  };
+
+  const handleRemoveAvatar = () => {
+    if (!activeStaff) return;
+    setAvatarError(null);
+    onUpdateStaffAvatar?.(activeStaff.id, null);
+  };
+
+  const activeStaffAvatar = activeStaff ? staffAvatars[activeStaff.id] : undefined;
+
   return (
     <div className="space-y-6">
       {/* Header Pengaturan */}
@@ -527,6 +607,97 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Kartu Foto Profil Sendiri untuk Setiap Pegawai */}
+      {activeStaff && (
+        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-nawasena-50 text-nawasena-700 flex items-center justify-center shrink-0">
+                <Camera className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">Foto Profil Saya</h3>
+                <p className="text-xs text-slate-500">
+                  Setiap pegawai dapat mengisi atau mengganti foto profilnya sendiri untuk akun yang sedang aktif.
+                </p>
+              </div>
+            </div>
+            <span className="text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700">
+              {activeStaff.roles.masterAdmin ? 'Super Admin / Master Admin' : 'Pegawai / Staf'}
+            </span>
+          </div>
+
+          <div className="flex flex-col sm:flex-row sm:items-center gap-4 p-4 rounded-xl bg-slate-50 border border-slate-200">
+            <div className="flex items-center gap-4">
+              {activeStaffAvatar ? (
+                <img
+                  src={activeStaffAvatar}
+                  alt={`Foto profil ${activeStaff.name}`}
+                  className="w-16 h-16 rounded-full object-cover border-2 border-white shadow-sm shrink-0"
+                />
+              ) : (
+                <div className="w-16 h-16 rounded-full bg-gradient-to-br from-nawasena-600 to-emerald-700 text-white flex items-center justify-center text-lg font-bold shadow-sm shrink-0">
+                  {getStaffInitials(activeStaff.name)}
+                </div>
+              )}
+              <div className="space-y-1">
+                <p className="text-sm font-bold text-slate-900">{activeStaff.name}</p>
+                <p className="text-[11px] text-slate-500">
+                  {activeStaffAvatar
+                    ? 'Foto profil aktif di bilah atas aplikasi & halaman masuk.'
+                    : 'Belum ada foto profil. Unggah foto JPG, PNG, atau WebP (otomatis dipotong persegi).'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 sm:ml-auto shrink-0">
+              <label
+                className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-nawasena-600 hover:bg-nawasena-700 rounded-xl transition cursor-pointer ${
+                  isUploadingAvatar ? 'opacity-60 pointer-events-none' : ''
+                }`}
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>
+                  {isUploadingAvatar
+                    ? 'Memproses...'
+                    : activeStaffAvatar
+                      ? 'Ganti Foto Profil'
+                      : 'Upload Foto Profil'}
+                </span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={handleAvatarFileChange}
+                  disabled={isUploadingAvatar}
+                  className="hidden"
+                />
+              </label>
+
+              {activeStaffAvatar && (
+                <button
+                  type="button"
+                  onClick={handleRemoveAvatar}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-xl transition"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Hapus Foto</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {avatarError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800"
+            >
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              <span>{avatarError}</span>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Status Sinkronisasi Apps Script & Master Admin Aktif */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -827,7 +998,9 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
                 type="text"
                 required
                 value={name}
-                onChange={(e) => setName(e.target.value)}
+                onChange={(e) =>
+                  setName(formatInputWithCursor(e.target, formatIndonesianName))
+                }
                 placeholder="Contoh: Ahmad Hidayat"
                 className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-nawasena-500 focus:border-nawasena-500 focus:outline-none"
               />
@@ -1018,7 +1191,22 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
                         <td className="py-2.5 px-4 text-center font-medium text-slate-500 font-mono tabular-nums">
                           {idx + 1}
                         </td>
-                        <td className="py-2.5 px-4 font-semibold text-slate-900">{s.name}</td>
+                        <td className="py-2.5 px-4 font-semibold text-slate-900">
+                          <div className="flex items-center gap-2.5">
+                            {staffAvatars[s.id] ? (
+                              <img
+                                src={staffAvatars[s.id]}
+                                alt={`Foto ${s.name}`}
+                                className="w-7 h-7 rounded-full object-cover border border-slate-200 shrink-0"
+                              />
+                            ) : (
+                              <span className="w-7 h-7 rounded-full bg-nawasena-100 text-nawasena-800 text-[10px] font-bold flex items-center justify-center shrink-0">
+                                {getStaffInitials(s.name)}
+                              </span>
+                            )}
+                            <span>{s.name}</span>
+                          </div>
+                        </td>
                         <td className="py-2.5 px-3 text-[11px]">
                           {isDefaultPw ? (
                             <span className="font-mono text-amber-700">Default (123456)</span>
@@ -1101,6 +1289,103 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
             </table>
           </div>
         </div>
+      </div>
+
+      {/* Pengaturan Foto Logo Yayasan */}
+      <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-emerald-50 text-nawasena-700 flex items-center justify-center shrink-0">
+              <ImageIcon className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">Logo Yayasan</h3>
+              <p className="text-xs text-slate-500">
+                Ditampilkan pada bilah atas aplikasi dan halaman masuk (disimpan di browser perangkat ini).
+              </p>
+            </div>
+          </div>
+
+          {!isMasterAdminVerified && (
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200 px-3 py-1 rounded-lg">
+              <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+              <span>Khusus Super Admin / Master Admin</span>
+            </span>
+          )}
+        </div>
+
+        <div className="flex flex-col sm:flex-row sm:items-center gap-4 p-4 rounded-xl bg-slate-50 border border-slate-200">
+          <div className="flex items-center gap-3.5">
+            {brandLogo ? (
+              <div className="w-16 h-16 rounded-2xl bg-white border border-slate-200 p-1.5 flex items-center justify-center shrink-0 shadow-sm overflow-hidden">
+                <img
+                  src={brandLogo}
+                  alt="Preview Logo Yayasan"
+                  className="w-full h-full object-contain"
+                />
+              </div>
+            ) : (
+              <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-nawasena-600 to-emerald-700 flex items-center justify-center text-white shadow-sm shrink-0">
+                <HeartHandshake className="w-8 h-8" />
+              </div>
+            )}
+            <div className="space-y-0.5">
+              <p className="text-xs font-semibold text-slate-800">
+                {brandLogo ? 'Logo kustom sedang aktif' : 'Menggunakan ikon bawaan aplikasi'}
+              </p>
+              <p className="text-[11px] text-slate-500">
+                Disarankan PNG latar transparan, JPG, atau WebP (dikompres otomatis maks. 320px).
+              </p>
+            </div>
+          </div>
+
+          {isMasterAdminVerified && (
+            <div className="flex flex-wrap items-center gap-2 sm:ml-auto shrink-0">
+              <label
+                className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-nawasena-600 hover:bg-nawasena-700 rounded-xl transition cursor-pointer ${
+                  isUploadingLogo ? 'opacity-60 pointer-events-none' : ''
+                }`}
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>
+                  {isUploadingLogo
+                    ? 'Memproses...'
+                    : brandLogo
+                      ? 'Ganti Logo'
+                      : 'Upload Logo Yayasan'}
+                </span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={handleLogoFileChange}
+                  disabled={isUploadingLogo}
+                  className="hidden"
+                />
+              </label>
+
+              {brandLogo && (
+                <button
+                  type="button"
+                  onClick={handleRemoveBrandLogo}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-xl transition"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Pakai Ikon Bawaan</span>
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        {logoError && (
+          <div
+            role="alert"
+            className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800"
+          >
+            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+            <span>{logoError}</span>
+          </div>
+        )}
       </div>
 
       {/* Pengaturan URL Web App Google Apps Script & Status Tab Data Karyawan */}

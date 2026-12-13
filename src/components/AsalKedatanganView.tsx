@@ -127,7 +127,7 @@ export const AsalKedatanganView: React.FC<AsalKedatanganViewProps> = ({
               type="search"
               value={searchAsal}
               onChange={(e) => setSearchAsal(e.target.value)}
-              placeholder="Cari sumber pasien..."
+              placeholder="Cari sumber klien..."
               className="w-full pl-8 pr-3 py-2 text-xs border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-nawasena-500"
             />
           </div>
@@ -188,7 +188,7 @@ export const AsalKedatanganView: React.FC<AsalKedatanganViewProps> = ({
         </div>
       </div>
 
-      {/* Tabel Rekapitulasi per Sumber Pasien */}
+      {/* Tabel Rekapitulasi per Sumber Klien */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-100 flex flex-wrap justify-between items-center gap-2">
           <h3 className="text-sm font-bold text-slate-900">
@@ -204,7 +204,7 @@ export const AsalKedatanganView: React.FC<AsalKedatanganViewProps> = ({
             <thead className="sticky top-0 z-10 bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-600 uppercase">
               <tr>
                 <th className="py-3 px-4 text-center w-12">No</th>
-                <th className="py-3 px-4">Sumber Pasien / Asal Kedatangan</th>
+                <th className="py-3 px-4">Sumber Klien / Asal Kedatangan</th>
                 <th className="py-3 px-4 text-center">Total Klien</th>
                 <th className="py-3 px-4 text-center text-amber-700 bg-amber-50/60">
                   Sedang Dirawat
@@ -302,7 +302,7 @@ export const AsalKedatanganView: React.FC<AsalKedatanganViewProps> = ({
         </div>
       </div>
 
-      {/* Panel Daftar Klien untuk Sumber Pasien Terpilih */}
+      {/* Panel Daftar Klien untuk Sumber Klien Terpilih */}
       {selectedDetailRow && (
         <div className="bg-white rounded-2xl border border-nawasena-600/30 shadow-sm overflow-hidden">
           <div className="px-5 py-3.5 bg-nawasena-50 border-b border-nawasena-100 flex justify-between items-center gap-2">

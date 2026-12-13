@@ -43,7 +43,7 @@ type GroupByOption =
 const GROUP_BY_OPTIONS: ReadonlyArray<{ value: GroupByOption; label: string }> = [
   { value: 'NONE', label: 'Tidak Dikelompokkan' },
   { value: 'BULAN', label: 'BULAN' },
-  { value: 'SUMBER PASIEN', label: 'SUMBER PASIEN' },
+  { value: 'SUMBER PASIEN', label: 'SUMBER KLIEN' },
   { value: 'TAT / TAT MEDIS', label: 'TAT / TAT MEDIS' },
   { value: 'JENIS PERAWATAN', label: 'JENIS PERAWATAN' },
   { value: 'NAMA KONSELOR', label: 'NAMA KONSELOR' },
@@ -404,7 +404,7 @@ export const TarikDataSection: React.FC<TarikDataSectionProps> = ({
             >
               {allHeaderKeys.map((key) => (
                 <option key={key} value={key}>
-                  {key}
+                  {key === 'SUMBER PASIEN' ? 'SUMBER KLIEN' : key}
                 </option>
               ))}
             </select>

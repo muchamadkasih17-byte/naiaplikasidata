@@ -646,7 +646,7 @@ export function generateNoRekamMedis(
 /**
  * Menghitung nomor urut otomatis:
  * - NO: nomor urut keseluruhan mulai dari 1 hingga berkas terakhir.
- * - NO. 2: nomor urut pasien tiap bulan mulai dari 1 (otomatis kembali ke 1 saat ganti bulan).
+ * - NO. 2: nomor urut klien tiap bulan mulai dari 1 (otomatis kembali ke 1 saat ganti bulan).
  */
 export function generateNextClientNumbers(
   tanggalKedatangan: string,
@@ -750,3 +750,528 @@ export function exportClientsToCsv(clients: ClientRecord[], filename = 'rekap-kl
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
 }
+
+const CLIENT_OWNERSHIP_STORAGE_KEY = 'nawasena_client_ownership_v1';
+
+interface LocalClientOwnershipEntry {
+  staffId: string;
+  staffName: string;
+  rowNumber?: number;
+  noRekamMedis?: string;
+  namaLengkap?: string;
+  savedAt: string;
+}
+
+function readLocalOwnershipList(): LocalClientOwnershipEntry[] {
+  try {
+    const raw = localStorage.getItem(CLIENT_OWNERSHIP_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as LocalClientOwnershipEntry[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function recordLocalClientOwnership(
+  staff: { id: string; name: string } | null | undefined,
+  info: { rowNumber?: number | null; noRekamMedis?: string; namaLengkap?: string }
+): void {
+  if (!staff || !staff.id) return;
+  const rowNum =
+    typeof info.rowNumber === 'number' && info.rowNumber >= 2 ? info.rowNumber : undefined;
+  const rm = String(info.noRekamMedis || '').trim();
+  const nama = String(info.namaLengkap || '').trim();
+  if (!rowNum && !rm && !nama) return;
+
+  try {
+    const list = readLocalOwnershipList();
+    const filtered = list.filter((entry) => {
+      if (rowNum && entry.rowNumber === rowNum) return false;
+      if (rm && entry.noRekamMedis && entry.noRekamMedis.toLowerCase() === rm.toLowerCase()) {
+        return false;
+      }
+      return true;
+    });
+    filtered.push({
+      staffId: staff.id,
+      staffName: staff.name,
+      rowNumber: rowNum,
+      noRekamMedis: rm || undefined,
+      namaLengkap: nama || undefined,
+      savedAt: new Date().toISOString(),
+    });
+    localStorage.setItem(CLIENT_OWNERSHIP_STORAGE_KEY, JSON.stringify(filtered.slice(-500)));
+  } catch {
+    // Abaikan jika localStorage tidak tersedia
+  }
+}
+
+export function canStaffEditClient(
+  client: ClientRecord,
+  staff: { id: string; name: string; roles: { masterAdmin: boolean } } | null | undefined
+): boolean {
+  if (!staff) return false;
+  if (staff.roles.masterAdmin) return true;
+
+  const staffId = staff.id.trim().toLowerCase();
+  const staffName = staff.name.trim().toLowerCase();
+
+  const serverCreatorId = String(client._createdById || '').trim().toLowerCase();
+  const serverCreatorName = String(client._createdByName || '').trim().toLowerCase();
+  if (serverCreatorId && serverCreatorId === staffId) return true;
+  if (serverCreatorName && serverCreatorName === staffName) return true;
+
+  const rowNum = typeof client._rowNumber === 'number' ? client._rowNumber : undefined;
+  const rm = String(client['NO REKAM MEDIS'] || '').trim().toLowerCase();
+  const nama = String(client['NAMA LENGKAP'] || '').trim().toLowerCase();
+
+  const localEntries = readLocalOwnershipList();
+  const matchedLocal = localEntries.some((entry) => {
+    const sameStaff =
+      entry.staffId.trim().toLowerCase() === staffId ||
+      (Boolean(staffName) && entry.staffName.trim().toLowerCase() === staffName);
+    if (!sameStaff) return false;
+
+    if (rowNum && entry.rowNumber && entry.rowNumber === rowNum) return true;
+    if (rm && entry.noRekamMedis && entry.noRekamMedis.trim().toLowerCase() === rm) return true;
+    if (
+      nama &&
+      !rm &&
+      entry.namaLengkap &&
+      entry.namaLengkap.trim().toLowerCase() === nama
+    ) {
+      return true;
+    }
+    return false;
+  });
+  if (matchedLocal) return true;
+
+  if (staffName) {
+    const konselor = String(client['NAMA KONSELOR'] || '').trim().toLowerCase();
+    const pj = String(client['PJ PENJEMPUTAN'] || '').trim().toLowerCase();
+    const asst = String(client['ASST. KONSELOR'] || '').trim().toLowerCase();
+    if (konselor === staffName || pj === staffName || asst === staffName) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+const INDONESIAN_TITLE_ACRONYMS = new Set([
+  'SD',
+  'SDN',
+  'SMP',
+  'SMPN',
+  'SMA',
+  'SMAN',
+  'SMK',
+  'SMKN',
+  'MTS',
+  'MTSN',
+  'SLTA',
+  'SLTP',
+  'TK',
+  'PAUD',
+  'D1',
+  'D2',
+  'D3',
+  'D4',
+  'S1',
+  'S2',
+  'S3',
+  'RT',
+  'RW',
+  'DKI',
+  'DIY',
+  'NTB',
+  'NTT',
+  'BNN',
+  'BNNP',
+  'BNNK',
+  'RSUD',
+  'RSJ',
+  'RSU',
+  'KTP',
+  'KK',
+  'BPJS',
+  'PNS',
+  'ASN',
+  'TNI',
+  'POLRI',
+  'BUMN',
+  'BUMD',
+  'PT',
+  'CV',
+  'PMI',
+  'P4GN',
+  'LRKM',
+  'IPWL',
+  'II',
+  'III',
+  'IV',
+  'VI',
+  'VII',
+  'VIII',
+  'IX',
+  'XI',
+  'XII',
+]);
+
+const INDONESIAN_MINOR_WORDS = new Set([
+  'dan',
+  'di',
+  'ke',
+  'dari',
+  'yang',
+  'untuk',
+  'atau',
+  'pada',
+  'dalam',
+  'serta',
+  'dengan',
+  'atas',
+  'oleh',
+]);
+
+function capitalizeFirstAlphaInToken(token: string): string {
+  const match = token.match(/^([^a-zA-ZÀ-ÿ]*)([a-zA-ZÀ-ÿ])(.*)$/);
+  if (!match) return token;
+  return `${match[1]}${match[2].toUpperCase()}${match[3].toLowerCase()}`;
+}
+
+/**
+ * Memformat nama orang sesuai kaidah bahasa Indonesia (setiap kata diawali huruf kapital).
+ * Contoh: "muchamad kasih hakiki" -> "Muchamad Kasih Hakiki".
+ */
+export function formatIndonesianName(raw: string): string {
+  if (!raw) return '';
+  return raw
+    .split(/(\s+|-)/)
+    .map((part) => {
+      if (!part || /^\s+$/.test(part) || part === '-') return part;
+      return capitalizeFirstAlphaInToken(part);
+    })
+    .join('');
+}
+
+/**
+ * Memformat alamat, wilayah, fasilitas, pendidikan, dan pekerjaan sesuai kaidah bahasa Indonesia (EYD V):
+ * - Setiap unsur nama diawali huruf kapital
+ * - Kata tugas (di, ke, dari, dan, yang, dll.) di tengah frasa huruf kecil
+ * - Singkatan resmi (RT, RW, SD, SMP, SMA, S1, BNN, RSUD, dll.) huruf kapital
+ */
+export function formatIndonesianTitle(raw: string): string {
+  if (!raw) return '';
+  const parts = raw.split(/(\s+|-|\/)/);
+  let hasSeenWord = false;
+  let forceCapNext = true;
+
+  return parts
+    .map((part) => {
+      if (!part) return part;
+      if (/^\s+$/.test(part)) return part;
+      if (part === '-' || part === '/') {
+        forceCapNext = true;
+        return part;
+      }
+
+      const lettersOnly = part.replace(/[^a-zA-Z0-9]/g, '');
+      const upperLetters = lettersOnly.toUpperCase();
+      const lowerLetters = lettersOnly.toLowerCase();
+
+      let formatted: string;
+      if (upperLetters && INDONESIAN_TITLE_ACRONYMS.has(upperLetters)) {
+        formatted = part.replace(/[a-zA-ZÀ-ÿ0-9]+/g, (seg) =>
+          INDONESIAN_TITLE_ACRONYMS.has(seg.toUpperCase()) ? seg.toUpperCase() : seg
+        );
+      } else if (hasSeenWord && !forceCapNext && INDONESIAN_MINOR_WORDS.has(lowerLetters)) {
+        formatted = part.toLowerCase();
+      } else {
+        formatted = capitalizeFirstAlphaInToken(part);
+      }
+
+      hasSeenWord = true;
+      forceCapNext = /[.!?:(\["']$/.test(part);
+      return formatted;
+    })
+    .join('');
+}
+
+/**
+ * Memformat kalimat/keterangan sesuai kaidah bahasa Indonesia:
+ * Diawali huruf kapital pada awal input serta awal kalimat baru setelah titik, tanda seru, tanda tanya, atau baris baru.
+ */
+export function formatIndonesianSentence(raw: string): string {
+  if (!raw) return '';
+  let result = raw;
+
+  const letterChars = result.replace(/[^a-zA-ZÀ-ÿ]/g, '');
+  if (
+    letterChars.length >= 6 &&
+    letterChars === letterChars.toUpperCase() &&
+    letterChars !== letterChars.toLowerCase()
+  ) {
+    result = result.toLowerCase();
+  }
+
+  return result.replace(
+    /(^|[.!?]\s+|\n\s*)([^a-zA-ZÀ-ÿ\n]*)([a-zA-ZÀ-ÿ])/g,
+    (_, boundary: string, punctPrefix: string, firstChar: string) =>
+      `${boundary}${punctPrefix}${firstChar.toUpperCase()}`
+  );
+}
+
+/**
+ * Menerapkan formatter teks pada input sambil mempertahankan posisi kursor jika user mengetik di tengah teks.
+ */
+export function formatInputWithCursor(
+  input: HTMLInputElement | HTMLTextAreaElement,
+  formatter: (val: string) => string
+): string {
+  const raw = input.value;
+  const formatted = formatter(raw);
+  if (formatted !== raw) {
+    const start = input.selectionStart;
+    const end = input.selectionEnd;
+    if (start !== null && end !== null && start < formatted.length) {
+      window.requestAnimationFrame(() => {
+        if (document.activeElement === input) {
+          try {
+            input.setSelectionRange(start, end);
+          } catch {
+            // Abaikan jika tipe input tidak mendukung selectionRange
+          }
+        }
+      });
+    }
+  }
+  return formatted;
+}
+
+const BRAND_LOGO_STORAGE_KEY = 'nawasena_brand_logo_v1';
+
+export function getStoredBrandLogo(): string | null {
+  try {
+    const raw = localStorage.getItem(BRAND_LOGO_STORAGE_KEY);
+    return raw && raw.startsWith('data:image/') ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveStoredBrandLogo(dataUrl: string | null): void {
+  try {
+    if (!dataUrl) {
+      localStorage.removeItem(BRAND_LOGO_STORAGE_KEY);
+    } else {
+      localStorage.setItem(BRAND_LOGO_STORAGE_KEY, dataUrl);
+    }
+  } catch {
+    throw new Error('Penyimpanan browser penuh. Gunakan gambar logo dengan ukuran lebih kecil.');
+  }
+}
+
+/**
+ * Mengompres gambar logo yayasan (maksimal 320px, <= 180KB) dengan menjaga transparansi jika PNG/WebP.
+ */
+export async function compressLogoImageOnCanvas(file: File): Promise<string> {
+  const isHeic =
+    /\.(heic|heif)$/i.test(file.name) ||
+    file.type === 'image/heic' ||
+    file.type === 'image/heif';
+  if (isHeic) {
+    throw new Error(
+      'Format HEIC/HEIF belum didukung langsung oleh browser. Ubah ke PNG atau JPG terlebih dahulu.'
+    );
+  }
+
+  const isImage =
+    file.type.startsWith('image/') ||
+    /\.(jpe?g|png|webp|gif|svg|bmp|avif|jfif)$/i.test(file.name);
+  if (!isImage) {
+    throw new Error('Harap pilih file gambar yang valid (PNG, JPG, WebP, atau SVG).');
+  }
+
+  const dataUrlFromFile = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error('Gagal membaca file gambar logo.'));
+    reader.readAsDataURL(file);
+  });
+
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () =>
+      reject(new Error('Gambar logo tidak dapat diproses. Gunakan PNG, JPG, atau WebP.'));
+    image.src = dataUrlFromFile;
+  });
+
+  const maxDim = 320;
+  let w = img.naturalWidth || img.width || 256;
+  let h = img.naturalHeight || img.height || 256;
+  if (w > maxDim || h > maxDim) {
+    if (w >= h) {
+      h = Math.max(1, Math.round((h * maxDim) / w));
+      w = maxDim;
+    } else {
+      w = Math.max(1, Math.round((w * maxDim) / h));
+      h = maxDim;
+    }
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Canvas tidak didukung pada browser ini.');
+  }
+  ctx.clearRect(0, 0, w, h);
+  ctx.drawImage(img, 0, 0, w, h);
+
+  // Coba PNG terlebih dahulu agar latar transparan tetap terjaga
+  const pngUrl = canvas.toDataURL('image/png');
+  if (pngUrl.length <= 240_000) {
+    return pngUrl;
+  }
+
+  // Fallback ke WebP / JPEG terkompresi jika PNG masih terlalu besar
+  const webpUrl = canvas.toDataURL('image/webp', 0.85);
+  if (webpUrl.startsWith('data:image/webp') && webpUrl.length <= 240_000) {
+    return webpUrl;
+  }
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, w, h);
+  ctx.drawImage(img, 0, 0, w, h);
+  return canvas.toDataURL('image/jpeg', 0.85);
+}
+
+const STAFF_AVATARS_STORAGE_KEY = 'nawasena_staff_avatars_v1';
+
+export function getStaffInitials(name: string): string {
+  const parts = String(name || '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (parts.length === 0) return 'PG';
+  if (parts.length === 1) {
+    return parts[0].slice(0, 2).toUpperCase();
+  }
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+export function getStoredStaffAvatars(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(STAFF_AVATARS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const clean: Record<string, string> = {};
+    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof value === 'string' && value.startsWith('data:image/')) {
+        clean[key] = value;
+      }
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
+export function saveStoredStaffAvatar(
+  staffId: string,
+  dataUrl: string | null
+): Record<string, string> {
+  const current = getStoredStaffAvatars();
+  const next = { ...current };
+  if (!dataUrl) {
+    delete next[staffId];
+  } else {
+    next[staffId] = dataUrl;
+  }
+  try {
+    localStorage.setItem(STAFF_AVATARS_STORAGE_KEY, JSON.stringify(next));
+    return next;
+  } catch {
+    throw new Error(
+      'Penyimpanan browser penuh. Gunakan foto profil dengan ukuran lebih kecil atau hapus foto lama.'
+    );
+  }
+}
+
+/**
+ * Mengompres & memotong foto profil pegawai ke rasio persegi 1:1 (maks. 256px, <= 90KB)
+ * agar ringan disimpan di browser untuk setiap pegawai.
+ */
+export async function compressProfileAvatarOnCanvas(file: File): Promise<string> {
+  const isHeic =
+    /\.(heic|heif)$/i.test(file.name) ||
+    file.type === 'image/heic' ||
+    file.type === 'image/heif';
+  if (isHeic) {
+    throw new Error(
+      'Format HEIC/HEIF belum didukung langsung oleh browser. Ubah ke JPG atau PNG terlebih dahulu.'
+    );
+  }
+
+  const isImage =
+    file.type.startsWith('image/') ||
+    /\.(jpe?g|png|webp|gif|bmp|avif|jfif)$/i.test(file.name);
+  if (!isImage) {
+    throw new Error('Harap pilih file foto yang valid (JPG, PNG, atau WebP).');
+  }
+
+  const dataUrlFromFile = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error('Gagal membaca file foto profil.'));
+    reader.readAsDataURL(file);
+  });
+
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () =>
+      reject(new Error('Foto profil tidak dapat diproses. Gunakan format JPG, PNG, atau WebP.'));
+    image.src = dataUrlFromFile;
+  });
+
+  const srcW = img.naturalWidth || img.width || 256;
+  const srcH = img.naturalHeight || img.height || 256;
+  const cropSide = Math.min(srcW, srcH);
+  const sx = Math.max(0, Math.round((srcW - cropSide) / 2));
+  const sy = Math.max(0, Math.round((srcH - cropSide) / 2));
+  const targetSize = Math.min(256, cropSide);
+
+  const canvas = document.createElement('canvas');
+  canvas.width = targetSize;
+  canvas.height = targetSize;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Canvas tidak didukung pada browser ini.');
+  }
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, targetSize, targetSize);
+  ctx.drawImage(img, sx, sy, cropSide, cropSide, 0, 0, targetSize, targetSize);
+
+  const webpUrl = canvas.toDataURL('image/webp', 0.84);
+  if (webpUrl.startsWith('data:image/webp') && webpUrl.length <= 95_000) {
+    return webpUrl;
+  }
+
+  let quality = 0.84;
+  let jpegUrl = canvas.toDataURL('image/jpeg', quality);
+  while (jpegUrl.length > 95_000 && quality > 0.4) {
+    quality -= 0.1;
+    jpegUrl = canvas.toDataURL('image/jpeg', quality);
+  }
+  return jpegUrl;
+}
+
+
+
