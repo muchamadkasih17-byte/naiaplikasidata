@@ -18,6 +18,8 @@ import {
   saveClient,
 } from '../services/api';
 import {
+  extractPhonesFromFamilyContacts,
+  formatFamilyContactsNamesOnly,
   generateNextClientNumbers,
   parseFamilyContactsString,
 } from '../utils/helpers';
@@ -315,11 +317,12 @@ export const SpreadsheetImportView: React.FC<SpreadsheetImportViewProps> = ({
       );
       const resolvedNo = String(item.record['NO.'] || item.record['NO'] || '').trim() || autoNums.no;
       const resolvedNo2 = String(item.record['NO. 2'] || '').trim() || autoNums.no2;
-      const parsedPhone = parseFamilyContactsString(item.record['NAMA KELUARGA (BS DIHUB)'])
-        .map((c) => c.telp.trim())
-        .filter(Boolean)
-        .join(' / ');
+      const parsedFamily = parseFamilyContactsString(item.record['NAMA KELUARGA (BS DIHUB)']);
+      const parsedPhone = extractPhonesFromFamilyContacts(parsedFamily);
       const resolvedPhone = String(item.record['NO TELEPON/ HP'] || '').trim() || parsedPhone;
+      const resolvedFamily = parsedPhone
+        ? formatFamilyContactsNamesOnly(parsedFamily)
+        : String(item.record['NAMA KELUARGA (BS DIHUB)'] || '').trim();
 
       const payload: ClientPostPayload = {
         ...item.record,
@@ -327,6 +330,7 @@ export const SpreadsheetImportView: React.FC<SpreadsheetImportViewProps> = ({
         'NO': resolvedNo,
         'NO.': resolvedNo,
         'NO. 2': resolvedNo2,
+        'NAMA KELUARGA (BS DIHUB)': resolvedFamily,
         'NO TELEPON/ HP': resolvedPhone,
         'TANGGAL': item.record['TANGGAL KEDATANGAN'],
         'TANGGAL KEDATANGAN': item.record['TANGGAL KEDATANGAN'],

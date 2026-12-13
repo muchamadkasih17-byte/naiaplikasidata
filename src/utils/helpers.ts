@@ -131,7 +131,7 @@ export function toDateInputValue(val: unknown): string {
 }
 
 /**
- * Mengurai string kontak keluarga (mis. "Sulis (Ibu) - 0812...; Soleh (Ayah) - 0856...") menjadi array terstruktur.
+ * Mengurai string kontak keluarga (mis. "Sulis (Ibu); Soleh (Ayah)" atau format lama "Sulis (Ibu) - 0812...") menjadi array terstruktur.
  */
 export function parseFamilyContactsString(
   rawValue: unknown
@@ -152,8 +152,14 @@ export function parseFamilyContactsString(
 
     const dashIdx = entry.lastIndexOf(' - ');
     if (dashIdx !== -1) {
-      leftPart = entry.slice(0, dashIdx).trim();
-      telp = entry.slice(dashIdx + 3).trim();
+      const afterDash = entry.slice(dashIdx + 3).trim();
+      const looksLikePhone =
+        /\d{4,}/.test(afterDash) ||
+        (/^[\d\s+()./-]+$/.test(afterDash) && /\d/.test(afterDash));
+      if (looksLikePhone) {
+        leftPart = entry.slice(0, dashIdx).trim();
+        telp = afterDash;
+      }
     }
 
     let nama = leftPart;
@@ -166,6 +172,34 @@ export function parseFamilyContactsString(
 
     return { nama, hubungan, telp };
   });
+}
+
+/**
+ * Memformat daftar kontak keluarga untuk kolom NAMA KELUARGA (BS DIHUB):
+ * hanya berisi nama dan status hubungan (tanpa nomor HP).
+ */
+export function formatFamilyContactsNamesOnly(
+  contacts: Array<{ nama: string; hubungan: string; telp?: string }>
+): string {
+  return contacts
+    .map((c) => {
+      const nama = c.nama.trim();
+      const hub = c.hubungan.trim();
+      if (!nama && !hub) return '';
+      return hub ? `${nama || 'Keluarga'} (${hub})` : nama;
+    })
+    .filter(Boolean)
+    .join('; ');
+}
+
+/**
+ * Menggabungkan nomor telepon unik dari daftar kontak keluarga untuk kolom NO TELEPON/ HP.
+ */
+export function extractPhonesFromFamilyContacts(
+  contacts: Array<{ telp?: string }>
+): string {
+  const phones = contacts.map((c) => String(c.telp || '').trim()).filter(Boolean);
+  return Array.from(new Set(phones)).join(' / ');
 }
 
 export interface ParsedClientPhoto {
@@ -581,6 +615,19 @@ export function getClientColumnValue(client: ClientRecord, key: string): string 
     if (rm.includes('/P/')) return 'P';
     if (rm.includes('/L/')) return 'L';
     return '';
+  }
+  if (key === 'NAMA KELUARGA (BS DIHUB)') {
+    const raw = String(client['NAMA KELUARGA (BS DIHUB)'] ?? '').trim();
+    if (!raw) return '';
+    const parsed = parseFamilyContactsString(raw);
+    const hasEmbeddedPhone = parsed.some((c) => Boolean(c.telp));
+    return hasEmbeddedPhone ? formatFamilyContactsNamesOnly(parsed) : raw;
+  }
+  if (key === 'NO TELEPON/ HP') {
+    const direct = String(client['NO TELEPON/ HP'] ?? '').trim();
+    if (direct) return direct;
+    const parsed = parseFamilyContactsString(client['NAMA KELUARGA (BS DIHUB)']);
+    return extractPhonesFromFamilyContacts(parsed);
   }
   if (key === 'FOTO KEDATANGAN') {
     return getClientPhotoByCategory(client, 'datang');

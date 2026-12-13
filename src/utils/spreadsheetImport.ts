@@ -11,8 +11,11 @@ import {
   calculate23HariStatus,
   calculateAgeFromBirthDate,
   calculateDaysBetween,
+  extractPhonesFromFamilyContacts,
+  formatFamilyContactsNamesOnly,
   getMonthNameFromDate,
   isAffirmative,
+  parseFamilyContactsString,
 } from './helpers';
 
 export interface ParsedWorkbookData {
@@ -492,6 +495,17 @@ export function buildImportedClients(
             record['TANGGAL KEDATANGAN'],
             record['TANGGAL KEPULANGAN']
           );
+        }
+      }
+    }
+
+    if (record['NAMA KELUARGA (BS DIHUB)']) {
+      const parsedFamily = parseFamilyContactsString(record['NAMA KELUARGA (BS DIHUB)']);
+      const extractedPhones = extractPhonesFromFamilyContacts(parsedFamily);
+      if (extractedPhones) {
+        record['NAMA KELUARGA (BS DIHUB)'] = formatFamilyContactsNamesOnly(parsedFamily);
+        if (!String(record['NO TELEPON/ HP'] || '').trim()) {
+          record['NO TELEPON/ HP'] = extractedPhones;
         }
       }
     }

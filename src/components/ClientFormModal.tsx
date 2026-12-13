@@ -44,7 +44,9 @@ import {
   calculateDaysBetween,
   CompressedPhotoResult,
   compressImageOnCanvas,
+  extractPhonesFromFamilyContacts,
   formatClientPhotosString,
+  formatFamilyContactsNamesOnly,
   formatIndonesianName,
   formatIndonesianSentence,
   formatIndonesianTitle,
@@ -118,13 +120,6 @@ function buildCustomHubunganMap(
     }
   });
   return map;
-}
-
-function extractPhonesFromContacts(
-  contacts: Array<{ nama: string; hubungan: string; telp: string }>
-): string {
-  const phones = contacts.map((c) => c.telp.trim()).filter(Boolean);
-  return Array.from(new Set(phones)).join(' / ');
 }
 
 interface ClientPhotoSlot {
@@ -314,11 +309,25 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     base['FOTO KEPULANGAN'] = getClientPhotoByCategory(client, 'pulang');
     const contacts = parseFamilyContactsString(client['NAMA KELUARGA (BS DIHUB)']);
     const existingPhoneAk = String(base['NO TELEPON/ HP'] || '').trim();
-    const contactPhones = extractPhonesFromContacts(contacts);
+    const contactPhones = extractPhonesFromFamilyContacts(contacts);
     if (contactPhones) {
-      base['NO TELEPON/ HP'] = contactPhones;
-    } else if (existingPhoneAk && contacts.length > 0 && !contacts[0].telp.trim()) {
-      contacts[0] = { ...contacts[0], telp: existingPhoneAk };
+      base['NO TELEPON/ HP'] = existingPhoneAk || contactPhones;
+    } else if (existingPhoneAk && contacts.length > 0) {
+      const splitPhones = existingPhoneAk
+        .split(/\s*\/\s*/)
+        .map((p) => p.trim())
+        .filter(Boolean);
+      if (splitPhones.length <= 1 || contacts.length === 1) {
+        contacts[0] = { ...contacts[0], telp: existingPhoneAk };
+      } else {
+        contacts.forEach((c, idx) => {
+          if (idx < contacts.length - 1) {
+            c.telp = splitPhones[idx] || '';
+          } else {
+            c.telp = splitPhones.slice(idx).join(' / ');
+          }
+        });
+      }
     }
 
     return { form: base, gender, contacts };
@@ -1067,7 +1076,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
       const updated = isSingle
         ? [{ nama: '', hubungan: '', telp: '' }]
         : prev.filter((_, i) => i !== idx);
-      const syncedPhones = extractPhonesFromContacts(updated);
+      const syncedPhones = extractPhonesFromFamilyContacts(updated);
       setForm((formPrev) => ({ ...formPrev, 'NO TELEPON/ HP': syncedPhones }));
       return updated;
     });
@@ -1094,27 +1103,11 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
         i === idx ? { ...item, [field]: formattedValue } : item
       );
       if (field === 'telp') {
-        const syncedPhones = extractPhonesFromContacts(updated);
+        const syncedPhones = extractPhonesFromFamilyContacts(updated);
         setForm((formPrev) => ({ ...formPrev, 'NO TELEPON/ HP': syncedPhones }));
       }
       return updated;
     });
-  };
-
-  const formatFamilyContactsString = (
-    contacts: Array<{ nama: string; hubungan: string; telp: string }>
-  ) => {
-    return contacts
-      .map((c) => {
-        const nama = c.nama.trim();
-        const hub = c.hubungan.trim();
-        const telp = c.telp.trim();
-        if (!nama && !hub && !telp) return '';
-        const namePart = hub ? `${nama || 'Keluarga'} (${hub})` : nama || 'Keluarga';
-        return telp ? `${namePart} - ${telp}` : namePart;
-      })
-      .filter(Boolean)
-      .join('; ');
   };
 
   const handleResetForm = () => {
@@ -1160,7 +1153,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     includeNewPhotoData: boolean,
     options?: { skipResequence?: boolean }
   ): ClientPostPayload => {
-    const formattedContacts = formatFamilyContactsString(familyContacts);
+    const formattedContacts = formatFamilyContactsNamesOnly(familyContacts);
 
     const safeClientTag = trimmedName.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'Klien';
     const safeRmTag = String(form['NO REKAM MEDIS'] || '')
@@ -1233,7 +1226,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     );
     const noValue = String(form['NO.'] || form['NO'] || '').trim() || fallbackNums.no;
     const no2Value = String(form['NO. 2'] || '').trim() || fallbackNums.no2;
-    const contactPhones = extractPhonesFromContacts(familyContacts);
+    const contactPhones = extractPhonesFromFamilyContacts(familyContacts);
     const phoneAkValue = contactPhones || String(form['NO TELEPON/ HP'] || '').trim();
 
     const payload: ClientPostPayload = {
@@ -2063,8 +2056,9 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                         NAMA KELUARGA (BS DIHUB) &amp; Nomor Telepon (Bisa Lebih dari 1)
                       </span>
                       <p className="text-[11px] text-nawasena-700">
-                        Isi nama keluarga, hubungan dengan klien, dan nomor teleponnya. Klik{' '}
-                        <strong>+ Tambah Kontak</strong> untuk menambahkan kontak darurat lainnya.
+                        Nama dan status hubungan disimpan di kolom{' '}
+                        <strong>NAMA KELUARGA (BS DIHUB)</strong>, sedangkan nomor HP disimpan khusus di kolom{' '}
+                        <strong>NO TELEPON/ HP</strong>. Klik <strong>+ Tambah Kontak</strong> untuk menambah kontak lain.
                       </p>
                     </div>
                     <button
@@ -2214,13 +2208,21 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                             ) : null}
                           </div>
                         ))}
-                      <div className="pt-1 border-t border-teal-100 text-[11px] text-teal-800">
-                        Tersinkron ke Kolom AK (<strong>NO TELEPON/ HP</strong>):{' '}
-                        <span className="font-mono font-semibold tabular-nums">
-                          {extractPhonesFromContacts(familyContacts) ||
-                            String(form['NO TELEPON/ HP'] || '').trim() ||
-                            '-'}
-                        </span>
+                      <div className="pt-1 border-t border-teal-100 text-[11px] text-teal-800 space-y-0.5">
+                        <div>
+                          Kolom <strong>NAMA KELUARGA (BS DIHUB)</strong>:{' '}
+                          <span className="font-semibold text-nawasena-900">
+                            {formatFamilyContactsNamesOnly(familyContacts) || '-'}
+                          </span>
+                        </div>
+                        <div>
+                          Kolom <strong>NO TELEPON/ HP</strong>:{' '}
+                          <span className="font-mono font-semibold tabular-nums">
+                            {extractPhonesFromFamilyContacts(familyContacts) ||
+                              String(form['NO TELEPON/ HP'] || '').trim() ||
+                              '-'}
+                          </span>
+                        </div>
                       </div>
                     </div>
                   )}
