@@ -1,0 +1,722 @@
+import {
+  ALL_55_COLUMNS,
+  BULAN_OPTIONS,
+  ClientRecord,
+  PHOTO_CATEGORY_OPTIONS,
+  PhotoCategory,
+} from '../types/client';
+
+/**
+ * Mengambil nama bulan Indonesia (Januari - Desember) dari string tanggal YYYY-MM-DD.
+ */
+export function getMonthNameFromDate(dateStr: string): string {
+  if (!dateStr) return '';
+  const parts = dateStr.split('-');
+  if (parts.length < 2) return '';
+  const monthIdx = parseInt(parts[1], 10) - 1;
+  if (monthIdx >= 0 && monthIdx < BULAN_OPTIONS.length) {
+    return BULAN_OPTIONS[monthIdx];
+  }
+  return '';
+}
+
+/**
+ * Menghitung umur akurat dalam tahun dari tanggal lahir YYYY-MM-DD.
+ */
+export function calculateAgeFromBirthDate(birthDateStr: string): string {
+  if (!birthDateStr) return '';
+  const birthDate = new Date(birthDateStr);
+  if (Number.isNaN(birthDate.getTime())) return '';
+
+  const today = new Date();
+  let age = today.getFullYear() - birthDate.getFullYear();
+  const monthDiff = today.getMonth() - birthDate.getMonth();
+  if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < birthDate.getDate())) {
+    age--;
+  }
+  return age >= 0 && age <= 130 ? String(age) : '';
+}
+
+/**
+ * Mengurai tanggal YYYY-MM-DD atau ISO menjadi timestamp UTC tengah malam.
+ */
+function parseUtcMidnight(dateStr: string): number | null {
+  const raw = String(dateStr || '').trim();
+  if (!raw) return null;
+  const isoMatch = raw.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (isoMatch) {
+    const year = parseInt(isoMatch[1], 10);
+    const month = parseInt(isoMatch[2], 10) - 1;
+    const day = parseInt(isoMatch[3], 10);
+    return Date.UTC(year, month, day);
+  }
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return Date.UTC(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
+}
+
+/**
+ * Menghitung selisih hari antara tanggal masuk dan tanggal kepulangan.
+ */
+export function calculateDaysBetween(startStr: string, endStr: string): number | null {
+  const startMs = parseUtcMidnight(startStr);
+  const endMs = parseUtcMidnight(endStr);
+  if (startMs === null || endMs === null) return null;
+  const days = Math.round((endMs - startMs) / (1000 * 60 * 60 * 24));
+  return days >= 0 ? days : null;
+}
+
+/**
+ * Menghitung status kolom 23 HARI berdasarkan selisih tanggal kedatangan dan tanggal kepulangan.
+ * Jika < 23 hari -> "Kurang X Hari". Jika >= 23 hari -> "Lengkap".
+ */
+export function calculate23HariStatus(startStr: string, endStr: string): string {
+  const days = calculateDaysBetween(startStr, endStr);
+  if (days === null) return '';
+  if (days < 23) {
+    return `Kurang ${23 - days} Hari`;
+  }
+  return 'Lengkap';
+}
+
+/**
+ * Mengubah nilai cell menjadi string bersih untuk ditampilkan.
+ */
+export function formatCellValue(val: unknown, isDate = false): string {
+  if (val === null || val === undefined) return '';
+  const raw = String(val).trim();
+  if (!raw) return '';
+
+  if (isDate) {
+    // Jika ISO string dari Google Sheets seperti 2026-03-15T17:00:00.000Z
+    const isoMatch = raw.match(/^(\d{4}-\d{2}-\d{2})/);
+    if (isoMatch) {
+      const dateObj = new Date(raw);
+      if (!Number.isNaN(dateObj.getTime())) {
+        return dateObj.toLocaleDateString('id-ID', {
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
+        });
+      }
+      return isoMatch[1];
+    }
+  }
+  return raw;
+}
+
+/**
+ * Mengonversi nilai tanggal dari Google Sheets (ISO atau YYYY-MM-DD) menjadi format input[type="date"] (YYYY-MM-DD).
+ */
+export function toDateInputValue(val: unknown): string {
+  if (val === null || val === undefined) return '';
+  const raw = String(val).trim();
+  if (!raw) return '';
+
+  // Jika sudah persis YYYY-MM-DD, gunakan langsung agar tidak bergeser zona waktu
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+    return raw;
+  }
+
+  const parsed = new Date(raw);
+  if (!Number.isNaN(parsed.getTime())) {
+    const yyyy = parsed.getFullYear();
+    const mm = String(parsed.getMonth() + 1).padStart(2, '0');
+    const dd = String(parsed.getDate()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd}`;
+  }
+
+  const prefixMatch = raw.match(/^(\d{4}-\d{2}-\d{2})/);
+  return prefixMatch ? prefixMatch[1] : '';
+}
+
+/**
+ * Mengurai string kontak keluarga (mis. "Sulis (Ibu) - 0812...; Soleh (Ayah) - 0856...") menjadi array terstruktur.
+ */
+export function parseFamilyContactsString(
+  rawValue: unknown
+): Array<{ nama: string; hubungan: string; telp: string }> {
+  const raw = String(rawValue ?? '').trim();
+  if (!raw) return [{ nama: '', hubungan: '', telp: '' }];
+
+  const parts = raw
+    .split(';')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  if (parts.length === 0) return [{ nama: '', hubungan: '', telp: '' }];
+
+  return parts.map((entry) => {
+    let leftPart = entry;
+    let telp = '';
+
+    const dashIdx = entry.lastIndexOf(' - ');
+    if (dashIdx !== -1) {
+      leftPart = entry.slice(0, dashIdx).trim();
+      telp = entry.slice(dashIdx + 3).trim();
+    }
+
+    let nama = leftPart;
+    let hubungan = '';
+    const relMatch = leftPart.match(/^(.*?)\s*\(([^()]+)\)\s*$/);
+    if (relMatch) {
+      nama = relMatch[1].trim();
+      hubungan = relMatch[2].trim();
+    }
+
+    return { nama, hubungan, telp };
+  });
+}
+
+export interface ParsedClientPhoto {
+  category: PhotoCategory;
+  label: string;
+  url: string;
+}
+
+function inferPhotoCategoryFromLabel(text: string, fallbackIndex: number): {
+  category: PhotoCategory;
+  label: string;
+} {
+  const lower = text.toLowerCase();
+  if (lower.includes('pulang')) {
+    return { category: 'pulang', label: 'Foto Klien Pulang' };
+  }
+  if (lower.includes('konseling')) {
+    return { category: 'konseling', label: 'Foto Konseling' };
+  }
+  if (lower.includes('datang')) {
+    return { category: 'datang', label: 'Foto Klien Datang' };
+  }
+  const fallback = PHOTO_CATEGORY_OPTIONS[fallbackIndex] || PHOTO_CATEGORY_OPTIONS[0];
+  return { category: fallback.id, label: fallback.label };
+}
+
+/**
+ * Mengurai isi kolom FOTO (baik 1 tautan maupun gabungan hingga 3 foto berlabel) menjadi array terstruktur.
+ */
+export function parseClientPhotos(rawValue: unknown): ParsedClientPhoto[] {
+  if (!rawValue) return [];
+  const raw = String(rawValue).trim();
+  if (!raw) return [];
+
+  if (raw.startsWith('data:image/')) {
+    return [{ category: 'datang', label: 'Foto Klien Datang', url: raw }];
+  }
+
+  // Dukungan jika tersimpan dalam format JSON array
+  if (raw.startsWith('[')) {
+    try {
+      const arr = JSON.parse(raw) as Array<{ category?: string; label?: string; url?: string }>;
+      if (Array.isArray(arr)) {
+        return arr
+          .map((item, idx) => {
+            const url = String(item?.url || '').trim();
+            if (!url) return null;
+            const inferred = inferPhotoCategoryFromLabel(
+              String(item?.label || item?.category || ''),
+              idx
+            );
+            return {
+              category: inferred.category,
+              label: item?.label ? String(item.label).trim() : inferred.label,
+              url,
+            };
+          })
+          .filter((x): x is ParsedClientPhoto => Boolean(x))
+          .slice(0, 3);
+      }
+    } catch {
+      // Lanjut ke parsing teks biasa
+    }
+  }
+
+  const segments = raw
+    .split(/\s*\|\s*|\n+|;\s*(?=Foto\b|http)/i)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const parsed: ParsedClientPhoto[] = [];
+  segments.forEach((seg, idx) => {
+    const httpIdx = seg.search(/https?:\/\//i);
+    if (httpIdx !== -1) {
+      const labelPart = seg.slice(0, httpIdx).replace(/[:\-\s]+$/g, '').trim();
+      const urlPart = seg.slice(httpIdx).trim();
+      if (!urlPart) return;
+      const inferred = inferPhotoCategoryFromLabel(labelPart, idx);
+      parsed.push({
+        category: inferred.category,
+        label: labelPart || inferred.label,
+        url: urlPart,
+      });
+    } else if (seg.length > 20) {
+      const inferred = inferPhotoCategoryFromLabel(seg, idx);
+      parsed.push({
+        category: inferred.category,
+        label: inferred.label,
+        url: seg,
+      });
+    }
+  });
+
+  return parsed.slice(0, 3);
+}
+
+/**
+ * Menggabungkan daftar foto berlabel (maksimal 3) menjadi string kolom FOTO Spreadsheet.
+ */
+export function formatClientPhotosString(
+  items: Array<{ label: string; url: string }>
+): string {
+  return items
+    .map((item) => {
+      const url = item.url.trim();
+      if (!url) return '';
+      const label = item.label.trim() || 'Foto Klien';
+      return `${label}: ${url}`;
+    })
+    .filter(Boolean)
+    .slice(0, 3)
+    .join(' | ');
+}
+
+/**
+ * Mengekstrak ID file Google Drive dari berbagai format URL Drive.
+ */
+export function extractGoogleDriveFileId(rawValue: unknown): string | null {
+  if (!rawValue) return null;
+  const raw = String(rawValue).trim();
+  if (!raw) return null;
+
+  const match =
+    raw.match(/\/file\/d\/([a-zA-Z0-9_-]+)/) ||
+    raw.match(/\/d\/([a-zA-Z0-9_-]+)/) ||
+    raw.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+
+  return match && match[1] ? match[1] : null;
+}
+
+/**
+ * Mengembalikan daftar kandidat URL gambar yang dapat dicoba berurutan (termasuk fallback Google Drive).
+ */
+export function resolvePhotoCandidates(rawValue: unknown): string[] {
+  if (!rawValue) return [];
+  const raw = String(rawValue).trim();
+  if (!raw) return [];
+
+  if (raw.startsWith('data:image/')) {
+    return [raw];
+  }
+
+  // Jika berisi beberapa foto berlabel, ambil URL foto pertama yang valid untuk thumbnail utama
+  const multi = parseClientPhotos(raw);
+  const primaryRaw = multi.length > 0 ? multi[0].url : raw;
+
+  const fileId = extractGoogleDriveFileId(primaryRaw);
+  if (fileId) {
+    return [
+      `https://drive.google.com/thumbnail?id=${fileId}&sz=w600`,
+      `https://lh3.googleusercontent.com/d/${fileId}=w600`,
+      `https://drive.google.com/uc?export=view&id=${fileId}`,
+    ];
+  }
+
+  if (primaryRaw.startsWith('http://') || primaryRaw.startsWith('https://')) {
+    return [primaryRaw];
+  }
+
+  // Jika raw base64 tanpa prefix data:
+  if (primaryRaw.length > 100 && /^[A-Za-z0-9+/=]+$/.test(primaryRaw.slice(0, 64))) {
+    return [`data:image/jpeg;base64,${primaryRaw}`];
+  }
+
+  return [];
+}
+
+/**
+ * Mengonversi URL Google Drive atau string foto menjadi URL gambar utama yang dapat ditampilkan.
+ */
+export function resolvePhotoUrl(rawValue: unknown): string | null {
+  const candidates = resolvePhotoCandidates(rawValue);
+  return candidates.length > 0 ? candidates[0] : null;
+}
+
+export function getInitials(name: unknown): string {
+  const clean = String(name || '').trim();
+  if (!clean) return 'KL';
+  const words = clean.split(/\s+/).filter(Boolean);
+  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+  return (words[0][0] + words[words.length - 1][0]).toUpperCase();
+}
+
+export interface CompressedPhotoResult {
+  dataUrl: string;
+  fotoBase64: string;
+  fileName: string;
+  mimeType: string;
+  originalSizeKB: number;
+  compressedSizeKB: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * Mengompres gambar menggunakan Canvas dengan lebar maksimal 800px dan kualitas JPEG 0.8.
+ */
+export async function compressImageOnCanvas(
+  file: File,
+  maxWidth = 800,
+  quality = 0.8
+): Promise<CompressedPhotoResult> {
+  const originalSizeKB = Math.max(1, Math.round(file.size / 1024));
+
+  const dataUrlFromFile = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error('Gagal membaca file gambar dari perangkat.'));
+    reader.readAsDataURL(file);
+  });
+
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () =>
+      reject(
+        new Error(
+          'Format gambar tidak dapat diproses browser. Gunakan foto JPG, PNG, atau WebP.'
+        )
+      );
+    image.src = dataUrlFromFile;
+  });
+
+  let targetWidth = img.naturalWidth || img.width || 1;
+  let targetHeight = img.naturalHeight || img.height || 1;
+
+  if (targetWidth > maxWidth) {
+    targetHeight = Math.max(1, Math.round((targetHeight * maxWidth) / targetWidth));
+    targetWidth = maxWidth;
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = targetWidth;
+  canvas.height = targetHeight;
+
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Canvas tidak didukung pada peramban ini.');
+  }
+
+  // Isi latar putih agar gambar PNG transparan tidak menjadi hitam saat dikonversi ke JPEG
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, targetWidth, targetHeight);
+  ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+
+  const mimeType = 'image/jpeg';
+  const compressedDataUrl = canvas.toDataURL(mimeType, quality);
+  const base64Part = compressedDataUrl.split(',')[1] || '';
+
+  if (!base64Part) {
+    throw new Error('Gagal mengonversi gambar hasil kompresi.');
+  }
+
+  const approxBytes = Math.round((base64Part.length * 3) / 4);
+  const compressedSizeKB = Math.max(1, Math.round(approxBytes / 1024));
+
+  const baseName = file.name.replace(/\.[^.]+$/, '') || 'foto_klien';
+  const safeFileName = `${baseName.replace(/[^a-zA-Z0-9_-]/g, '_')}.jpg`;
+
+  return {
+    dataUrl: compressedDataUrl,
+    fotoBase64: base64Part,
+    fileName: safeFileName,
+    mimeType,
+    originalSizeKB,
+    compressedSizeKB,
+    width: targetWidth,
+    height: targetHeight,
+  };
+}
+
+/**
+ * Mengecek apakah nilai boolean string dianggap 'Ya'.
+ */
+export function isAffirmative(val: unknown): boolean {
+  const norm = String(val ?? '').trim().toLowerCase();
+  return norm === 'ya' || norm === 'yes' || norm === 'true' || norm === '1' || norm === 'v' || norm === '✓';
+}
+
+/**
+ * Mengambil nilai tanggal kedatangan dari record (mendukung TANGGAL KEDATANGAN maupun TANGGAL dari backend).
+ */
+export function getTanggalKedatanganRaw(client: ClientRecord): string {
+  const val = client['TANGGAL KEDATANGAN'] ?? client['TANGGAL'] ?? '';
+  return String(val || '').trim();
+}
+
+/**
+ * Mengambil nomor urut klien (mendukung header "NO." maupun "NO" dari Google Sheets).
+ */
+export function getClientNoRaw(client: ClientRecord): string {
+  const val = client['NO.'] ?? client['NO'] ?? client['no'] ?? '';
+  return String(val ?? '').trim();
+}
+
+/**
+ * Mengambil nilai kolom 23 HARI (jika kosong di Sheet, hitung otomatis dari Tgl Kedatangan & Tgl Kepulangan).
+ */
+export function getClient23HariDisplay(client: ClientRecord): string {
+  const existing = String(client['23 HARI'] ?? '').trim();
+  if (existing) return existing;
+  const arrival = getTanggalKedatanganRaw(client);
+  const discharge = String(client['TANGGAL KEPULANGAN'] ?? '').trim();
+  if (!arrival || !discharge) return '';
+  return calculate23HariStatus(arrival, discharge);
+}
+
+/**
+ * Mengambil tautan foto untuk kategori tertentu dari kolom baru maupun kolom FOTO lama.
+ */
+export function getClientPhotoByCategory(
+  client: ClientRecord,
+  category: PhotoCategory
+): string {
+  const colMap: Record<PhotoCategory, string> = {
+    datang: 'FOTO KEDATANGAN',
+    konseling: 'FOTO KONSELING',
+    pulang: 'FOTO KEPULANGAN',
+  };
+  const direct = String(client[colMap[category]] ?? '').trim();
+  if (direct) return direct;
+
+  const legacyRaw =
+    client['FOTO'] ??
+    client['foto'] ??
+    client['FOTO KLIEN'] ??
+    client['LINK FOTO'] ??
+    client['LINK FOTO GOOGLE DRIVE'] ??
+    client['URL FOTO'] ??
+    client['foto_url'] ??
+    '';
+  const parsed = parseClientPhotos(legacyRaw);
+  return parsed.find((p) => p.category === category)?.url || '';
+}
+
+/**
+ * Mengambil nilai/tautan foto klien dari 3 kolom foto baru (FOTO KEDATANGAN, FOTO KONSELING, FOTO KEPULANGAN)
+ * maupun kolom FOTO lama sebagai cadangan.
+ */
+export function getClientPhotoRaw(client: ClientRecord): string {
+  const datang = String(client['FOTO KEDATANGAN'] ?? '').trim();
+  const konseling = String(client['FOTO KONSELING'] ?? '').trim();
+  const pulang = String(client['FOTO KEPULANGAN'] ?? '').trim();
+
+  const items: Array<{ label: string; url: string }> = [];
+  if (datang) items.push({ label: 'Foto Klien Datang', url: datang });
+  if (konseling) items.push({ label: 'Foto Konseling', url: konseling });
+  if (pulang) items.push({ label: 'Foto Klien Pulang', url: pulang });
+
+  if (items.length > 0) {
+    return formatClientPhotosString(items);
+  }
+
+  const val =
+    client['FOTO'] ??
+    client['foto'] ??
+    client['FOTO KLIEN'] ??
+    client['LINK FOTO'] ??
+    client['LINK FOTO GOOGLE DRIVE'] ??
+    client['URL FOTO'] ??
+    client['foto_url'] ??
+    '';
+  return String(val ?? '').trim();
+}
+
+/**
+ * Mengambil nilai kolom klien dengan dukungan alias (NO./NO, TANGGAL KEDATANGAN/TANGGAL, 23 HARI, L/P, foto per kolom).
+ */
+export function getClientColumnValue(client: ClientRecord, key: string): string {
+  if (key === 'TANGGAL KEDATANGAN') {
+    return getTanggalKedatanganRaw(client);
+  }
+  if (key === 'NO.' || key === 'NO') {
+    return getClientNoRaw(client);
+  }
+  if (key === '23 HARI') {
+    return getClient23HariDisplay(client);
+  }
+  if (key === 'L/P') {
+    const direct = String(client['L/P'] ?? '').trim();
+    if (direct) return direct;
+    const rm = String(client['NO REKAM MEDIS'] ?? '').toUpperCase();
+    if (rm.includes('/P/')) return 'P';
+    if (rm.includes('/L/')) return 'L';
+    return '';
+  }
+  if (key === 'FOTO KEDATANGAN') {
+    return getClientPhotoByCategory(client, 'datang');
+  }
+  if (key === 'FOTO KONSELING') {
+    return getClientPhotoByCategory(client, 'konseling');
+  }
+  if (key === 'FOTO KEPULANGAN') {
+    return getClientPhotoByCategory(client, 'pulang');
+  }
+  if (key === 'FOTO') {
+    return getClientPhotoRaw(client);
+  }
+  return String(client[key] ?? '').trim();
+}
+
+/**
+ * Menghasilkan Nomor Rekam Medis otomatis:
+ * Format: NAI/<L|P>/<MM><YY>/<XX>
+ * Contoh: NAI/L/1226/01
+ */
+export function generateNoRekamMedis(
+  tanggalKedatangan: string,
+  genderCode: 'L' | 'P',
+  existingClients: ClientRecord[]
+): string {
+  const isoMatch = String(tanggalKedatangan || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!isoMatch) return '';
+
+  const yearFull = isoMatch[1];
+  const monthTwo = isoMatch[2];
+  const yearTwo = yearFull.slice(-2);
+  const ymPrefix = `${yearFull}-${monthTwo}`;
+  const mmyyCode = `${monthTwo}${yearTwo}`;
+
+  let sameMonthCount = 0;
+  let maxSeqInMonth = 0;
+
+  existingClients.forEach((client) => {
+    const rawDate = getTanggalKedatanganRaw(client);
+    const rmStr = String(client['NO REKAM MEDIS'] || '').trim().toUpperCase();
+
+    const dateMatches = rawDate.startsWith(ymPrefix);
+    const rmMatchesMonth = rmStr.includes(`/${mmyyCode}/`);
+
+    if (dateMatches || rmMatchesMonth) {
+      sameMonthCount++;
+      const seqMatch = rmStr.match(/\/(\d{2,})$/);
+      if (seqMatch) {
+        const parsedSeq = parseInt(seqMatch[1], 10);
+        if (!Number.isNaN(parsedSeq) && parsedSeq > maxSeqInMonth) {
+          maxSeqInMonth = parsedSeq;
+        }
+      }
+    }
+  });
+
+  const nextSeq = Math.max(sameMonthCount + 1, maxSeqInMonth + 1);
+  const seqPadded = String(nextSeq).padStart(2, '0');
+  return `NAI/${genderCode}/${mmyyCode}/${seqPadded}`;
+}
+
+/**
+ * Menghitung nomor urut otomatis:
+ * - NO: nomor urut keseluruhan mulai dari 1 hingga berkas terakhir.
+ * - NO. 2: nomor urut pasien tiap bulan mulai dari 1 (otomatis kembali ke 1 saat ganti bulan).
+ */
+export function generateNextClientNumbers(
+  tanggalKedatangan: string,
+  bulanVal: string,
+  existingClients: ClientRecord[],
+  excludeClient?: ClientRecord | null
+): { no: string; no2: string } {
+  const filtered = excludeClient
+    ? existingClients.filter((c) => {
+        if (c === excludeClient) return false;
+        if (
+          typeof excludeClient._rowNumber === 'number' &&
+          typeof c._rowNumber === 'number' &&
+          c._rowNumber === excludeClient._rowNumber
+        ) {
+          return false;
+        }
+        return true;
+      })
+    : existingClients;
+
+  let maxNo = 0;
+  filtered.forEach((client) => {
+    const rawNo = getClientNoRaw(client);
+    const parsed = parseInt(rawNo.replace(/\D/g, ''), 10);
+    if (!Number.isNaN(parsed) && parsed > maxNo) {
+      maxNo = parsed;
+    }
+  });
+  const nextNo = Math.max(maxNo + 1, filtered.length + 1);
+
+  const isoTarget = toDateInputValue(tanggalKedatangan);
+  const targetYm = isoTarget ? isoTarget.slice(0, 7) : '';
+  const mmyyCode = targetYm ? `${targetYm.slice(5, 7)}${targetYm.slice(2, 4)}` : '';
+  const targetBulan = String(bulanVal || '').trim().toLowerCase();
+
+  let sameMonthCount = 0;
+  let maxNo2 = 0;
+
+  filtered.forEach((client) => {
+    const clientIso = toDateInputValue(getTanggalKedatanganRaw(client));
+    const clientYm = clientIso ? clientIso.slice(0, 7) : '';
+    const clientBulan = String(client['BULAN'] || '').trim().toLowerCase();
+    const rmUpper = String(client['NO REKAM MEDIS'] || '').trim().toUpperCase();
+
+    let isSameMonth = false;
+    if (targetYm) {
+      if (clientYm) {
+        isSameMonth = clientYm === targetYm;
+      } else if (mmyyCode && rmUpper.includes(`/${mmyyCode}/`)) {
+        isSameMonth = true;
+      } else if (targetBulan && clientBulan) {
+        isSameMonth = clientBulan === targetBulan;
+      }
+    } else if (targetBulan) {
+      isSameMonth = clientBulan === targetBulan;
+    }
+
+    if (isSameMonth) {
+      sameMonthCount++;
+      const rawNo2 = String(client['NO. 2'] ?? '').trim();
+      const parsed2 = parseInt(rawNo2.replace(/\D/g, ''), 10);
+      if (!Number.isNaN(parsed2) && parsed2 > maxNo2) {
+        maxNo2 = parsed2;
+      }
+    }
+  });
+
+  const nextNo2 = Math.max(sameMonthCount + 1, maxNo2 + 1);
+  return {
+    no: String(nextNo),
+    no2: String(nextNo2),
+  };
+}
+
+/**
+ * Mengekspor daftar klien ke CSV sesuai seluruh kolom.
+ */
+export function exportClientsToCsv(clients: ClientRecord[], filename = 'rekap-klien-rehabilitasi.csv'): void {
+  const headers = ALL_55_COLUMNS.map((c) => c.key);
+  const escapeCsv = (value: unknown) => {
+    const str = String(value ?? '');
+    if (str.includes('"') || str.includes(',') || str.includes('\n')) {
+      return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+  };
+
+  const rows = clients.map((client) =>
+    headers.map((h) => escapeCsv(getClientColumnValue(client, h))).join(',')
+  );
+
+  const csvContent = '\uFEFF' + [headers.map(escapeCsv).join(','), ...rows].join('\n');
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.setAttribute('download', filename);
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}

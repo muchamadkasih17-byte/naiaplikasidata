@@ -1,0 +1,432 @@
+import { ClientPostPayload, ClientRecord, createEmptyClientForm } from '../types/client';
+
+export const API_URL =
+  'https://script.google.com/macros/s/AKfycbyCdCrGgV0eZCfOjQQxwiuj620ZZR22nObPX2qTMxXccGHe7EwLQfWZkQT6PRoxuRvEKg/exec';
+
+export const DEFAULT_GAS_API_URL = API_URL;
+
+const LEGACY_GAS_API_URLS = new Set<string>([
+  'https://script.google.com/macros/s/AKfycbzkgifFDdrwj52jPThDM4rwUraNtGSmWMUUx0Upl7Glh2exzf0FgAeTGBwItp_blafq/exec',
+  'https://script.google.com/macros/s/AKfycbzX7KSR2p9rB1YD3iACRWEoAJ_1vTaiC6pVAQzYr2TIv0v50Hujp84VqKTnAVuO8V8/exec',
+  'https://script.google.com/macros/s/AKfycbx2-L0AfTMvZU4zDm2RhlpgRDrAZ2OWgN_qfH2a02OVJya_D1LeKkaM1saHRxwMbbjO9Q/exec',
+]);
+
+export const GAS_URL_STORAGE_KEY = 'nawasena_gas_api_url_v1';
+
+export function getGasApiUrl(): string {
+  try {
+    const saved = localStorage.getItem(GAS_URL_STORAGE_KEY);
+    if (saved) {
+      const trimmed = saved.trim();
+      if (LEGACY_GAS_API_URLS.has(trimmed)) {
+        localStorage.removeItem(GAS_URL_STORAGE_KEY);
+        return DEFAULT_GAS_API_URL;
+      }
+      if (trimmed.startsWith('https://script.google.com/')) {
+        return trimmed;
+      }
+    }
+  } catch {
+    // Abaikan jika localStorage tidak tersedia
+  }
+  return DEFAULT_GAS_API_URL;
+}
+
+export function setGasApiUrl(url: string): void {
+  try {
+    const trimmed = url.trim();
+    if (!trimmed || trimmed === DEFAULT_GAS_API_URL) {
+      localStorage.removeItem(GAS_URL_STORAGE_KEY);
+    } else {
+      localStorage.setItem(GAS_URL_STORAGE_KEY, trimmed);
+    }
+  } catch {
+    // Abaikan jika localStorage tidak tersedia
+  }
+}
+
+export const DEFAULT_DRIVE_FOLDER_ID = '1EbYJRwwGjdD192zcR5VS8kCepIEL2BIZ';
+export const DEFAULT_DRIVE_FOLDER_URL =
+  'https://drive.google.com/drive/folders/1EbYJRwwGjdD192zcR5VS8kCepIEL2BIZ?usp=drive_link';
+
+export interface GetClientsResponse {
+  status: string;
+  data?: ClientRecord[];
+  message?: string;
+}
+
+export interface PostClientResponse {
+  status: string;
+  action?: string;
+  rowNumber?: number;
+  no?: string | number;
+  no2?: string | number;
+  message?: string;
+  data?: unknown;
+  fotoUrl?: string;
+  fotoKedatanganUrl?: string;
+  fotoKonselingUrl?: string;
+  fotoKepulanganUrl?: string;
+}
+
+export interface MonthlyReportResponse {
+  status: string;
+  pdfUrl?: string;
+  excelUrl?: string;
+  linkPdf?: string;
+  linkExcel?: string;
+  pdfFileName?: string;
+  excelFileName?: string;
+  totalRows?: number;
+  message?: string;
+}
+
+export interface StaffMemberRecord {
+  id: string;
+  name: string;
+  password: string;
+  roles: {
+    konselor: boolean;
+    pj: boolean;
+    asst: boolean;
+    masterAdmin: boolean;
+  };
+}
+
+function hasSubstantiveClientData(row: ClientRecord): boolean {
+  const fieldsToCheck: Array<keyof ClientRecord> = [
+    'NAMA LENGKAP',
+    'NO REKAM MEDIS',
+    'NIK',
+    'TANGGAL KEDATANGAN',
+    'TANGGAL',
+    'NO TELEPON/ HP',
+    'FOTO KEDATANGAN',
+    'FOTO KONSELING',
+    'FOTO KEPULANGAN',
+    'FOTO',
+  ];
+  return fieldsToCheck.some((key) => String(row[key] ?? '').trim() !== '');
+}
+
+/**
+ * Mengambil seluruh data klien dari Google Apps Script REST API.
+ * Mendukung respons berupa array JSON langsung maupun objek { status: 'success', data: [...] }.
+ */
+export async function fetchClients(): Promise<ClientRecord[]> {
+  let response: Response;
+  try {
+    const baseUrl = getGasApiUrl();
+    const separator = baseUrl.includes('?') ? '&' : '?';
+    response = await fetch(`${baseUrl}${separator}_ts=${Date.now()}`, {
+      method: 'GET',
+      redirect: 'follow',
+    });
+  } catch {
+    throw new Error(
+      'Tidak dapat terhubung ke Google Apps Script. Periksa koneksi internet atau akses Web App ("Anyone").'
+    );
+  }
+
+  if (!response.ok) {
+    throw new Error(`Gagal memuat data dari server (HTTP ${response.status}).`);
+  }
+
+  const text = await response.text();
+  if (text.trim().startsWith('<')) {
+    throw new Error(
+      'Server Google Apps Script mengembalikan halaman HTML/otorisasi. Pastikan Web App di-deploy dengan akses "Anyone".'
+    );
+  }
+
+  let parsedJson: unknown;
+  try {
+    parsedJson = JSON.parse(text);
+  } catch {
+    throw new Error('Respons server bukan format JSON yang valid.');
+  }
+
+  let rawRows: ClientRecord[] = [];
+  if (Array.isArray(parsedJson)) {
+    rawRows = parsedJson as ClientRecord[];
+  } else if (parsedJson && typeof parsedJson === 'object') {
+    const obj = parsedJson as GetClientsResponse;
+    if (obj.status && obj.status !== 'success' && obj.status !== 'ok') {
+      throw new Error(obj.message || 'Server mengembalikan status gagal saat mengambil data.');
+    }
+    rawRows = Array.isArray(obj.data) ? obj.data : [];
+  } else {
+    throw new Error('Format data dari server tidak dikenali.');
+  }
+
+  return rawRows
+    .map((row, idx) => ({
+      ...row,
+      _rowNumber:
+        typeof row._rowNumber === 'number'
+          ? row._rowNumber
+          : typeof row.rowNumber === 'number'
+            ? Number(row.rowNumber)
+            : idx + 2,
+    }))
+    .filter(hasSubstantiveClientData);
+}
+
+/**
+ * Menyimpan atau memperbarui data klien ke Google Apps Script REST API.
+ */
+export async function saveClient(payload: ClientPostPayload): Promise<PostClientResponse> {
+  let response: Response;
+  try {
+    response = await fetch(getGasApiUrl(), {
+      method: 'POST',
+      redirect: 'follow',
+      headers: {
+        'Content-Type': 'text/plain;charset=utf-8',
+      },
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    throw new Error(
+      'Gagal mengirim data ke Google Apps Script (koneksi/CORS). Pastikan Web App sudah di-deploy versi terbaru dengan akses "Anyone" dan izin Google Drive sudah disetujui.'
+    );
+  }
+
+  if (!response.ok) {
+    throw new Error(`Gagal menyimpan data ke server (HTTP ${response.status}).`);
+  }
+
+  const text = await response.text();
+  const trimmed = text.trim();
+  if (trimmed.startsWith('<')) {
+    throw new Error(
+      'Server Google Apps Script mengembalikan halaman error/otorisasi. Pastikan Web App sudah di-deploy versi terbaru dan izin Drive sudah disetujui.'
+    );
+  }
+
+  try {
+    const json = JSON.parse(trimmed) as PostClientResponse;
+    if (json.status && json.status !== 'success' && json.status !== 'ok') {
+      throw new Error(json.message || 'Server menolak penyimpanan data.');
+    }
+    return json;
+  } catch (err) {
+    if (err instanceof SyntaxError) {
+      return { status: 'success', message: trimmed || 'Data berhasil dikirim.' };
+    }
+    throw err;
+  }
+}
+
+/**
+ * Memanggil fungsi buatLaporan(bulan, tahun) pada Google Apps Script
+ * yang menyimpan file PDF & Excel ke folder Drive tujuan dan mengembalikan 2 tautan file.
+ */
+export async function generateMonthlyReport(
+  bulan: string,
+  tahun: string
+): Promise<MonthlyReportResponse> {
+  const baseUrl = getGasApiUrl();
+  let response: Response;
+  try {
+    response = await fetch(baseUrl, {
+      method: 'POST',
+      redirect: 'follow',
+      headers: {
+        'Content-Type': 'text/plain;charset=utf-8',
+      },
+      body: JSON.stringify({
+        action: 'buatLaporan',
+        bulan,
+        tahun,
+      }),
+    });
+  } catch {
+    throw new Error(
+      'Tidak dapat menghubungi server Apps Script untuk membuat laporan bulanan.'
+    );
+  }
+
+  if (!response.ok) {
+    throw new Error(`Gagal membuat laporan bulanan (HTTP ${response.status}).`);
+  }
+
+  const text = await response.text();
+  const trimmed = text.trim();
+  if (trimmed.startsWith('<')) {
+    throw new Error(
+      'Apps Script mengembalikan HTML. Pastikan fungsi buatLaporan sudah ada pada kode terbaru dan sudah di-deploy ulang dengan akses "Anyone".'
+    );
+  }
+
+  let json: MonthlyReportResponse;
+  try {
+    json = JSON.parse(trimmed) as MonthlyReportResponse;
+  } catch {
+    throw new Error('Respons server buatLaporan bukan JSON yang valid.');
+  }
+
+  if (json.status && json.status !== 'success' && json.status !== 'ok') {
+    throw new Error(json.message || 'Server gagal membuat laporan bulanan.');
+  }
+
+  const pdfUrl = json.pdfUrl || json.linkPdf || '';
+  const excelUrl = json.excelUrl || json.linkExcel || '';
+  if (!pdfUrl && !excelUrl) {
+    throw new Error(
+      json.message ||
+        'Server belum mengembalikan link PDF dan link Excel. Pastikan kode Apps Script terbaru sudah di-deploy sebagai versi baru.'
+    );
+  }
+
+  return {
+    ...json,
+    pdfUrl,
+    excelUrl,
+  };
+}
+
+/**
+ * Menghapus data klien dari Google Spreadsheet melalui Google Apps Script REST API.
+ */
+export async function deleteClient(client: ClientRecord): Promise<PostClientResponse> {
+  const payload: ClientPostPayload = {
+    ...createEmptyClientForm(),
+    action: 'delete',
+    rowNumber: client._rowNumber,
+    _rowNumber: client._rowNumber,
+    originalNoRekamMedis: String(client['NO REKAM MEDIS'] || '').trim(),
+    originalNamaLengkap: String(client['NAMA LENGKAP'] || '').trim(),
+    'NO REKAM MEDIS': String(client['NO REKAM MEDIS'] || '').trim(),
+    'NAMA LENGKAP': String(client['NAMA LENGKAP'] || '').trim(),
+  };
+  const res = await saveClient(payload);
+  const msg = String(res.message || '').toLowerCase();
+  const confirmedDelete =
+    res.action === 'deleted' || msg.includes('hapus') || msg.includes('deleted');
+
+  if (!confirmedDelete) {
+    throw new Error(
+      'Server Google Apps Script belum memproses aksi hapus. Perbarui Code.gs dengan skrip terbaru lalu Deploy Versi Baru.'
+    );
+  }
+  return res;
+}
+
+/**
+ * Menghapus beberapa data klien sekaligus dari Google Spreadsheet secara aman
+ * (diurutkan dari nomor baris terbesar ke terkecil agar indeks baris tidak bergeser).
+ */
+export async function deleteClientsBulk(
+  clients: ClientRecord[],
+  onProgress?: (completed: number, total: number) => void
+): Promise<{
+  deletedClients: ClientRecord[];
+  failedClients: Array<{ client: ClientRecord; reason: string }>;
+}> {
+  const sorted = [...clients].sort(
+    (a, b) => (Number(b._rowNumber) || 0) - (Number(a._rowNumber) || 0)
+  );
+  const deletedClients: ClientRecord[] = [];
+  const failedClients: Array<{ client: ClientRecord; reason: string }> = [];
+
+  for (let i = 0; i < sorted.length; i++) {
+    const item = sorted[i];
+    try {
+      await deleteClient(item);
+      deletedClients.push(item);
+    } catch (err) {
+      failedClients.push({
+        client: item,
+        reason: err instanceof Error ? err.message : 'Gagal menghapus data.',
+      });
+    }
+    onProgress?.(i + 1, sorted.length);
+  }
+
+  return { deletedClients, failedClients };
+}
+
+/**
+ * Mengambil daftar karyawan, peran (termasuk Master Admin), dan password dari tab Data Karyawan via Apps Script.
+ * Mengembalikan { supported: false } jika Code.gs yang berjalan belum mendukung action=getStaff.
+ */
+export async function fetchStaffFromGas(): Promise<{
+  supported: boolean;
+  staff: StaffMemberRecord[];
+}> {
+  try {
+    const baseUrl = getGasApiUrl();
+    const separator = baseUrl.includes('?') ? '&' : '?';
+    const response = await fetch(`${baseUrl}${separator}action=getStaff&_ts=${Date.now()}`, {
+      method: 'GET',
+      redirect: 'follow',
+    });
+    if (!response.ok) return { supported: false, staff: [] };
+    const text = (await response.text()).trim();
+    if (!text || text.startsWith('<')) return { supported: false, staff: [] };
+    const parsed = JSON.parse(text) as {
+      status?: string;
+      staffSupported?: boolean;
+      staff?: StaffMemberRecord[];
+    };
+    if (
+      parsed &&
+      !Array.isArray(parsed) &&
+      parsed.staffSupported === true &&
+      Array.isArray(parsed.staff)
+    ) {
+      return { supported: true, staff: parsed.staff };
+    }
+    return { supported: false, staff: [] };
+  } catch {
+    return { supported: false, staff: [] };
+  }
+}
+
+/**
+ * Menyimpan seluruh data karyawan, password per karyawan, dan peran Master Admin ke tab Data Karyawan di Google Spreadsheet.
+ */
+export async function saveStaffToGas(
+  staff: StaffMemberRecord[]
+): Promise<{ synced: boolean; message: string }> {
+  // Cek dukungan action=getStaff lebih dulu agar skrip versi lama tidak menulis baris kosong ke Data Klien
+  const probe = await fetchStaffFromGas();
+  if (!probe.supported) {
+    return {
+      synced: false,
+      message:
+        'Perubahan tersimpan di aplikasi. Perbarui Code.gs & Deploy Versi Baru agar tab Data Karyawan ikut tersinkron ke Google Spreadsheet.',
+    };
+  }
+
+  const response = await fetch(getGasApiUrl(), {
+    method: 'POST',
+    redirect: 'follow',
+    headers: {
+      'Content-Type': 'text/plain;charset=utf-8',
+    },
+    body: JSON.stringify({
+      action: 'saveStaff',
+      staff,
+    }),
+  });
+
+  if (!response.ok) {
+    throw new Error(`Gagal menyimpan data karyawan ke server (HTTP ${response.status}).`);
+  }
+
+  const text = (await response.text()).trim();
+  if (text.startsWith('<')) {
+    throw new Error('Server mengembalikan HTML saat menyimpan data karyawan.');
+  }
+
+  const json = JSON.parse(text) as { status?: string; message?: string };
+  if (json.status !== 'success' && json.status !== 'ok') {
+    throw new Error(json.message || 'Gagal menyimpan data karyawan ke Google Spreadsheet.');
+  }
+  return {
+    synced: true,
+    message: json.message || 'Data karyawan & password tersimpan ke Google Spreadsheet.',
+  };
+}

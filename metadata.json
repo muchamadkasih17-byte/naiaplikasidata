@@ -1,0 +1,6 @@
+{
+  "name": "Sistem Pendataan & Rekap Klien Rehabilitasi",
+  "description": "Aplikasi web pendataan, rekapitulasi, dan manajemen rekam medis klien rehabilitasi terintegrasi Google Apps Script.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
