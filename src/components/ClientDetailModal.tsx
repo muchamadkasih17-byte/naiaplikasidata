@@ -313,17 +313,32 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                                     name={col.label}
                                     size="md"
                                   />
-                                  <div className="min-w-0 space-y-1 text-xs">
-                                    {slotPhotos[0].url.startsWith('http') && (
-                                      <a
-                                        href={slotPhotos[0].url}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="inline-flex items-center gap-1 text-nawasena-700 font-semibold hover:underline"
-                                      >
-                                        <span>Buka di Drive</span>
-                                        <ExternalLink className="w-3 h-3" />
-                                      </a>
+                                  <div className="min-w-0 flex-1 space-y-1 text-xs">
+                                    {slotPhotos[0].url.startsWith('http') ? (
+                                      <>
+                                        <a
+                                          href={slotPhotos[0].url}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="inline-flex items-center gap-1 text-nawasena-700 font-semibold hover:underline"
+                                        >
+                                          <span>Buka Foto di Drive</span>
+                                          <ExternalLink className="w-3 h-3" />
+                                        </a>
+                                        <a
+                                          href={slotPhotos[0].url}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          title={slotPhotos[0].url}
+                                          className="block text-[11px] font-mono text-slate-500 hover:text-nawasena-700 hover:underline truncate"
+                                        >
+                                          {slotPhotos[0].url}
+                                        </a>
+                                      </>
+                                    ) : (
+                                      <span className="text-[11px] text-slate-600 break-all">
+                                        {slotPhotos[0].url}
+                                      </span>
                                     )}
                                   </div>
                                 </div>

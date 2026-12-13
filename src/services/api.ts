@@ -432,3 +432,106 @@ export async function saveStaffToGas(
     message: json.message || 'Data karyawan & password tersimpan ke Google Spreadsheet.',
   };
 }
+
+export interface DrivePhotoItem {
+  id: string;
+  name: string;
+  url: string;
+  category: 'datang' | 'konseling' | 'pulang';
+  columnKey: 'FOTO KEDATANGAN' | 'FOTO KONSELING' | 'FOTO KEPULANGAN';
+  updatedAt?: string;
+}
+
+/**
+ * Mengambil daftar file foto yang sudah ada di 3 folder Google Drive
+ * (FOTO KEDATANGAN, FOTO KONSELING, FOTO KEPULANGAN).
+ */
+export async function fetchDrivePhotosFromGas(): Promise<{
+  supported: boolean;
+  photos: DrivePhotoItem[];
+}> {
+  try {
+    const baseUrl = getGasApiUrl();
+    const separator = baseUrl.includes('?') ? '&' : '?';
+    const response = await fetch(`${baseUrl}${separator}action=listDrivePhotos&_ts=${Date.now()}`, {
+      method: 'GET',
+      redirect: 'follow',
+    });
+    if (!response.ok) return { supported: false, photos: [] };
+    const text = (await response.text()).trim();
+    if (!text || text.startsWith('<')) return { supported: false, photos: [] };
+    const parsed = JSON.parse(text) as {
+      status?: string;
+      driveSupported?: boolean;
+      photos?: DrivePhotoItem[];
+    };
+    if (
+      parsed &&
+      !Array.isArray(parsed) &&
+      parsed.driveSupported === true &&
+      Array.isArray(parsed.photos)
+    ) {
+      return { supported: true, photos: parsed.photos };
+    }
+    return { supported: false, photos: [] };
+  } catch {
+    return { supported: false, photos: [] };
+  }
+}
+
+/**
+ * Mencocokkan foto di 3 folder Google Drive ke kolom FOTO KEDATANGAN, FOTO KONSELING,
+ * dan FOTO KEPULANGAN di Google Spreadsheet berdasarkan Nama Lengkap / No. Rekam Medis.
+ */
+export async function syncDrivePhotosToSheet(): Promise<{
+  synced: boolean;
+  updatedCount: number;
+  message: string;
+}> {
+  const probe = await fetchDrivePhotosFromGas();
+  if (!probe.supported) {
+    return {
+      synced: false,
+      updatedCount: 0,
+      message:
+        'Perbarui Kode.gs dengan skrip terbaru & Deploy Versi Baru agar sinkronisasi link foto Drive ke Spreadsheet aktif.',
+    };
+  }
+
+  const response = await fetch(getGasApiUrl(), {
+    method: 'POST',
+    redirect: 'follow',
+    headers: {
+      'Content-Type': 'text/plain;charset=utf-8',
+    },
+    body: JSON.stringify({
+      action: 'syncDrivePhotos',
+    }),
+  });
+
+  if (!response.ok) {
+    throw new Error(`Gagal menyinkronkan link foto Drive (HTTP ${response.status}).`);
+  }
+
+  const text = (await response.text()).trim();
+  if (text.startsWith('<')) {
+    throw new Error('Server mengembalikan HTML saat menyinkronkan link foto Drive.');
+  }
+
+  const json = JSON.parse(text) as {
+    status?: string;
+    updatedCount?: number;
+    message?: string;
+  };
+  if (json.status !== 'success' && json.status !== 'ok') {
+    throw new Error(json.message || 'Gagal menyinkronkan link foto Drive ke Spreadsheet.');
+  }
+
+  return {
+    synced: true,
+    updatedCount: Number(json.updatedCount || 0),
+    message:
+      json.message ||
+      'Sinkronisasi link foto Google Drive ke Spreadsheet selesai dijalankan.',
+  };
+}

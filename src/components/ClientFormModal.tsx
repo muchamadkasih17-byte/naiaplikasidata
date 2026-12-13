@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Edit3,
   ExternalLink,
+  FolderOpen,
   Image as ImageIcon,
   Info,
   Loader2,
@@ -56,6 +57,8 @@ import {
 } from '../utils/helpers';
 import {
   DEFAULT_DRIVE_FOLDER_ID,
+  DrivePhotoItem,
+  fetchDrivePhotosFromGas,
   saveClient,
 } from '../services/api';
 import { ClientAvatar } from './ClientAvatar';
@@ -324,6 +327,10 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
   const [inapCustomSelected, setInapCustomSelected] = useState(false);
   const [jalanCustomSelected, setJalanCustomSelected] = useState(false);
   const [customHubunganIdx, setCustomHubunganIdx] = useState<Record<number, boolean>>({});
+  const [drivePhotos, setDrivePhotos] = useState<DrivePhotoItem[]>([]);
+  const [isLoadingDrivePhotos, setIsLoadingDrivePhotos] = useState(false);
+  const [drivePhotosError, setDrivePhotosError] = useState<string | null>(null);
+  const [openDrivePickerSlotId, setOpenDrivePickerSlotId] = useState<string | null>(null);
   const hasInitializedRef = useRef(false);
   const isCompressing = photoSlots.some((s) => s.isCompressing);
   const photoSlotsDraftSignature = photoSlots
@@ -482,6 +489,8 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     setFieldErrors({});
     setInapCustomSelected(false);
     setJalanCustomSelected(false);
+    setOpenDrivePickerSlotId(null);
+    setDrivePhotosError(null);
     setIsConfirmingSubmit(false);
     setStepSavedTime(null);
     hasInitializedRef.current = true;
@@ -745,17 +754,76 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
   };
 
   const handleSlotExistingUrlChange = (slotId: string, url: string) => {
+    const targetSlot = photoSlots.find((s) => s.id === slotId);
+    if (targetSlot) {
+      const meta = getPhotoCategoryMeta(targetSlot.category);
+      setForm((prev) => ({ ...prev, [meta.columnKey]: url }));
+    }
     setPhotoSlots((prev) =>
       prev.map((s) => (s.id === slotId ? { ...s, existingUrl: url } : s))
     );
   };
 
   const handleClearSlotPhoto = (slotId: string) => {
+    const targetSlot = photoSlots.find((s) => s.id === slotId);
+    if (targetSlot) {
+      const meta = getPhotoCategoryMeta(targetSlot.category);
+      setForm((prev) => ({ ...prev, [meta.columnKey]: '' }));
+    }
     setPhotoSlots((prev) =>
       prev.map((s) =>
         s.id === slotId ? { ...s, photoData: null, existingUrl: '', error: null } : s
       )
     );
+  };
+
+  const loadDrivePhotosList = async () => {
+    setIsLoadingDrivePhotos(true);
+    setDrivePhotosError(null);
+    try {
+      const res = await fetchDrivePhotosFromGas();
+      if (!res.supported) {
+        setDrivePhotosError(
+          'Perbarui Kode.gs & Deploy Versi Baru di Apps Script agar daftar foto dari Google Drive dapat dipilih langsung di sini.'
+        );
+        setDrivePhotos([]);
+      } else {
+        setDrivePhotos(res.photos);
+      }
+    } catch (err) {
+      setDrivePhotosError(
+        err instanceof Error ? err.message : 'Gagal memuat daftar foto dari Google Drive.'
+      );
+    } finally {
+      setIsLoadingDrivePhotos(false);
+    }
+  };
+
+  const handleToggleDrivePicker = (slotId: string) => {
+    if (openDrivePickerSlotId === slotId) {
+      setOpenDrivePickerSlotId(null);
+      return;
+    }
+    setOpenDrivePickerSlotId(slotId);
+    if (drivePhotos.length === 0 && !isLoadingDrivePhotos) {
+      void loadDrivePhotosList();
+    }
+  };
+
+  const handlePickDrivePhoto = (slotId: string, item: DrivePhotoItem) => {
+    const targetSlot = photoSlots.find((s) => s.id === slotId);
+    if (targetSlot) {
+      const meta = getPhotoCategoryMeta(targetSlot.category);
+      setForm((prev) => ({ ...prev, [meta.columnKey]: item.url }));
+    }
+    setPhotoSlots((prev) =>
+      prev.map((s) =>
+        s.id === slotId
+          ? { ...s, photoData: null, existingUrl: item.url, error: null }
+          : s
+      )
+    );
+    setOpenDrivePickerSlotId(null);
   };
 
   const handleSlotPhotoChange = async (
@@ -923,6 +991,12 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
   ): ClientPostPayload => {
     const formattedContacts = formatFamilyContactsString(familyContacts);
 
+    const safeClientTag = trimmedName.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'Klien';
+    const safeRmTag = String(form['NO REKAM MEDIS'] || '')
+      .trim()
+      .replace(/[^a-zA-Z0-9_-]+/g, '_')
+      .replace(/^_+|_+$/g, '');
+
     const activePhotoItems: PhotoUploadItem[] = photoSlots
       .slice(0, 3)
       .filter((slot) =>
@@ -932,12 +1006,18 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
       )
       .map((slot) => {
         const meta = getPhotoCategoryMeta(slot.category);
+        const colTag = meta.columnKey.replace(/\s+/g, '_');
+        const prefixedFileName = slot.photoData
+          ? [safeClientTag, safeRmTag, colTag, slot.photoData.fileName]
+              .filter(Boolean)
+              .join('_')
+          : undefined;
         return {
           category: slot.category,
           label: meta.label,
           columnKey: meta.columnKey,
           folderId: meta.folderId,
-          fileName: includeNewPhotoData ? slot.photoData?.fileName : undefined,
+          fileName: includeNewPhotoData ? prefixedFileName : undefined,
           mimeType: includeNewPhotoData ? slot.photoData?.mimeType : undefined,
           fotoBase64: includeNewPhotoData ? slot.photoData?.fotoBase64 : undefined,
           existingUrl: slot.existingUrl.trim() || undefined,
@@ -947,18 +1027,14 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     const resolveSlotColumnUrl = (cat: PhotoCategory) => {
       const slot = photoSlots.find((s) => s.category === cat);
       if (!slot) return '';
-      if (slot.photoData) {
-        if (includeNewPhotoData) return '';
-        const meta = getPhotoCategoryMeta(cat);
-        return String(form[meta.columnKey] || slot.existingUrl || '').trim();
-      }
-      return slot.existingUrl.trim();
+      const meta = getPhotoCategoryMeta(cat);
+      return String(slot.existingUrl || form[meta.columnKey] || '').trim();
     };
 
     const existingOnlyFotoStr = formatClientPhotosString(
       photoSlots
         .slice(0, 3)
-        .filter((slot) => (!includeNewPhotoData || !slot.photoData) && Boolean(slot.existingUrl.trim()))
+        .filter((slot) => Boolean(slot.existingUrl.trim()))
         .map((slot) => ({
           label: getPhotoCategoryLabel(slot.category),
           url: slot.existingUrl.trim(),
@@ -1026,11 +1102,11 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     }
 
     if (includeNewPhotoData) {
-      const firstNewPhoto = photoSlots.find((slot) => Boolean(slot.photoData));
-      if (firstNewPhoto?.photoData) {
-        payload.fileName = firstNewPhoto.photoData.fileName;
-        payload.mimeType = firstNewPhoto.photoData.mimeType;
-        payload.fotoBase64 = firstNewPhoto.photoData.fotoBase64;
+      const firstNewPhoto = activePhotoItems.find((item) => Boolean(item.fotoBase64));
+      if (firstNewPhoto?.fotoBase64) {
+        payload.fileName = firstNewPhoto.fileName;
+        payload.mimeType = firstNewPhoto.mimeType;
+        payload.fotoBase64 = firstNewPhoto.fotoBase64;
       }
     }
 
@@ -2466,7 +2542,19 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                               </span>
                             </div>
 
-                            <div className="flex items-center gap-3">
+                            <div className="flex flex-wrap items-center gap-2.5">
+                              <button
+                                type="button"
+                                onClick={() => handleToggleDrivePicker(slot.id)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-nawasena-50 border border-nawasena-200 text-[11px] font-semibold text-nawasena-800 hover:bg-nawasena-100 transition whitespace-nowrap"
+                              >
+                                <FolderOpen className="w-3.5 h-3.5" />
+                                <span>
+                                  {openDrivePickerSlotId === slot.id
+                                    ? 'Tutup Daftar Drive'
+                                    : 'Pilih dari Drive'}
+                                </span>
+                              </button>
                               <a
                                 href={`https://drive.google.com/drive/folders/${meta.folderId}`}
                                 target="_blank"
@@ -2488,6 +2576,73 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                               )}
                             </div>
                           </div>
+
+                          {openDrivePickerSlotId === slot.id && (
+                            <div className="rounded-xl border border-nawasena-200 bg-nawasena-50/40 p-3 space-y-2.5">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-[11px] font-bold text-nawasena-900">
+                                  Foto di Folder Drive ({meta.columnKey})
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={isLoadingDrivePhotos}
+                                  onClick={() => void loadDrivePhotosList()}
+                                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-nawasena-700 hover:underline disabled:opacity-50"
+                                >
+                                  <RefreshCw
+                                    className={`w-3 h-3 ${isLoadingDrivePhotos ? 'animate-spin' : ''}`}
+                                  />
+                                  <span>Muat Ulang Drive</span>
+                                </button>
+                              </div>
+
+                              {isLoadingDrivePhotos ? (
+                                <div className="flex items-center gap-2 py-3 text-xs text-slate-600">
+                                  <Loader2 className="w-4 h-4 animate-spin text-nawasena-600" />
+                                  <span>Mengambil daftar foto dari folder Google Drive...</span>
+                                </div>
+                              ) : drivePhotosError ? (
+                                <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-2">
+                                  {drivePhotosError}
+                                </p>
+                              ) : (
+                                (() => {
+                                  const matchingFiles = drivePhotos.filter(
+                                    (f) => f.category === slot.category
+                                  );
+                                  if (matchingFiles.length === 0) {
+                                    return (
+                                      <p className="text-[11px] text-slate-500 py-1">
+                                        Belum ada file foto di folder Drive {meta.columnKey}.
+                                      </p>
+                                    );
+                                  }
+                                  return (
+                                    <div className="max-h-48 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                      {matchingFiles.map((item) => (
+                                        <button
+                                          key={item.id}
+                                          type="button"
+                                          onClick={() => handlePickDrivePhoto(slot.id, item)}
+                                          className="flex items-center gap-2.5 p-2 rounded-lg border border-slate-200 bg-white hover:border-nawasena-500 hover:bg-nawasena-50/40 text-left transition"
+                                        >
+                                          <ClientAvatar foto={item.url} name={item.name} size="sm" />
+                                          <div className="min-w-0 flex-1">
+                                            <p className="text-[11px] font-semibold text-slate-900 truncate">
+                                              {item.name}
+                                            </p>
+                                            <p className="text-[10px] font-mono text-nawasena-700 truncate">
+                                              {item.url}
+                                            </p>
+                                          </div>
+                                        </button>
+                                      ))}
+                                    </div>
+                                  );
+                                })()
+                              )}
+                            </div>
+                          )}
 
                           {slot.error && (
                             <div
@@ -2570,17 +2725,28 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                                     <p className="text-xs font-semibold text-slate-900 truncate">
                                       {meta.columnKey} tersimpan
                                     </p>
-                                    <p className="text-[11px] text-slate-500 truncate">
-                                      Pilih file baru untuk mengganti
-                                    </p>
-                                    <button
-                                      type="button"
-                                      onClick={() => handleClearSlotPhoto(slot.id)}
-                                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 hover:underline"
-                                    >
-                                      <Trash2 className="w-3 h-3" />
-                                      <span>Hapus Tautan</span>
-                                    </button>
+                                    {slot.existingUrl.startsWith('http') && (
+                                      <a
+                                        href={slot.existingUrl}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="inline-flex items-center gap-1 text-[11px] font-mono text-nawasena-700 hover:underline max-w-full truncate"
+                                        title={slot.existingUrl}
+                                      >
+                                        <span className="truncate">{slot.existingUrl}</span>
+                                        <ExternalLink className="w-3 h-3 shrink-0" />
+                                      </a>
+                                    )}
+                                    <div>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleClearSlotPhoto(slot.id)}
+                                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 hover:underline"
+                                      >
+                                        <Trash2 className="w-3 h-3" />
+                                        <span>Hapus Tautan</span>
+                                      </button>
+                                    </div>
                                   </div>
                                 </div>
                               ) : (
@@ -2594,8 +2760,8 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
 
                           <div>
                             <label htmlFor={urlInputId} className={LABEL_CLASS}>
-                              Atau Tautan Drive {meta.columnKey}{' '}
-                              <span className="text-slate-400 font-normal">(opsional)</span>
+                              Link Foto Google Drive ({meta.columnKey}){' '}
+                              <span className="text-slate-400 font-normal">(otomatis terisi saat upload / bisa tempel link)</span>
                             </label>
                             <input
                               id={urlInputId}
@@ -2605,7 +2771,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                                 handleSlotExistingUrlChange(slot.id, e.target.value)
                               }
                               placeholder="https://drive.google.com/file/d/.../view"
-                              className={INPUT_CLASS}
+                              className={`${INPUT_CLASS} font-mono text-xs`}
                             />
                           </div>
                         </div>

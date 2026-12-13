@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   CheckSquare,
   Download,
+  ExternalLink,
   Eye,
   FolderOpen,
   Home,
@@ -29,6 +30,7 @@ import {
   formatCellValue,
   getClient23HariDisplay,
   getClientNoRaw,
+  getClientPhotoByCategory,
   getClientPhotoRaw,
   getTanggalKedatanganRaw,
 } from '../utils/helpers';
@@ -707,6 +709,9 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
                   <th className="py-2.5 px-3 text-center bg-slate-50 border-r border-slate-200/70">
                     Lama Perawatan
                   </th>
+                  <th className="py-2.5 px-3 bg-slate-50 border-r border-slate-200/70">
+                    Link Foto Drive
+                  </th>
                   <th className="py-2.5 px-3 text-right sticky right-0 z-30 bg-slate-50 shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.03)]">
                     Aksi
                   </th>
@@ -807,6 +812,35 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
                       </td>
                       <td className="py-2.5 px-3 text-center font-medium text-slate-700 border-r border-slate-100">
                         {lama}
+                      </td>
+                      <td className="py-2.5 px-3 border-r border-slate-100">
+                        {(() => {
+                          const links = [
+                            { label: 'Datang', url: getClientPhotoByCategory(client, 'datang') },
+                            { label: 'Konseling', url: getClientPhotoByCategory(client, 'konseling') },
+                            { label: 'Pulang', url: getClientPhotoByCategory(client, 'pulang') },
+                          ].filter((l) => l.url.startsWith('http'));
+                          if (links.length === 0) {
+                            return <span className="text-slate-400">-</span>;
+                          }
+                          return (
+                            <div className="inline-flex items-center gap-2">
+                              {links.map((item) => (
+                                <a
+                                  key={item.label}
+                                  href={item.url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  title={item.url}
+                                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-nawasena-700 hover:underline"
+                                >
+                                  <span>{item.label}</span>
+                                  <ExternalLink className="w-3 h-3" />
+                                </a>
+                              ))}
+                            </div>
+                          );
+                        })()}
                       </td>
                       <td className="py-2.5 px-3 text-right sticky right-0 bg-white shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.03)]">
                         <div className="inline-flex items-center gap-1.5">
