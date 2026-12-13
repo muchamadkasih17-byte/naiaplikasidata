@@ -12,7 +12,11 @@ import {
   Upload,
 } from 'lucide-react';
 import { ALL_55_COLUMNS, ClientPostPayload, ClientRecord } from '../types/client';
-import { DEFAULT_DRIVE_FOLDER_ID, saveClient } from '../services/api';
+import {
+  DEFAULT_DRIVE_FOLDER_ID,
+  resequenceClientRecords,
+  saveClient,
+} from '../services/api';
 import {
   generateNextClientNumbers,
   parseFamilyContactsString,
@@ -328,6 +332,7 @@ export const SpreadsheetImportView: React.FC<SpreadsheetImportViewProps> = ({
         'TANGGAL KEDATANGAN': item.record['TANGGAL KEDATANGAN'],
         folderId: DEFAULT_DRIVE_FOLDER_ID,
         driveFolderId: DEFAULT_DRIVE_FOLDER_ID,
+        skipResequence: true,
       };
 
       if (useUpdate && item.matchedExistingClient) {
@@ -356,6 +361,18 @@ export const SpreadsheetImportView: React.FC<SpreadsheetImportViewProps> = ({
       }
     }
 
+    let reseqNote = '';
+    if (created > 0 || updated > 0) {
+      try {
+        const reseqRes = await resequenceClientRecords();
+        if (reseqRes.supported) {
+          reseqNote = ` (${reseqRes.updatedRows} baris dirapikan, ${reseqRes.renamedPhotos} foto Drive disesuaikan)`;
+        }
+      } catch {
+        // Jangan gagalkan status impor jika resequence gagal
+      }
+    }
+
     setIsImporting(false);
     setImportProgress(null);
     setImportResult({ created, updated, skipped, failed });
@@ -365,7 +382,7 @@ export const SpreadsheetImportView: React.FC<SpreadsheetImportViewProps> = ({
       if (created > 0) parts.push(`${created} data baru ditambahkan`);
       if (updated > 0) parts.push(`${updated} data diperbarui`);
       if (skipped > 0) parts.push(`${skipped} duplikat dilewati`);
-      onImportComplete(`Impor selesai: ${parts.join(', ')}.`);
+      onImportComplete(`Impor selesai: ${parts.join(', ')}.${reseqNote}`);
     } else if (skipped > 0 && failed.length === 0) {
       onNotify(`${skipped} baris dilewati karena sudah ada di Spreadsheet.`);
     }

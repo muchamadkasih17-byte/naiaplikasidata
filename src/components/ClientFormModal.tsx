@@ -59,6 +59,7 @@ import {
   isAffirmative,
   parseFamilyContactsString,
   toDateInputValue,
+  willRequireChronologicalResequence,
 } from '../utils/helpers';
 import {
   DEFAULT_DRIVE_FOLDER_ID,
@@ -509,7 +510,8 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
         setGenderCode(prefilled.gender);
         setFamilyContacts(prefilled.contacts);
         setCustomHubunganIdx(buildCustomHubunganMap(prefilled.contacts));
-        setIsRmManual(Boolean(prefilled.form['NO REKAM MEDIS']));
+        const rmStr = String(prefilled.form['NO REKAM MEDIS'] || '').trim();
+        setIsRmManual(Boolean(rmStr && !/^NAI\/(L|P)\/\d{4}\/\d+/i.test(rmStr)));
         setSyncedRowNumber(editingClient._rowNumber ?? null);
         setHasCreatedRowInSession(true);
         setSyncedOrigRm(String(editingClient['NO REKAM MEDIS'] || '').trim());
@@ -779,9 +781,16 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
         if (autoMonth) {
           next['BULAN'] = autoMonth;
         }
-        if (!isEditMode && !hasCreatedRowInSession && !syncedRowNumber) {
+        const allowAutoUpdate =
+          isEditMode || (!hasCreatedRowInSession && !syncedRowNumber);
+        if (allowAutoUpdate) {
           if (!isRmManual) {
-            const autoRm = generateNoRekamMedis(value, genderCode, existingClients);
+            const autoRm = generateNoRekamMedis(
+              value,
+              genderCode,
+              existingClients,
+              editingClient
+            );
             if (autoRm) {
               next['NO REKAM MEDIS'] = autoRm;
             }
@@ -789,7 +798,8 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
           const nums = generateNextClientNumbers(
             value,
             autoMonth || next['BULAN'],
-            existingClients
+            existingClients,
+            editingClient
           );
           next['NO'] = nums.no;
           next['NO.'] = nums.no;
@@ -797,11 +807,15 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
         }
       }
 
-      if (key === 'BULAN' && !isEditMode && !hasCreatedRowInSession && !syncedRowNumber) {
+      if (
+        key === 'BULAN' &&
+        (isEditMode || (!hasCreatedRowInSession && !syncedRowNumber))
+      ) {
         const nums = generateNextClientNumbers(
           next['TANGGAL KEDATANGAN'],
           nextValue,
-          existingClients
+          existingClients,
+          editingClient
         );
         next['NO'] = nums.no;
         next['NO.'] = nums.no;
@@ -869,7 +883,8 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
         const autoRm = generateNoRekamMedis(
           prev['TANGGAL KEDATANGAN'] || fallbackIso,
           nextGender,
-          existingClients
+          existingClients,
+          editingClient
         );
         if (autoRm) {
           next['NO REKAM MEDIS'] = autoRm;
@@ -884,7 +899,8 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     const autoRm = generateNoRekamMedis(
       form['TANGGAL KEDATANGAN'],
       genderCode,
-      existingClients
+      existingClients,
+      editingClient
     );
     if (autoRm) {
       setForm((prev) => ({ ...prev, 'NO REKAM MEDIS': autoRm }));
@@ -1109,7 +1125,8 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
       setGenderCode(prefilled.gender);
       setFamilyContacts(prefilled.contacts);
       setCustomHubunganIdx(buildCustomHubunganMap(prefilled.contacts));
-      setIsRmManual(Boolean(prefilled.form['NO REKAM MEDIS']));
+      const rmStr = String(prefilled.form['NO REKAM MEDIS'] || '').trim();
+      setIsRmManual(Boolean(rmStr && !/^NAI\/(L|P)\/\d{4}\/\d+/i.test(rmStr)));
       setSyncedRowNumber(editingClient._rowNumber ?? null);
       setHasCreatedRowInSession(true);
       setSyncedOrigRm(String(editingClient['NO REKAM MEDIS'] || '').trim());
@@ -1140,7 +1157,8 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
 
   const buildClientPayload = (
     trimmedName: string,
-    includeNewPhotoData: boolean
+    includeNewPhotoData: boolean,
+    options?: { skipResequence?: boolean }
   ): ClientPostPayload => {
     const formattedContacts = formatFamilyContactsString(familyContacts);
 
@@ -1242,6 +1260,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
       'FOTO': existingOnlyFotoStr,
       folderId: DEFAULT_DRIVE_FOLDER_ID,
       driveFolderId: DEFAULT_DRIVE_FOLDER_ID,
+      skipResequence: options?.skipResequence,
       createdById: editingClient?._createdById || loggedInStaff?.id,
       createdByName: editingClient?._createdByName || loggedInStaff?.name,
     };
@@ -1302,7 +1321,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     persistDraftNow(nextTab, false);
     setIsStepSyncing(true);
     try {
-      const payload = buildClientPayload(trimmedName, false);
+      const payload = buildClientPayload(trimmedName, false, { skipResequence: true });
       const res = await saveClient(payload);
       const nextRowNumber =
         typeof res.rowNumber === 'number' && res.rowNumber >= 2
@@ -1612,6 +1631,29 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                     <strong>TANGGAL KEDATANGAN</strong>.
                   </p>
                 </div>
+
+                {(() => {
+                  const reseq = willRequireChronologicalResequence(
+                    form['TANGGAL KEDATANGAN'],
+                    existingClients,
+                    editingClient
+                  );
+                  if (!reseq.needsResequence) return null;
+                  return (
+                    <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+                      <Info className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                      <p>
+                        <strong>Data lama / tanggal mundur terdeteksi:</strong> Terdapat{' '}
+                        {reseq.shiftedLaterCount} data dengan tanggal kedatangan lebih baru
+                        {reseq.sameMonthShiftedCount > 0
+                          ? ` (${reseq.sameMonthShiftedCount} di bulan yang sama)`
+                          : ''}
+                        . Saat disimpan, urutan <strong>No.</strong>, <strong>No. 2</strong>,{' '}
+                        <strong>No. Rekam Medis</strong> di Spreadsheet, serta nama file foto di Google Drive akan disesuaikan otomatis secara kronologis.
+                      </p>
+                    </div>
+                  );
+                })()}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
 

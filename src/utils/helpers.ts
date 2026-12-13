@@ -597,17 +597,73 @@ export function getClientColumnValue(client: ClientRecord, key: string): string 
   return String(client[key] ?? '').trim();
 }
 
+function filterOutExcludedClient(
+  existingClients: ClientRecord[],
+  excludeClient?: ClientRecord | null
+): ClientRecord[] {
+  if (!excludeClient) return existingClients;
+  return existingClients.filter((c) => {
+    if (c === excludeClient) return false;
+    if (
+      typeof excludeClient._rowNumber === 'number' &&
+      typeof c._rowNumber === 'number' &&
+      c._rowNumber === excludeClient._rowNumber
+    ) {
+      return false;
+    }
+    return true;
+  });
+}
+
 /**
- * Menghasilkan Nomor Rekam Medis otomatis:
+ * Mengecek apakah tanggal kedatangan yang diisi lebih awal dari data yang sudah ada,
+ * sehingga penyimpanan akan memicu pengurutan ulang No. RM, No., No. 2, & nama file foto Drive.
+ */
+export function willRequireChronologicalResequence(
+  tanggalKedatangan: string,
+  existingClients: ClientRecord[],
+  excludeClient?: ClientRecord | null
+): { needsResequence: boolean; shiftedLaterCount: number; sameMonthShiftedCount: number } {
+  const targetIso = toDateInputValue(tanggalKedatangan);
+  if (!targetIso) {
+    return { needsResequence: false, shiftedLaterCount: 0, sameMonthShiftedCount: 0 };
+  }
+  const targetYm = targetIso.slice(0, 7);
+  const filtered = filterOutExcludedClient(existingClients, excludeClient);
+
+  let shiftedLaterCount = 0;
+  let sameMonthShiftedCount = 0;
+
+  filtered.forEach((client) => {
+    const clientIso = toDateInputValue(getTanggalKedatanganRaw(client));
+    if (clientIso && clientIso > targetIso) {
+      shiftedLaterCount++;
+      if (clientIso.slice(0, 7) === targetYm) {
+        sameMonthShiftedCount++;
+      }
+    }
+  });
+
+  return {
+    needsResequence: shiftedLaterCount > 0,
+    shiftedLaterCount,
+    sameMonthShiftedCount,
+  };
+}
+
+/**
+ * Menghasilkan Nomor Rekam Medis otomatis secara kronologis:
  * Format: NAI/<L|P>/<MM><YY>/<XX>
  * Contoh: NAI/L/1226/01
  */
 export function generateNoRekamMedis(
   tanggalKedatangan: string,
   genderCode: 'L' | 'P',
-  existingClients: ClientRecord[]
+  existingClients: ClientRecord[],
+  excludeClient?: ClientRecord | null
 ): string {
-  const isoMatch = String(tanggalKedatangan || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const targetIso = toDateInputValue(tanggalKedatangan) || String(tanggalKedatangan || '').trim();
+  const isoMatch = targetIso.match(/^(\d{4})-(\d{2})-(\d{2})/);
   if (!isoMatch) return '';
 
   const yearFull = isoMatch[1];
@@ -615,19 +671,27 @@ export function generateNoRekamMedis(
   const yearTwo = yearFull.slice(-2);
   const ymPrefix = `${yearFull}-${monthTwo}`;
   const mmyyCode = `${monthTwo}${yearTwo}`;
+  const filtered = filterOutExcludedClient(existingClients, excludeClient);
 
-  let sameMonthCount = 0;
+  let sameMonthEarlierOrEqual = 0;
+  let hasLaterInSameMonth = false;
   let maxSeqInMonth = 0;
 
-  existingClients.forEach((client) => {
+  filtered.forEach((client) => {
     const rawDate = getTanggalKedatanganRaw(client);
+    const clientIso = toDateInputValue(rawDate);
     const rmStr = String(client['NO REKAM MEDIS'] || '').trim().toUpperCase();
 
-    const dateMatches = rawDate.startsWith(ymPrefix);
+    const dateMatches = clientIso ? clientIso.startsWith(ymPrefix) : rawDate.startsWith(ymPrefix);
     const rmMatchesMonth = rmStr.includes(`/${mmyyCode}/`);
 
     if (dateMatches || rmMatchesMonth) {
-      sameMonthCount++;
+      if (clientIso && clientIso > targetIso) {
+        hasLaterInSameMonth = true;
+      } else {
+        sameMonthEarlierOrEqual++;
+      }
+
       const seqMatch = rmStr.match(/\/(\d{2,})$/);
       if (seqMatch) {
         const parsedSeq = parseInt(seqMatch[1], 10);
@@ -638,13 +702,15 @@ export function generateNoRekamMedis(
     }
   });
 
-  const nextSeq = Math.max(sameMonthCount + 1, maxSeqInMonth + 1);
+  const nextSeq = hasLaterInSameMonth
+    ? sameMonthEarlierOrEqual + 1
+    : Math.max(sameMonthEarlierOrEqual + 1, maxSeqInMonth + 1);
   const seqPadded = String(nextSeq).padStart(2, '0');
   return `NAI/${genderCode}/${mmyyCode}/${seqPadded}`;
 }
 
 /**
- * Menghitung nomor urut otomatis:
+ * Menghitung nomor urut otomatis secara kronologis:
  * - NO: nomor urut keseluruhan mulai dari 1 hingga berkas terakhir.
  * - NO. 2: nomor urut klien tiap bulan mulai dari 1 (otomatis kembali ke 1 saat ganti bulan).
  */
@@ -654,40 +720,37 @@ export function generateNextClientNumbers(
   existingClients: ClientRecord[],
   excludeClient?: ClientRecord | null
 ): { no: string; no2: string } {
-  const filtered = excludeClient
-    ? existingClients.filter((c) => {
-        if (c === excludeClient) return false;
-        if (
-          typeof excludeClient._rowNumber === 'number' &&
-          typeof c._rowNumber === 'number' &&
-          c._rowNumber === excludeClient._rowNumber
-        ) {
-          return false;
-        }
-        return true;
-      })
-    : existingClients;
+  const filtered = filterOutExcludedClient(existingClients, excludeClient);
+  const isoTarget = toDateInputValue(tanggalKedatangan);
+  const targetYm = isoTarget ? isoTarget.slice(0, 7) : '';
+  const mmyyCode = targetYm ? `${targetYm.slice(5, 7)}${targetYm.slice(2, 4)}` : '';
+  const targetBulan = String(bulanVal || '').trim().toLowerCase();
 
   let maxNo = 0;
+  let overallEarlierOrEqual = 0;
+  let hasLaterOverall = false;
+
+  let sameMonthEarlierOrEqual = 0;
+  let sameMonthCount = 0;
+  let hasLaterInSameMonth = false;
+  let maxNo2 = 0;
+
   filtered.forEach((client) => {
     const rawNo = getClientNoRaw(client);
     const parsed = parseInt(rawNo.replace(/\D/g, ''), 10);
     if (!Number.isNaN(parsed) && parsed > maxNo) {
       maxNo = parsed;
     }
-  });
-  const nextNo = Math.max(maxNo + 1, filtered.length + 1);
 
-  const isoTarget = toDateInputValue(tanggalKedatangan);
-  const targetYm = isoTarget ? isoTarget.slice(0, 7) : '';
-  const mmyyCode = targetYm ? `${targetYm.slice(5, 7)}${targetYm.slice(2, 4)}` : '';
-  const targetBulan = String(bulanVal || '').trim().toLowerCase();
-
-  let sameMonthCount = 0;
-  let maxNo2 = 0;
-
-  filtered.forEach((client) => {
     const clientIso = toDateInputValue(getTanggalKedatanganRaw(client));
+    if (isoTarget) {
+      if (clientIso && clientIso > isoTarget) {
+        hasLaterOverall = true;
+      } else {
+        overallEarlierOrEqual++;
+      }
+    }
+
     const clientYm = clientIso ? clientIso.slice(0, 7) : '';
     const clientBulan = String(client['BULAN'] || '').trim().toLowerCase();
     const rmUpper = String(client['NO REKAM MEDIS'] || '').trim().toUpperCase();
@@ -707,6 +770,11 @@ export function generateNextClientNumbers(
 
     if (isSameMonth) {
       sameMonthCount++;
+      if (isoTarget && clientIso && clientIso > isoTarget) {
+        hasLaterInSameMonth = true;
+      } else {
+        sameMonthEarlierOrEqual++;
+      }
       const rawNo2 = String(client['NO. 2'] ?? '').trim();
       const parsed2 = parseInt(rawNo2.replace(/\D/g, ''), 10);
       if (!Number.isNaN(parsed2) && parsed2 > maxNo2) {
@@ -715,7 +783,13 @@ export function generateNextClientNumbers(
     }
   });
 
-  const nextNo2 = Math.max(sameMonthCount + 1, maxNo2 + 1);
+  const nextNo = hasLaterOverall
+    ? overallEarlierOrEqual + 1
+    : Math.max(maxNo + 1, filtered.length + 1);
+  const nextNo2 = hasLaterInSameMonth
+    ? sameMonthEarlierOrEqual + 1
+    : Math.max(sameMonthCount + 1, maxNo2 + 1);
+
   return {
     no: String(nextNo),
     no2: String(nextNo2),

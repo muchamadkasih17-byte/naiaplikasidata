@@ -21,11 +21,15 @@ import {
   X,
 } from 'lucide-react';
 import { ClientRecord } from './types/client';
-import { fetchClients, fetchStaffFromGas, saveStaffToGas } from './services/api';
+import {
+  fetchClients,
+  fetchStaffFromGas,
+  saveStaffToGas,
+  uploadStaffAvatarToGas,
+} from './services/api';
 import {
   canStaffEditClient,
   exportClientsToCsv,
-  getStaffInitials,
   getStoredBrandLogo,
   getStoredStaffAvatars,
   recordLocalClientOwnership,
@@ -33,6 +37,7 @@ import {
   saveStoredStaffAvatar,
 } from './utils/helpers';
 import { AppLoginScreen } from './components/AppLoginScreen';
+import { StaffAvatar } from './components/StaffAvatar';
 import { ClientDirectory } from './components/ClientDirectory';
 import { ClientFormModal } from './components/ClientFormModal';
 import { ClientDetailModal } from './components/ClientDetailModal';
@@ -269,6 +274,17 @@ export default function App() {
           } catch {
             // Abaikan
           }
+          setStaffAvatars((prev) => {
+            let changed = false;
+            const next = { ...prev };
+            normalized.forEach((s) => {
+              if (s.fotoProfil && next[s.id] !== s.fotoProfil) {
+                next[s.id] = s.fotoProfil;
+                changed = true;
+              }
+            });
+            return changed ? next : prev;
+          });
           setStaffSyncStatus('Tersinkron ke tab Data Karyawan Spreadsheet');
         } else if (pushIfEmpty) {
           const saved = await saveStaffToGas(staffMembers);
@@ -662,20 +678,80 @@ export default function App() {
     }
   };
 
-  const handleUpdateStaffAvatar = (staffId: string, nextAvatar: string | null) => {
-    try {
-      const updated = saveStoredStaffAvatar(staffId, nextAvatar);
-      setStaffAvatars(updated);
-      setToastVariant('success');
-      setToastMessage(
-        nextAvatar
-          ? 'Foto profil pegawai berhasil diperbarui.'
-          : 'Foto profil pegawai berhasil dihapus.'
+  const handleUpdateStaffAvatar = async (staffId: string, nextAvatar: string | null) => {
+    const targetStaff = staffMembers.find((s) => s.id === staffId);
+    const staffName = targetStaff?.name || 'Pegawai';
+
+    if (!nextAvatar) {
+      try {
+        const updatedAvatars = saveStoredStaffAvatar(staffId, null);
+        setStaffAvatars(updatedAvatars);
+      } catch {
+        // Abaikan error hapus cache lokal
+      }
+      const nextStaffList = staffMembers.map((s) =>
+        s.id === staffId ? { ...s, fotoProfil: undefined } : s
       );
+      handleSaveStaff(nextStaffList);
+      setToastVariant('success');
+      setToastMessage('Foto profil pegawai berhasil dihapus.');
+      return;
+    }
+
+    try {
+      const updatedAvatars = saveStoredStaffAvatar(staffId, nextAvatar);
+      setStaffAvatars(updatedAvatars);
     } catch (err) {
       setToastVariant('warning');
       setToastMessage(
         err instanceof Error ? err.message : 'Gagal menyimpan foto profil pegawai ke browser.'
+      );
+      return;
+    }
+
+    try {
+      const safeName =
+        staffName
+          .replace(/[^a-zA-Z0-9_-]+/g, '_')
+          .replace(/^_+|_+$/g, '') || 'Pegawai';
+      const isWebp = nextAvatar.startsWith('data:image/webp');
+      const uploadRes = await uploadStaffAvatarToGas({
+        staffId,
+        staffName,
+        fileName: `Profil_${safeName}_${staffId}.${isWebp ? 'webp' : 'jpg'}`,
+        mimeType: isWebp ? 'image/webp' : 'image/jpeg',
+        fotoBase64: nextAvatar,
+      });
+
+      if (uploadRes.supported && uploadRes.fotoUrl) {
+        const nextStaffList = staffMembers.map((s) =>
+          s.id === staffId ? { ...s, fotoProfil: uploadRes.fotoUrl } : s
+        );
+        const normalized = normalizeStaffMembers(nextStaffList);
+        setStaffMembers(normalized);
+        try {
+          localStorage.setItem(STAFF_STORAGE_KEY, JSON.stringify(normalized));
+        } catch {
+          // Abaikan
+        }
+        try {
+          const syncedAvatars = saveStoredStaffAvatar(staffId, uploadRes.fotoUrl);
+          setStaffAvatars(syncedAvatars);
+        } catch {
+          // Abaikan
+        }
+        setToastVariant('success');
+        setToastMessage(uploadRes.message);
+      } else {
+        setToastVariant('warning');
+        setToastMessage(uploadRes.message);
+      }
+    } catch (err) {
+      setToastVariant('warning');
+      setToastMessage(
+        err instanceof Error
+          ? `Foto tampil di perangkat ini, namun gagal unggah ke Drive: ${err.message}`
+          : 'Foto tampil di perangkat ini, namun gagal sinkron ke Google Drive.'
       );
     }
   };
@@ -716,7 +792,7 @@ export default function App() {
     );
   }
 
-  const loggedInStaffAvatar = staffAvatars[loggedInStaff.id];
+  const loggedInStaffAvatar = staffAvatars[loggedInStaff.id] || loggedInStaff.fotoProfil;
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-800 font-sans antialiased selection:bg-nawasena-100 selection:text-nawasena-900">
@@ -788,17 +864,13 @@ export default function App() {
                   title="Buka Pengaturan untuk mengubah foto profil Anda"
                   className="inline-flex items-center gap-2 hover:opacity-85 transition text-left"
                 >
-                  {loggedInStaffAvatar ? (
-                    <img
-                      src={loggedInStaffAvatar}
-                      alt={`Foto profil ${loggedInStaff.name}`}
-                      className="w-6 h-6 rounded-full object-cover border border-white shadow-sm shrink-0"
-                    />
-                  ) : (
-                    <span className="w-6 h-6 rounded-full bg-nawasena-600 text-white text-[10px] font-bold flex items-center justify-center shrink-0">
-                      {getStaffInitials(loggedInStaff.name)}
-                    </span>
-                  )}
+                  <StaffAvatar
+                    foto={loggedInStaffAvatar}
+                    name={loggedInStaff.name}
+                    sizeClass="w-6 h-6"
+                    textClass="text-[10px]"
+                    className="border border-white shadow-sm"
+                  />
                   <span className="font-semibold text-slate-900 truncate max-w-[120px]">
                     {loggedInStaff.name}
                   </span>

@@ -49,6 +49,10 @@ export const DEFAULT_DRIVE_FOLDER_ID = '1EbYJRwwGjdD192zcR5VS8kCepIEL2BIZ';
 export const DEFAULT_DRIVE_FOLDER_URL =
   'https://drive.google.com/drive/folders/1EbYJRwwGjdD192zcR5VS8kCepIEL2BIZ?usp=drive_link';
 
+export const STAFF_PROFILE_DRIVE_FOLDER_ID = '19eVWiEwkHavcXaVfRyp0bK9EBRiZf4ID';
+export const STAFF_PROFILE_DRIVE_FOLDER_URL =
+  'https://drive.google.com/drive/folders/19eVWiEwkHavcXaVfRyp0bK9EBRiZf4ID?usp=sharing';
+
 export interface GetClientsResponse {
   status: string;
   data?: ClientRecord[];
@@ -69,6 +73,8 @@ export interface PostClientResponse {
   fotoKedatanganUrl?: string;
   fotoKonselingUrl?: string;
   fotoKepulanganUrl?: string;
+  resequencedCount?: number;
+  renamedPhotosCount?: number;
 }
 
 export interface MonthlyReportResponse {
@@ -87,6 +93,7 @@ export interface StaffMemberRecord {
   id: string;
   name: string;
   password: string;
+  fotoProfil?: string;
   roles: {
     konselor: boolean;
     pj: boolean;
@@ -535,3 +542,152 @@ export async function syncDrivePhotosToSheet(): Promise<{
       'Sinkronisasi link foto Google Drive ke Spreadsheet selesai dijalankan.',
   };
 }
+
+export interface ResequenceRecordsResponse {
+  supported: boolean;
+  updatedRows: number;
+  renamedPhotos: number;
+  message: string;
+}
+
+/**
+ * Mengurutkan seluruh data klien secara kronologis berdasarkan TANGGAL KEDATANGAN,
+ * memperbarui NO, NO. 2, dan NO REKAM MEDIS di Google Spreadsheet, serta
+ * mengganti nama file foto di Google Drive agar No. Rekam Medis pada nama file ikut sesuai.
+ */
+export async function resequenceClientRecords(): Promise<ResequenceRecordsResponse> {
+  const response = await fetch(getGasApiUrl(), {
+    method: 'POST',
+    redirect: 'follow',
+    headers: {
+      'Content-Type': 'text/plain;charset=utf-8',
+    },
+    body: JSON.stringify({
+      action: 'resequenceRecords',
+    }),
+  });
+
+  if (!response.ok) {
+    throw new Error(`Gagal merapikan No. RM & foto Drive (HTTP ${response.status}).`);
+  }
+
+  const text = (await response.text()).trim();
+  if (text.startsWith('<')) {
+    throw new Error('Server Google Apps Script mengembalikan HTML saat merapikan No. RM.');
+  }
+
+  const json = JSON.parse(text) as {
+    status?: string;
+    action?: string;
+    resequenceSupported?: boolean;
+    updatedRows?: number;
+    renamedPhotos?: number;
+    message?: string;
+  };
+
+  if (json.status && json.status !== 'success' && json.status !== 'ok') {
+    throw new Error(json.message || 'Gagal merapikan urutan No. Rekam Medis & foto Drive.');
+  }
+
+  const supported =
+    json.resequenceSupported === true || json.action === 'resequenced';
+
+  if (!supported) {
+    return {
+      supported: false,
+      updatedRows: 0,
+      renamedPhotos: 0,
+      message:
+        'Perbarui Code.gs dengan skrip terbaru lalu Deploy Versi Baru agar penomoran ulang otomatis & rename foto Drive aktif.',
+    };
+  }
+
+  return {
+    supported: true,
+    updatedRows: Number(json.updatedRows || 0),
+    renamedPhotos: Number(json.renamedPhotos || 0),
+    message:
+      json.message ||
+      'Nomor Rekam Medis, nomor urut, dan nama file foto Google Drive berhasil disesuaikan.',
+  };
+}
+
+export interface UploadStaffAvatarResponse {
+  supported: boolean;
+  fotoUrl: string;
+  message: string;
+}
+
+/**
+ * Mengunggah foto profil pegawai (Master Admin maupun Staf) ke Google Drive
+ * folder profil karyawan dan mencatat link fotonya ke tab Data Karyawan di Spreadsheet.
+ */
+export async function uploadStaffAvatarToGas(params: {
+  staffId: string;
+  staffName: string;
+  fileName: string;
+  mimeType: string;
+  fotoBase64: string;
+}): Promise<UploadStaffAvatarResponse> {
+  const response = await fetch(getGasApiUrl(), {
+    method: 'POST',
+    redirect: 'follow',
+    headers: {
+      'Content-Type': 'text/plain;charset=utf-8',
+    },
+    body: JSON.stringify({
+      action: 'uploadStaffAvatar',
+      staffId: params.staffId,
+      staffName: params.staffName,
+      folderId: STAFF_PROFILE_DRIVE_FOLDER_ID,
+      fileName: params.fileName,
+      mimeType: params.mimeType,
+      fotoBase64: params.fotoBase64,
+    }),
+  });
+
+  if (!response.ok) {
+    throw new Error(`Gagal mengunggah foto profil ke server (HTTP ${response.status}).`);
+  }
+
+  const text = (await response.text()).trim();
+  if (text.startsWith('<')) {
+    throw new Error('Server Google Apps Script mengembalikan HTML saat mengunggah foto profil.');
+  }
+
+  const json = JSON.parse(text) as {
+    status?: string;
+    action?: string;
+    avatarSupported?: boolean;
+    fotoUrl?: string;
+    message?: string;
+  };
+
+  if (json.status && json.status !== 'success' && json.status !== 'ok') {
+    throw new Error(json.message || 'Server gagal mengunggah foto profil ke Google Drive.');
+  }
+
+  const supported =
+    json.avatarSupported === true ||
+    json.action === 'staffAvatarUploaded' ||
+    Boolean(json.fotoUrl);
+
+  if (!supported || !json.fotoUrl) {
+    return {
+      supported: false,
+      fotoUrl: '',
+      message:
+        'Foto tersimpan lokal. Perbarui Code.gs & Deploy Versi Baru agar foto profil otomatis masuk ke Google Drive & daftar Data Karyawan di Spreadsheet.',
+    };
+  }
+
+  return {
+    supported: true,
+    fotoUrl: json.fotoUrl,
+    message:
+      json.message ||
+      'Foto profil berhasil diunggah ke Google Drive dan dicatat di tab Data Karyawan Spreadsheet.',
+  };
+}
+
+

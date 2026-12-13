@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Cloud,
   Edit2,
+  ExternalLink,
   Eye,
   EyeOff,
   HeartHandshake,
@@ -27,6 +28,7 @@ import {
   DEFAULT_GAS_API_URL,
   getGasApiUrl,
   setGasApiUrl,
+  STAFF_PROFILE_DRIVE_FOLDER_URL,
   StaffMemberRecord,
 } from '../services/api';
 import {
@@ -34,8 +36,8 @@ import {
   compressProfileAvatarOnCanvas,
   formatIndonesianName,
   formatInputWithCursor,
-  getStaffInitials,
 } from '../utils/helpers';
+import { StaffAvatar } from './StaffAvatar';
 
 export type StaffMember = StaffMemberRecord;
 
@@ -128,6 +130,7 @@ export function normalizeStaffMembers(rawList: unknown): StaffMember[] {
       id: String(item.id || `stf-mig-${idx + 1}`),
       name: String(item.name || '').trim(),
       password: String(item.password || DEFAULT_STAFF_PASSWORD),
+      fotoProfil: String(item.fotoProfil || '').trim() || undefined,
       roles: {
         konselor: Boolean(item.roles?.konselor),
         pj: Boolean(item.roles?.pj),
@@ -169,7 +172,7 @@ interface StaffSettingsViewProps {
   brandLogo?: string | null;
   onUpdateBrandLogo?: (nextLogo: string | null) => void;
   staffAvatars?: Record<string, string>;
-  onUpdateStaffAvatar?: (staffId: string, nextAvatar: string | null) => void;
+  onUpdateStaffAvatar?: (staffId: string, nextAvatar: string | null) => Promise<void> | void;
   onSaveStaff: (next: StaffMember[]) => void;
   onSyncStaffNow?: () => void;
   onLogoutApp?: () => void;
@@ -552,7 +555,7 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
     setIsUploadingAvatar(true);
     try {
       const compressedAvatar = await compressProfileAvatarOnCanvas(file);
-      onUpdateStaffAvatar?.(activeStaff.id, compressedAvatar);
+      await onUpdateStaffAvatar?.(activeStaff.id, compressedAvatar);
     } catch (err) {
       setAvatarError(err instanceof Error ? err.message : 'Gagal memproses foto profil pegawai.');
     } finally {
@@ -560,13 +563,20 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
     }
   };
 
-  const handleRemoveAvatar = () => {
+  const handleRemoveAvatar = async () => {
     if (!activeStaff) return;
     setAvatarError(null);
-    onUpdateStaffAvatar?.(activeStaff.id, null);
+    setIsUploadingAvatar(true);
+    try {
+      await onUpdateStaffAvatar?.(activeStaff.id, null);
+    } finally {
+      setIsUploadingAvatar(false);
+    }
   };
 
-  const activeStaffAvatar = activeStaff ? staffAvatars[activeStaff.id] : undefined;
+  const activeStaffAvatar = activeStaff
+    ? staffAvatars[activeStaff.id] || activeStaff.fotoProfil
+    : undefined;
 
   return (
     <div className="space-y-6">
@@ -630,24 +640,42 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
 
           <div className="flex flex-col sm:flex-row sm:items-center gap-4 p-4 rounded-xl bg-slate-50 border border-slate-200">
             <div className="flex items-center gap-4">
-              {activeStaffAvatar ? (
-                <img
-                  src={activeStaffAvatar}
-                  alt={`Foto profil ${activeStaff.name}`}
-                  className="w-16 h-16 rounded-full object-cover border-2 border-white shadow-sm shrink-0"
-                />
-              ) : (
-                <div className="w-16 h-16 rounded-full bg-gradient-to-br from-nawasena-600 to-emerald-700 text-white flex items-center justify-center text-lg font-bold shadow-sm shrink-0">
-                  {getStaffInitials(activeStaff.name)}
-                </div>
-              )}
+              <StaffAvatar
+                foto={activeStaffAvatar}
+                name={activeStaff.name}
+                sizeClass="w-16 h-16"
+                textClass="text-lg"
+                className="border-2 border-white shadow-sm"
+              />
               <div className="space-y-1">
                 <p className="text-sm font-bold text-slate-900">{activeStaff.name}</p>
                 <p className="text-[11px] text-slate-500">
                   {activeStaffAvatar
-                    ? 'Foto profil aktif di bilah atas aplikasi & halaman masuk.'
-                    : 'Belum ada foto profil. Unggah foto JPG, PNG, atau WebP (otomatis dipotong persegi).'}
+                    ? 'Foto profil aktif di bilah atas aplikasi, halaman masuk, & tabel karyawan.'
+                    : 'Belum ada foto profil. Unggah foto JPG, PNG, atau WebP (disimpan ke Google Drive & Spreadsheet).'}
                 </p>
+                <div className="flex flex-wrap items-center gap-3 text-[11px]">
+                  {activeStaff.fotoProfil && activeStaff.fotoProfil.startsWith('http') && (
+                    <a
+                      href={activeStaff.fotoProfil}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 font-medium text-nawasena-700 hover:underline"
+                    >
+                      <ExternalLink className="w-3 h-3" />
+                      <span>Lihat foto di Drive</span>
+                    </a>
+                  )}
+                  <a
+                    href={STAFF_PROFILE_DRIVE_FOLDER_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 font-medium text-slate-600 hover:text-nawasena-700 hover:underline"
+                  >
+                    <ExternalLink className="w-3 h-3" />
+                    <span>Buka Folder Foto Karyawan</span>
+                  </a>
+                </div>
               </div>
             </div>
 
@@ -1193,18 +1221,26 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
                         </td>
                         <td className="py-2.5 px-4 font-semibold text-slate-900">
                           <div className="flex items-center gap-2.5">
-                            {staffAvatars[s.id] ? (
-                              <img
-                                src={staffAvatars[s.id]}
-                                alt={`Foto ${s.name}`}
-                                className="w-7 h-7 rounded-full object-cover border border-slate-200 shrink-0"
-                              />
-                            ) : (
-                              <span className="w-7 h-7 rounded-full bg-nawasena-100 text-nawasena-800 text-[10px] font-bold flex items-center justify-center shrink-0">
-                                {getStaffInitials(s.name)}
-                              </span>
-                            )}
-                            <span>{s.name}</span>
+                            <StaffAvatar
+                              foto={staffAvatars[s.id] || s.fotoProfil}
+                              name={s.name}
+                              sizeClass="w-7 h-7"
+                              textClass="text-[10px]"
+                            />
+                            <div className="flex items-center gap-1.5">
+                              <span>{s.name}</span>
+                              {s.fotoProfil && s.fotoProfil.startsWith('http') && (
+                                <a
+                                  href={s.fotoProfil}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  title="Buka foto profil di Google Drive"
+                                  className="text-nawasena-600 hover:text-nawasena-800"
+                                >
+                                  <ExternalLink className="w-3 h-3" />
+                                </a>
+                              )}
+                            </div>
                           </div>
                         </td>
                         <td className="py-2.5 px-3 text-[11px]">
@@ -1388,59 +1424,61 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
         )}
       </div>
 
-      {/* Pengaturan URL Web App Google Apps Script & Status Tab Data Karyawan */}
-      <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-sky-50 text-sky-700 flex items-center justify-center shrink-0">
-              <Link2 className="w-5 h-5" />
+      {/* Pengaturan URL Web App Google Apps Script (Hanya untuk Master Admin / Super Admin) */}
+      {isMasterAdminVerified && (
+        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-sky-50 text-sky-700 flex items-center justify-center shrink-0">
+                <Link2 className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  Koneksi URL Web App Google Apps Script
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Terhubung ke tab <strong>Data Klien</strong> &amp; <strong>Data Karyawan</strong> pada Google Spreadsheet Anda.
+                </p>
+              </div>
             </div>
-            <div>
-              <h3 className="text-sm font-bold text-slate-900">
-                Koneksi URL Web App Google Apps Script
-              </h3>
-              <p className="text-xs text-slate-500">
-                Terhubung ke tab <strong>Data Klien</strong> &amp; <strong>Data Karyawan</strong> pada Google Spreadsheet Anda.
-              </p>
-            </div>
+
+            {staffSyncStatus && (
+              <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-600 bg-slate-100 px-3 py-1.5 rounded-lg">
+                <Cloud className="w-3.5 h-3.5 text-nawasena-600 shrink-0" />
+                <span>{staffSyncStatus}</span>
+              </div>
+            )}
           </div>
 
-          {staffSyncStatus && (
-            <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-600 bg-slate-100 px-3 py-1.5 rounded-lg">
-              <Cloud className="w-3.5 h-3.5 text-nawasena-600 shrink-0" />
-              <span>{staffSyncStatus}</span>
+          <form onSubmit={handleSaveGasUrl} className="flex flex-col sm:flex-row gap-2.5">
+            <input
+              type="url"
+              value={gasUrl}
+              onChange={(e) => setGasUrl(e.target.value)}
+              placeholder={DEFAULT_GAS_API_URL}
+              aria-label="URL Web App Google Apps Script"
+              className="flex-1 px-3.5 py-2 text-xs font-mono border border-slate-300 rounded-xl focus:ring-2 focus:ring-nawasena-500 focus:border-nawasena-500 focus:outline-none"
+            />
+            <div className="flex gap-2 shrink-0">
+              <button
+                type="submit"
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-nawasena-600 hover:bg-nawasena-700 rounded-xl transition"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>Simpan URL</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleResetGasUrl}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Default</span>
+              </button>
             </div>
-          )}
+          </form>
         </div>
-
-        <form onSubmit={handleSaveGasUrl} className="flex flex-col sm:flex-row gap-2.5">
-          <input
-            type="url"
-            value={gasUrl}
-            onChange={(e) => setGasUrl(e.target.value)}
-            placeholder={DEFAULT_GAS_API_URL}
-            aria-label="URL Web App Google Apps Script"
-            className="flex-1 px-3.5 py-2 text-xs font-mono border border-slate-300 rounded-xl focus:ring-2 focus:ring-nawasena-500 focus:border-nawasena-500 focus:outline-none"
-          />
-          <div className="flex gap-2 shrink-0">
-            <button
-              type="submit"
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-nawasena-600 hover:bg-nawasena-700 rounded-xl transition"
-            >
-              <Save className="w-3.5 h-3.5" />
-              <span>Simpan URL</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleResetGasUrl}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Default</span>
-            </button>
-          </div>
-        </form>
-      </div>
+      )}
     </div>
   );
 };

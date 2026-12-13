@@ -5,12 +5,13 @@ import {
   ExternalLink,
   Eye,
   FolderSync,
+  ListOrdered,
   Pencil,
   RefreshCw,
   Trash2,
 } from 'lucide-react';
 import { ALL_55_COLUMNS, ClientRecord } from '../types/client';
-import { syncDrivePhotosToSheet } from '../services/api';
+import { resequenceClientRecords, syncDrivePhotosToSheet } from '../services/api';
 import {
   exportClientsToCsv,
   formatCellValue,
@@ -42,6 +43,7 @@ export const FullSpreadsheetView: React.FC<FullSpreadsheetViewProps> = ({
 }) => {
   const [selectedSet, setSelectedSet] = useState<Set<ClientRecord>>(() => new Set());
   const [isSyncingDrive, setIsSyncingDrive] = useState(false);
+  const [isResequencing, setIsResequencing] = useState(false);
 
   const handleSyncDrivePhotos = async () => {
     setIsSyncingDrive(true);
@@ -59,6 +61,25 @@ export const FullSpreadsheetView: React.FC<FullSpreadsheetViewProps> = ({
       );
     } finally {
       setIsSyncingDrive(false);
+    }
+  };
+
+  const handleResequenceRecords = async () => {
+    setIsResequencing(true);
+    try {
+      const res = await resequenceClientRecords();
+      onNotify?.(res.message);
+      if (res.supported) {
+        onRefresh();
+      }
+    } catch (err) {
+      onNotify?.(
+        err instanceof Error
+          ? err.message
+          : 'Gagal mengurutkan ulang No. Rekam Medis & nama file foto.'
+      );
+    } finally {
+      setIsResequencing(false);
     }
   };
 
@@ -115,8 +136,17 @@ export const FullSpreadsheetView: React.FC<FullSpreadsheetViewProps> = ({
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
+            onClick={() => void handleResequenceRecords()}
+            disabled={isLoading || isResequencing || isSyncingDrive}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-xl transition disabled:opacity-50 whitespace-nowrap"
+          >
+            <ListOrdered className={`w-3.5 h-3.5 ${isResequencing ? 'animate-pulse' : ''}`} />
+            <span>{isResequencing ? 'Merapikan...' : 'Rapikan No. RM & Foto'}</span>
+          </button>
+          <button
+            type="button"
             onClick={() => void handleSyncDrivePhotos()}
-            disabled={isLoading || isSyncingDrive}
+            disabled={isLoading || isSyncingDrive || isResequencing}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-nawasena-700 bg-nawasena-50 hover:bg-nawasena-100 border border-nawasena-200 rounded-xl transition disabled:opacity-50 whitespace-nowrap"
           >
             <FolderSync className={`w-3.5 h-3.5 ${isSyncingDrive ? 'animate-spin' : ''}`} />

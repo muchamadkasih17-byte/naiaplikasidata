@@ -76,7 +76,7 @@ export interface ClientRecord {
   _createdById?: string;
   _createdByName?: string;
 
-  [key: string]: string | number | PhotoUploadItem[] | undefined;
+  [key: string]: string | number | boolean | PhotoUploadItem[] | undefined;
 }
 
 export type ClientColumnKey = keyof ClientRecord & string;
@@ -133,6 +133,7 @@ export interface ClientPostPayload extends ClientRecord {
   folderId?: string;
   driveFolderId?: string;
   photos?: PhotoUploadItem[];
+  skipResequence?: boolean;
   createdById?: string;
   createdByName?: string;
 }

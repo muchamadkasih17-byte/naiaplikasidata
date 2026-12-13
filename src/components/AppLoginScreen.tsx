@@ -10,7 +10,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { DEFAULT_STAFF_PASSWORD, StaffMember } from './StaffSettingsView';
-import { getStaffInitials } from '../utils/helpers';
+import { StaffAvatar } from './StaffAvatar';
 
 interface AppLoginScreenProps {
   staffMembers: StaffMember[];
@@ -55,7 +55,9 @@ export const AppLoginScreen: React.FC<AppLoginScreenProps> = ({
   }, [staffMembers, selectedStaffId, defaultStaffId]);
 
   const selectedStaff = staffMembers.find((s) => s.id === selectedStaffId) || null;
-  const selectedStaffAvatar = selectedStaff ? staffAvatars[selectedStaff.id] : undefined;
+  const selectedStaffAvatar = selectedStaff
+    ? staffAvatars[selectedStaff.id] || selectedStaff.fotoProfil
+    : undefined;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -109,16 +111,13 @@ export const AppLoginScreen: React.FC<AppLoginScreenProps> = ({
 
         <div className="p-6 space-y-5">
           <div className="flex items-center gap-3">
-            {selectedStaffAvatar ? (
-              <img
-                src={selectedStaffAvatar}
-                alt={`Foto profil ${selectedStaff?.name || 'pegawai'}`}
-                className="w-11 h-11 rounded-full object-cover border border-slate-200 shadow-sm shrink-0"
+            {selectedStaff ? (
+              <StaffAvatar
+                foto={selectedStaffAvatar}
+                name={selectedStaff.name}
+                sizeClass="w-11 h-11"
+                textClass="text-xs"
               />
-            ) : selectedStaff ? (
-              <div className="w-11 h-11 rounded-full bg-nawasena-100 text-nawasena-800 border border-nawasena-200 flex items-center justify-center text-xs font-bold shrink-0">
-                {getStaffInitials(selectedStaff.name)}
-              </div>
             ) : (
               <div className="w-11 h-11 rounded-full bg-nawasena-50 text-nawasena-700 flex items-center justify-center shrink-0">
                 <Lock className="w-4 h-4" />
