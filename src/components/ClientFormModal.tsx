@@ -68,7 +68,7 @@ interface ClientFormModalProps {
   staffMembers: StaffMember[];
   onClose: () => void;
   onStepSynced?: () => void;
-  onSuccess: (savedName: string, isEdit?: boolean) => void;
+  onSuccess: (savedName: string, isEdit?: boolean, photoWarning?: string) => void;
 }
 
 const INPUT_CLASS =
@@ -808,7 +808,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     );
 
     try {
-      const compressed = await compressImageOnCanvas(file, 800, 0.8);
+      const compressed = await compressImageOnCanvas(file, 800, 0.82, 300);
       setPhotoSlots((prev) =>
         prev.map((s) =>
           s.id === slotId ? { ...s, photoData: compressed, isCompressing: false } : s
@@ -1133,17 +1133,54 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
       return;
     }
 
+    const hasNewPhotos = photoSlots.some((slot) => Boolean(slot.photoData));
     setIsSubmitting(true);
     try {
       const payload = buildClientPayload(trimmedName, true);
-      await saveClient(payload);
+      const res = await saveClient(payload);
+      const serverPhotoWarnings = Array.isArray(res.photoErrors)
+        ? res.photoErrors.filter(Boolean)
+        : [];
+      const photoWarning =
+        serverPhotoWarnings.length > 0
+          ? `Peringatan upload foto gagal: ${serverPhotoWarnings.join('; ')}. Data teks tetap tersimpan ke Spreadsheet.`
+          : res.warning || undefined;
+
       clearDraftStorage();
       setIsConfirmingSubmit(false);
-      onSuccess(trimmedName, isEditMode);
-    } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : 'Terjadi kesalahan saat menyimpan data ke server.'
-      );
+      onSuccess(trimmedName, isEditMode, photoWarning);
+    } catch (photoSaveErr) {
+      const failReason =
+        photoSaveErr instanceof Error
+          ? photoSaveErr.message
+          : 'Gagal mengunggah foto ke Google Drive.';
+
+      if (hasNewPhotos) {
+        try {
+          const textOnlyPayload = buildClientPayload(trimmedName, false);
+          const textRes = await saveClient(textOnlyPayload);
+          if (typeof textRes.rowNumber === 'number' && textRes.rowNumber >= 2) {
+            setSyncedRowNumber(textRes.rowNumber);
+          }
+          clearDraftStorage();
+          setIsConfirmingSubmit(false);
+          onSuccess(
+            trimmedName,
+            isEditMode,
+            `Data teks klien "${trimmedName}" tetap berhasil disimpan ke Spreadsheet, namun upload foto gagal (${failReason}). Anda dapat mengunggah foto ulang melalui Edit Data.`
+          );
+          return;
+        } catch (textOnlyErr) {
+          setErrorMsg(
+            textOnlyErr instanceof Error
+              ? textOnlyErr.message
+              : 'Terjadi kesalahan saat menyimpan data ke server.'
+          );
+          return;
+        }
+      }
+
+      setErrorMsg(failReason);
     } finally {
       setIsSubmitting(false);
     }
@@ -2398,10 +2435,10 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                 <div className="p-4 bg-sky-50/60 border border-sky-200/80 rounded-xl space-y-4">
                   <div>
                     <h4 className="text-xs font-bold text-sky-900">
-                      Foto Dokumentasi Klien (3 Kolom Spreadsheet · Kompresi Canvas 800px)
+                      Foto Dokumentasi Klien (3 Kolom Spreadsheet · Kompresi Maks. 800px &amp; 300KB)
                     </h4>
                     <p className="text-[11px] text-slate-600 mt-0.5">
-                      Masing-masing foto langsung masuk ke folder Google Drive &amp; kolom Spreadsheet tersendiri: <strong>FOTO KEDATANGAN</strong>, <strong>FOTO KONSELING</strong>, dan <strong>FOTO KEPULANGAN</strong>.
+                      Masing-masing foto dikompres otomatis maksimal 800px dan 300KB, lalu masuk ke folder Google Drive &amp; kolom Spreadsheet tersendiri: <strong>FOTO KEDATANGAN</strong>, <strong>FOTO KONSELING</strong>, dan <strong>FOTO KEPULANGAN</strong>.
                     </p>
                   </div>
 

@@ -5,6 +5,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   BarChart3,
   CheckCircle2,
   ClipboardList,
@@ -117,6 +118,7 @@ export default function App() {
   const [deletingClients, setDeletingClients] = useState<ClientRecord[]>([]);
   const [isFormModalOpen, setIsFormModalOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toastVariant, setToastVariant] = useState<'success' | 'warning'>('success');
   const [staffMembers, setStaffMembers] = useState<StaffMember[]>(() => {
     try {
       const saved = localStorage.getItem(STAFF_STORAGE_KEY);
@@ -371,9 +373,13 @@ export default function App() {
 
   useEffect(() => {
     if (!toastMessage) return;
-    const timer = window.setTimeout(() => setToastMessage(null), 4500);
+    const duration = toastVariant === 'warning' ? 10000 : 4500;
+    const timer = window.setTimeout(() => {
+      setToastMessage(null);
+      setToastVariant('success');
+    }, duration);
     return () => window.clearTimeout(timer);
-  }, [toastMessage]);
+  }, [toastMessage, toastVariant]);
 
   const handleSaveStaff = (next: StaffMember[]) => {
     const normalized = normalizeStaffMembers(next);
@@ -432,14 +438,20 @@ export default function App() {
     await loadClients();
   };
 
-  const handleFormSuccess = async (savedName: string, isEdit = false) => {
+  const handleFormSuccess = async (savedName: string, isEdit = false, photoWarning?: string) => {
     setIsFormModalOpen(false);
     setEditingClient(null);
-    setToastMessage(
-      isEdit
-        ? `Perubahan data klien "${savedName}" berhasil disimpan ke Google Spreadsheet.`
-        : `Data klien "${savedName}" berhasil disimpan ke Google Spreadsheet.`
-    );
+    if (photoWarning) {
+      setToastVariant('warning');
+      setToastMessage(photoWarning);
+    } else {
+      setToastVariant('success');
+      setToastMessage(
+        isEdit
+          ? `Perubahan data klien "${savedName}" berhasil disimpan ke Google Spreadsheet.`
+          : `Data klien "${savedName}" berhasil disimpan ke Google Spreadsheet.`
+      );
+    }
     await loadClients();
   };
 
@@ -477,14 +489,28 @@ export default function App() {
     <div className="min-h-screen bg-slate-50 text-slate-800 font-sans antialiased selection:bg-nawasena-100 selection:text-nawasena-900">
       {/* Toast Notification Container */}
       {toastMessage && (
-        <div className="fixed bottom-5 right-5 z-50 flex items-center gap-2.5 px-4 py-3 rounded-xl shadow-lg border bg-emerald-700 text-white border-emerald-600 text-xs font-medium">
-          <CheckCircle2 className="w-4 h-4 shrink-0" />
+        <div
+          role={toastVariant === 'warning' ? 'alert' : 'status'}
+          className={`fixed bottom-5 right-5 z-50 max-w-md flex items-start gap-2.5 px-4 py-3 rounded-xl shadow-lg border text-xs font-medium ${
+            toastVariant === 'warning'
+              ? 'bg-amber-600 text-white border-amber-500'
+              : 'bg-emerald-700 text-white border-emerald-600'
+          }`}
+        >
+          {toastVariant === 'warning' ? (
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+          ) : (
+            <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+          )}
           <span>{toastMessage}</span>
           <button
             type="button"
-            onClick={() => setToastMessage(null)}
+            onClick={() => {
+              setToastMessage(null);
+              setToastVariant('success');
+            }}
             aria-label="Tutup notifikasi"
-            className="ml-1 text-emerald-100 hover:text-white"
+            className="ml-1 opacity-80 hover:opacity-100 shrink-0"
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -701,7 +727,9 @@ export default function App() {
           setEditingClient(null);
         }}
         onStepSynced={() => void loadClients()}
-        onSuccess={(name, isEdit) => void handleFormSuccess(name, isEdit)}
+        onSuccess={(name, isEdit, photoWarning) =>
+          void handleFormSuccess(name, isEdit, photoWarning)
+        }
       />
 
       {/* Modal 2: Detail Lengkap 54 Kolom */}

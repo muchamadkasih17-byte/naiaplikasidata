@@ -361,12 +361,14 @@ export interface CompressedPhotoResult {
 }
 
 /**
- * Mengompres gambar menggunakan Canvas dengan lebar maksimal 800px dan kualitas JPEG 0.8.
+ * Mengompres gambar menggunakan Canvas dengan dimensi terpanjang maksimal 800px
+ * dan ukuran hasil maksimal 300KB (menurunkan kualitas/skala bertahap jika perlu).
  */
 export async function compressImageOnCanvas(
   file: File,
-  maxWidth = 800,
-  quality = 0.8
+  maxDimension = 800,
+  initialQuality = 0.82,
+  maxSizeKB = 300
 ): Promise<CompressedPhotoResult> {
   const originalSizeKB = Math.max(1, Math.round(file.size / 1024));
 
@@ -392,48 +394,76 @@ export async function compressImageOnCanvas(
   let targetWidth = img.naturalWidth || img.width || 1;
   let targetHeight = img.naturalHeight || img.height || 1;
 
-  if (targetWidth > maxWidth) {
-    targetHeight = Math.max(1, Math.round((targetHeight * maxWidth) / targetWidth));
-    targetWidth = maxWidth;
+  if (targetWidth > maxDimension || targetHeight > maxDimension) {
+    if (targetWidth >= targetHeight) {
+      targetHeight = Math.max(1, Math.round((targetHeight * maxDimension) / targetWidth));
+      targetWidth = maxDimension;
+    } else {
+      targetWidth = Math.max(1, Math.round((targetWidth * maxDimension) / targetHeight));
+      targetHeight = maxDimension;
+    }
   }
-
-  const canvas = document.createElement('canvas');
-  canvas.width = targetWidth;
-  canvas.height = targetHeight;
-
-  const ctx = canvas.getContext('2d');
-  if (!ctx) {
-    throw new Error('Canvas tidak didukung pada peramban ini.');
-  }
-
-  // Isi latar putih agar gambar PNG transparan tidak menjadi hitam saat dikonversi ke JPEG
-  ctx.fillStyle = '#FFFFFF';
-  ctx.fillRect(0, 0, targetWidth, targetHeight);
-  ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
 
   const mimeType = 'image/jpeg';
-  const compressedDataUrl = canvas.toDataURL(mimeType, quality);
-  const base64Part = compressedDataUrl.split(',')[1] || '';
+  const maxBytes = maxSizeKB * 1024;
+  const encodeAtSize = (w: number, h: number, q: number) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Canvas tidak didukung pada peramban ini.');
+    }
+    // Isi latar putih agar gambar PNG transparan tidak menjadi hitam saat dikonversi ke JPEG
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(img, 0, 0, w, h);
 
-  if (!base64Part) {
+    const dataUrl = canvas.toDataURL(mimeType, q);
+    const base64Part = dataUrl.split(',')[1] || '';
+    const approxBytes = Math.round((base64Part.length * 3) / 4);
+    return { dataUrl, base64Part, approxBytes };
+  };
+
+  let bestWidth = targetWidth;
+  let bestHeight = targetHeight;
+  let encoded = encodeAtSize(bestWidth, bestHeight, initialQuality);
+
+  // Turunkan kualitas bertahap hingga ukuran <= 300KB
+  const qualitySteps = [initialQuality, 0.72, 0.62, 0.52, 0.42, 0.34, 0.26];
+  for (let i = 1; i < qualitySteps.length && encoded.approxBytes > maxBytes; i++) {
+    encoded = encodeAtSize(bestWidth, bestHeight, qualitySteps[i]);
+  }
+
+  // Jika masih > 300KB (mis. gambar sangat detail), perkecil dimensi bertahap
+  let scalePass = 0;
+  while (encoded.approxBytes > maxBytes && scalePass < 4 && bestWidth > 200 && bestHeight > 200) {
+    scalePass++;
+    bestWidth = Math.max(200, Math.round(bestWidth * 0.8));
+    bestHeight = Math.max(200, Math.round(bestHeight * 0.8));
+    encoded = encodeAtSize(bestWidth, bestHeight, 0.55);
+    if (encoded.approxBytes > maxBytes) {
+      encoded = encodeAtSize(bestWidth, bestHeight, 0.38);
+    }
+  }
+
+  if (!encoded.base64Part) {
     throw new Error('Gagal mengonversi gambar hasil kompresi.');
   }
 
-  const approxBytes = Math.round((base64Part.length * 3) / 4);
-  const compressedSizeKB = Math.max(1, Math.round(approxBytes / 1024));
-
+  const compressedSizeKB = Math.max(1, Math.round(encoded.approxBytes / 1024));
   const baseName = file.name.replace(/\.[^.]+$/, '') || 'foto_klien';
   const safeFileName = `${baseName.replace(/[^a-zA-Z0-9_-]/g, '_')}.jpg`;
 
   return {
-    dataUrl: compressedDataUrl,
-    fotoBase64: base64Part,
+    dataUrl: encoded.dataUrl,
+    fotoBase64: encoded.base64Part,
     fileName: safeFileName,
     mimeType,
     originalSizeKB,
     compressedSizeKB,
-    width: targetWidth,
-    height: targetHeight,
+    width: bestWidth,
+    height: bestHeight,
   };
 }
 

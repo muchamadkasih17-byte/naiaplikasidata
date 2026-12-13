@@ -62,6 +62,8 @@ export interface PostClientResponse {
   no?: string | number;
   no2?: string | number;
   message?: string;
+  warning?: string;
+  photoErrors?: string[];
   data?: unknown;
   fotoUrl?: string;
   fotoKedatanganUrl?: string;
