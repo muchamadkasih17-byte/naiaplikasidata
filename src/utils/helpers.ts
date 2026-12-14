@@ -928,12 +928,52 @@ export function recordLocalClientOwnership(
   }
 }
 
-export function canStaffEditClient(
+export function parsePjPenjemputanPair(rawValue: unknown): { pj1: string; pj2: string } {
+  const raw = String(rawValue ?? '').trim();
+  if (!raw) return { pj1: '', pj2: '' };
+  const parts = raw
+    .split(/\s*(?:\/|;)\s*/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  return {
+    pj1: parts[0] || '',
+    pj2: parts.slice(1).join(' / '),
+  };
+}
+
+export function formatPjPenjemputanPair(pj1: string, pj2: string): string {
+  return [pj1.trim(), pj2.trim()].filter(Boolean).join(' / ');
+}
+
+export function composeAlamatRumah(record: {
+  'JL/DESA - RT/RW'?: string;
+  'DESA/KELURAHAN'?: string;
+  'KECAMATAN'?: string;
+  'KABUPATEN'?: string;
+  'PROVINSI'?: string;
+}): string {
+  const jl = String(record['JL/DESA - RT/RW'] || '').trim();
+  const desa = String(record['DESA/KELURAHAN'] || '').trim();
+  const kec = String(record['KECAMATAN'] || '').trim();
+  const kab = String(record['KABUPATEN'] || '').trim();
+  const prov = String(record['PROVINSI'] || '').trim();
+
+  const parts = [
+    jl,
+    desa ? (desa.toLowerCase().startsWith('desa') || desa.toLowerCase().startsWith('kel') ? desa : `Ds./Kel. ${desa}`) : '',
+    kec ? (kec.toLowerCase().startsWith('kec') ? kec : `Kec. ${kec}`) : '',
+    kab,
+    prov,
+  ].filter(Boolean);
+
+  return parts.join(', ');
+}
+
+export function isClientFilledByAccount(
   client: ClientRecord,
-  staff: { id: string; name: string; roles: { masterAdmin: boolean } } | null | undefined
+  staff: { id: string; name: string } | null | undefined
 ): boolean {
   if (!staff) return false;
-  if (staff.roles.masterAdmin) return true;
 
   const staffId = staff.id.trim().toLowerCase();
   const staffName = staff.name.trim().toLowerCase();
@@ -970,14 +1010,26 @@ export function canStaffEditClient(
 
   if (staffName) {
     const konselor = String(client['NAMA KONSELOR'] || '').trim().toLowerCase();
-    const pj = String(client['PJ PENJEMPUTAN'] || '').trim().toLowerCase();
     const asst = String(client['ASST. KONSELOR'] || '').trim().toLowerCase();
-    if (konselor === staffName || pj === staffName || asst === staffName) {
+    const pjParts = String(client['PJ PENJEMPUTAN'] || '')
+      .split(/\s*(?:\/|;|,)\s*/)
+      .map((p) => p.trim().toLowerCase())
+      .filter(Boolean);
+    if (konselor === staffName || asst === staffName || pjParts.includes(staffName)) {
       return true;
     }
   }
 
   return false;
+}
+
+export function canStaffEditClient(
+  client: ClientRecord,
+  staff: { id: string; name: string; roles: { masterAdmin: boolean } } | null | undefined
+): boolean {
+  if (!staff) return false;
+  if (staff.roles.masterAdmin) return true;
+  return isClientFilledByAccount(client, staff);
 }
 
 const INDONESIAN_TITLE_ACRONYMS = new Set([
@@ -1393,6 +1445,219 @@ export async function compressProfileAvatarOnCanvas(file: File): Promise<string>
   }
   return jpegUrl;
 }
+
+const STAFF_NOTIFICATIONS_STORAGE_KEY = 'nawasena_staff_notifications_v1';
+const STAFF_DISMISSED_NOTIF_KEY = 'nawasena_staff_dismissed_notif_v1';
+
+export interface StaffAssignmentNotification {
+  id: string;
+  targetStaffName: string;
+  clientName: string;
+  noRekamMedis: string;
+  tanggalKedatangan: string;
+  sumberPasien: string;
+  createdByName: string;
+  createdAt: string;
+  rowNumber?: number;
+}
+
+export interface PendingStaffClientTask {
+  notificationId: string;
+  client: ClientRecord;
+  clientName: string;
+  noRekamMedis: string;
+  tanggalKedatangan: string;
+  sumberPasien: string;
+  assignedBy: string;
+}
+
+function buildClientNotificationKey(
+  noRekamMedis: unknown,
+  clientName: unknown,
+  rowNumber?: number
+): string {
+  const rm = String(noRekamMedis || '').trim().toLowerCase();
+  if (rm) return `rm:${rm}`;
+  if (typeof rowNumber === 'number' && rowNumber >= 2) return `row:${rowNumber}`;
+  return `name:${String(clientName || '').trim().toLowerCase()}`;
+}
+
+export function isClientPendingStaffCompletion(client: ClientRecord): boolean {
+  const nama = String(client['NAMA LENGKAP'] || '').trim();
+  const konselor = String(client['NAMA KONSELOR'] || '').trim();
+  const pulang = String(client['TANGGAL KEPULANGAN'] || '').trim();
+  if (!nama || !konselor || pulang) return false;
+
+  const staffDetailKeys: Array<keyof ClientRecord> = [
+    'NIK',
+    'NAMA IBU',
+    'NAMA AYAH',
+    'TEMPAT LAHIR',
+    'TANGGAL LAHIR',
+    'JL/DESA - RT/RW',
+    'DESA/KELURAHAN',
+    'KECAMATAN',
+    'KABUPATEN',
+    'NO TELEPON/ HP',
+    'NAMA KELUARGA (BS DIHUB)',
+  ];
+  return staffDetailKeys.every((k) => String(client[k] ?? '').trim() === '');
+}
+
+export function addStaffAssignmentNotification(params: {
+  targetStaffName: string;
+  clientName: string;
+  noRekamMedis: string;
+  tanggalKedatangan: string;
+  sumberPasien: string;
+  createdByName: string;
+  rowNumber?: number;
+}): void {
+  const target = params.targetStaffName.trim();
+  const clientName = params.clientName.trim();
+  if (!target || !clientName) return;
+
+  try {
+    const raw = localStorage.getItem(STAFF_NOTIFICATIONS_STORAGE_KEY);
+    const list: StaffAssignmentNotification[] = raw ? JSON.parse(raw) : [];
+    const safeList = Array.isArray(list) ? list : [];
+    const newKey = buildClientNotificationKey(
+      params.noRekamMedis,
+      clientName,
+      params.rowNumber
+    );
+    const filtered = safeList.filter((item) => {
+      const itemKey = buildClientNotificationKey(
+        item.noRekamMedis,
+        item.clientName,
+        item.rowNumber
+      );
+      return !(
+        item.targetStaffName.trim().toLowerCase() === target.toLowerCase() &&
+        itemKey === newKey
+      );
+    });
+    filtered.push({
+      id: `notif-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      targetStaffName: target,
+      clientName,
+      noRekamMedis: params.noRekamMedis.trim(),
+      tanggalKedatangan: params.tanggalKedatangan.trim(),
+      sumberPasien: params.sumberPasien.trim(),
+      createdByName: params.createdByName.trim() || 'Master Admin',
+      createdAt: new Date().toISOString(),
+      rowNumber: params.rowNumber,
+    });
+    localStorage.setItem(STAFF_NOTIFICATIONS_STORAGE_KEY, JSON.stringify(filtered.slice(-200)));
+
+    // Hapus dari daftar dismissed jika ada penugasan baru dengan kunci yang sama
+    const dismissedRaw = localStorage.getItem(STAFF_DISMISSED_NOTIF_KEY);
+    if (dismissedRaw) {
+      const dismissedMap = JSON.parse(dismissedRaw) as Record<string, string[]>;
+      const staffKey = target.toLowerCase();
+      if (Array.isArray(dismissedMap[staffKey])) {
+        dismissedMap[staffKey] = dismissedMap[staffKey].filter((k) => k !== newKey);
+        localStorage.setItem(STAFF_DISMISSED_NOTIF_KEY, JSON.stringify(dismissedMap));
+      }
+    }
+  } catch {
+    // Abaikan jika localStorage tidak tersedia
+  }
+}
+
+export function dismissStaffAssignmentNotification(
+  staffName: string,
+  client: ClientRecord
+): void {
+  const staffKey = staffName.trim().toLowerCase();
+  if (!staffKey) return;
+  const clientKey = buildClientNotificationKey(
+    client['NO REKAM MEDIS'],
+    client['NAMA LENGKAP'],
+    client._rowNumber
+  );
+
+  try {
+    const raw = localStorage.getItem(STAFF_DISMISSED_NOTIF_KEY);
+    const dismissedMap: Record<string, string[]> = raw ? JSON.parse(raw) : {};
+    const existing = Array.isArray(dismissedMap[staffKey]) ? dismissedMap[staffKey] : [];
+    if (!existing.includes(clientKey)) {
+      dismissedMap[staffKey] = [...existing, clientKey].slice(-200);
+      localStorage.setItem(STAFF_DISMISSED_NOTIF_KEY, JSON.stringify(dismissedMap));
+    }
+  } catch {
+    // Abaikan
+  }
+}
+
+export function getPendingStaffClientTasks(
+  staff: { id: string; name: string; roles: { masterAdmin: boolean } } | null | undefined,
+  clients: ClientRecord[]
+): PendingStaffClientTask[] {
+  if (!staff || !staff.name.trim()) return [];
+  const staffKey = staff.name.trim().toLowerCase();
+
+  let dismissedKeys = new Set<string>();
+  let storedNotifications: StaffAssignmentNotification[] = [];
+  try {
+    const dismissedRaw = localStorage.getItem(STAFF_DISMISSED_NOTIF_KEY);
+    if (dismissedRaw) {
+      const map = JSON.parse(dismissedRaw) as Record<string, string[]>;
+      if (Array.isArray(map[staffKey])) {
+        dismissedKeys = new Set(map[staffKey]);
+      }
+    }
+    const notifRaw = localStorage.getItem(STAFF_NOTIFICATIONS_STORAGE_KEY);
+    if (notifRaw) {
+      const parsed = JSON.parse(notifRaw);
+      if (Array.isArray(parsed)) {
+        storedNotifications = parsed.filter(
+          (n: StaffAssignmentNotification) =>
+            String(n.targetStaffName || '').trim().toLowerCase() === staffKey
+        );
+      }
+    }
+  } catch {
+    // Abaikan
+  }
+
+  const storedByClientKey = new Map<string, StaffAssignmentNotification>();
+  storedNotifications.forEach((n) => {
+    const k = buildClientNotificationKey(n.noRekamMedis, n.clientName, n.rowNumber);
+    storedByClientKey.set(k, n);
+  });
+
+  const tasks: PendingStaffClientTask[] = [];
+  const seenKeys = new Set<string>();
+
+  clients.forEach((client) => {
+    const konselor = String(client['NAMA KONSELOR'] || '').trim().toLowerCase();
+    if (!konselor || konselor !== staffKey) return;
+    if (!isClientPendingStaffCompletion(client)) return;
+
+    const k = buildClientNotificationKey(
+      client['NO REKAM MEDIS'],
+      client['NAMA LENGKAP'],
+      client._rowNumber
+    );
+    if (dismissedKeys.has(k) || seenKeys.has(k)) return;
+    seenKeys.add(k);
+
+    const matchedNotif = storedByClientKey.get(k);
+    tasks.push({
+      notificationId: matchedNotif?.id || `task-${k}`,
+      client,
+      clientName: String(client['NAMA LENGKAP'] || '').trim(),
+      noRekamMedis: String(client['NO REKAM MEDIS'] || '').trim(),
+      tanggalKedatangan: getTanggalKedatanganRaw(client),
+      sumberPasien: String(client['SUMBER PASIEN'] || '').trim(),
+      assignedBy: matchedNotif?.createdByName || String(client._createdByName || 'Master Admin'),
+    });
+  });
+
+  return tasks;
+}
+
 
 
 

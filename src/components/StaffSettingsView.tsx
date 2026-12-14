@@ -595,27 +595,29 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
             </p>
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {onSyncStaffNow && (
+        {isMasterAdminVerified && (
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {onSyncStaffNow && (
+              <button
+                type="button"
+                disabled={isSyncingStaff}
+                onClick={onSyncStaffNow}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-nawasena-800 bg-nawasena-50 border border-teal-200 hover:bg-nawasena-100 rounded-xl transition whitespace-nowrap disabled:opacity-60"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isSyncingStaff ? 'animate-spin' : ''}`} />
+                <span>Sinkron ke Spreadsheet</span>
+              </button>
+            )}
             <button
               type="button"
-              disabled={isSyncingStaff}
-              onClick={onSyncStaffNow}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-nawasena-800 bg-nawasena-50 border border-teal-200 hover:bg-nawasena-100 rounded-xl transition whitespace-nowrap disabled:opacity-60"
+              onClick={handleResetDefault}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition whitespace-nowrap"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${isSyncingStaff ? 'animate-spin' : ''}`} />
-              <span>Sinkron ke Spreadsheet</span>
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Reset Default</span>
             </button>
-          )}
-          <button
-            type="button"
-            onClick={handleResetDefault}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition whitespace-nowrap"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>Reset Default</span>
-          </button>
-        </div>
+          </div>
+        )}
       </div>
 
       {/* Kartu Foto Profil Sendiri untuk Setiap Pegawai */}
@@ -994,27 +996,18 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
 
       {/* Form Tambah/Edit Karyawan + Tabel Daftar Karyawan */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Form Tambah / Edit Karyawan */}
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4 h-fit">
-          <div className="border-b border-slate-100 pb-3">
-            <h3 className="text-sm font-bold text-slate-900">
-              {editId ? 'Edit Data & Password Karyawan' : 'Tambah Karyawan Baru'}
-            </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Dikelola oleh Master Admin (<strong>HAKI</strong>, <strong>IRMA</strong>, atau{' '}
-              <strong>SAMSUL</strong>).
-            </p>
-          </div>
-
-          {!isMasterAdminVerified && (
-            <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-[11px] text-amber-900">
-              <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
-              <span>
-                Verifikasi akun <strong>Master Admin</strong> di panel atas (password awal:{' '}
-                <strong className="font-mono">123456</strong>) untuk menambah, mengubah peran, atau menghapus karyawan.
-              </span>
+        {/* Form Tambah / Edit Karyawan (Hanya untuk Master Admin) */}
+        {isMasterAdminVerified && (
+          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4 h-fit">
+            <div className="border-b border-slate-100 pb-3">
+              <h3 className="text-sm font-bold text-slate-900">
+                {editId ? 'Edit Data & Password Karyawan' : 'Tambah Karyawan Baru'}
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Dikelola oleh Master Admin (<strong>HAKI</strong>, <strong>IRMA</strong>, atau{' '}
+                <strong>SAMSUL</strong>).
+              </p>
             </div>
-          )}
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
@@ -1159,11 +1152,16 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
                 </button>
               )}
             </div>
-          </form>
-        </div>
+            </form>
+          </div>
+        )}
 
         {/* Tabel Daftar Karyawan */}
-        <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+        <div
+          className={`${
+            isMasterAdminVerified ? 'lg:col-span-2' : 'lg:col-span-3'
+          } bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden`}
+        >
           <div className="px-5 py-4 border-b border-slate-100 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
             <div>
               <h3 className="text-sm font-bold text-slate-900">Daftar Karyawan Terdaftar</h3>
@@ -1201,13 +1199,16 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
                   <th className="py-3 px-3 text-center">Konselor</th>
                   <th className="py-3 px-3 text-center">PJ Penjemput</th>
                   <th className="py-3 px-3 text-center">Asisten</th>
-                  <th className="py-3 px-4 text-right">Aksi</th>
+                  {isMasterAdminVerified && <th className="py-3 px-4 text-right">Aksi</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filteredStaff.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="py-8 px-4 text-center text-slate-500">
+                    <td
+                      colSpan={isMasterAdminVerified ? 8 : 7}
+                      className="py-8 px-4 text-center text-slate-500"
+                    >
                       Belum ada karyawan pada kategori peran ini.
                     </td>
                   </tr>
@@ -1256,67 +1257,73 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
                         <td className="py-2.5 px-3 text-center">
                           <input
                             type="checkbox"
+                            disabled={!isMasterAdminVerified}
                             checked={s.roles.masterAdmin}
                             onChange={() => handleToggleRole(s.id, 'masterAdmin')}
                             aria-label={`Peran Master Admin untuk ${s.name}`}
-                            className="w-4 h-4 text-nawasena-600 rounded border-slate-300 focus:ring-nawasena-500 cursor-pointer"
+                            className="w-4 h-4 text-nawasena-600 rounded border-slate-300 focus:ring-nawasena-500 cursor-pointer disabled:cursor-default disabled:opacity-75"
                           />
                         </td>
                         <td className="py-2.5 px-3 text-center">
                           <input
                             type="checkbox"
+                            disabled={!isMasterAdminVerified}
                             checked={s.roles.konselor}
                             onChange={() => handleToggleRole(s.id, 'konselor')}
                             aria-label={`Peran Konselor untuk ${s.name}`}
-                            className="w-4 h-4 text-nawasena-600 rounded border-slate-300 focus:ring-nawasena-500 cursor-pointer"
+                            className="w-4 h-4 text-nawasena-600 rounded border-slate-300 focus:ring-nawasena-500 cursor-pointer disabled:cursor-default disabled:opacity-75"
                           />
                         </td>
                         <td className="py-2.5 px-3 text-center">
                           <input
                             type="checkbox"
+                            disabled={!isMasterAdminVerified}
                             checked={s.roles.pj}
                             onChange={() => handleToggleRole(s.id, 'pj')}
                             aria-label={`Peran PJ Penjemput untuk ${s.name}`}
-                            className="w-4 h-4 text-nawasena-600 rounded border-slate-300 focus:ring-nawasena-500 cursor-pointer"
+                            className="w-4 h-4 text-nawasena-600 rounded border-slate-300 focus:ring-nawasena-500 cursor-pointer disabled:cursor-default disabled:opacity-75"
                           />
                         </td>
                         <td className="py-2.5 px-3 text-center">
                           <input
                             type="checkbox"
+                            disabled={!isMasterAdminVerified}
                             checked={s.roles.asst}
                             onChange={() => handleToggleRole(s.id, 'asst')}
                             aria-label={`Peran Asisten Konselor untuk ${s.name}`}
-                            className="w-4 h-4 text-nawasena-600 rounded border-slate-300 focus:ring-nawasena-500 cursor-pointer"
+                            className="w-4 h-4 text-nawasena-600 rounded border-slate-300 focus:ring-nawasena-500 cursor-pointer disabled:cursor-default disabled:opacity-75"
                           />
                         </td>
-                        <td className="py-2.5 px-4 text-right">
-                          <div className="inline-flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => handleResetStaffPassword(s)}
-                              title="Reset Password ke 123456"
-                              className="p-1.5 text-slate-500 hover:text-sky-600 hover:bg-sky-50 rounded-lg transition"
-                            >
-                              <KeyRound className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleEdit(s)}
-                              title="Edit Karyawan"
-                              className="p-1.5 text-slate-500 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition"
-                            >
-                              <Edit2 className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDelete(s)}
-                              title="Hapus Karyawan"
-                              className="p-1.5 text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </td>
+                        {isMasterAdminVerified && (
+                          <td className="py-2.5 px-4 text-right">
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => handleResetStaffPassword(s)}
+                                title="Reset Password ke 123456"
+                                className="p-1.5 text-slate-500 hover:text-sky-600 hover:bg-sky-50 rounded-lg transition"
+                              >
+                                <KeyRound className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleEdit(s)}
+                                title="Edit Karyawan"
+                                className="p-1.5 text-slate-500 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition"
+                              >
+                                <Edit2 className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDelete(s)}
+                                title="Hapus Karyawan"
+                                className="p-1.5 text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        )}
                       </tr>
                     );
                   })
@@ -1327,7 +1334,8 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
         </div>
       </div>
 
-      {/* Pengaturan Foto Logo Yayasan */}
+      {/* Pengaturan Foto Logo Yayasan (Hanya untuk Master Admin) */}
+      {isMasterAdminVerified && (
       <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -1423,6 +1431,7 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
           </div>
         )}
       </div>
+      )}
 
       {/* Pengaturan URL Web App Google Apps Script (Hanya untuk Master Admin / Super Admin) */}
       {isMasterAdminVerified && (

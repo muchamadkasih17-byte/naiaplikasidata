@@ -43,7 +43,9 @@ interface ClientDirectoryProps {
   isLoading: boolean;
   error: string | null;
   isSuperAdmin: boolean;
+  loggedInStaffName?: string;
   canEditClient: (client: ClientRecord) => boolean;
+  isClientInCardsView?: (client: ClientRecord) => boolean;
   onRetry: () => void;
   onSelectClient: (client: ClientRecord) => void;
   onEditClient: (client: ClientRecord) => void;
@@ -58,7 +60,9 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
   isLoading,
   error,
   isSuperAdmin,
+  loggedInStaffName,
   canEditClient,
+  isClientInCardsView,
   onRetry,
   onSelectClient,
   onEditClient,
@@ -159,9 +163,17 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
     });
   }, [clients, statusFilter, searchQuery, selectedBulan, selectedSumber, selectedPerawatan]);
 
+  const displayedClients = useMemo(
+    () =>
+      viewMode === 'cards' && isClientInCardsView
+        ? filteredClients.filter(isClientInCardsView)
+        : filteredClients,
+    [viewMode, filteredClients, isClientInCardsView]
+  );
+
   const selectableFilteredClients = useMemo(
-    () => (isSuperAdmin ? filteredClients : filteredClients.filter((c) => canEditClient(c))),
-    [filteredClients, isSuperAdmin, canEditClient]
+    () => (isSuperAdmin ? displayedClients : displayedClients.filter((c) => canEditClient(c))),
+    [displayedClients, isSuperAdmin, canEditClient]
   );
 
   const hasActiveFilter = Boolean(
@@ -387,7 +399,7 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            {filteredClients.length > 0 && (
+            {displayedClients.length > 0 && (
               <button
                 type="button"
                 onClick={toggleSelectAllFiltered}
@@ -417,7 +429,7 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
             )}
 
             <span className="text-xs text-slate-500 font-medium tabular-nums">
-              Menampilkan {filteredClients.length} dari {clients.length} data
+              Menampilkan {displayedClients.length} dari {clients.length} data
             </span>
 
             <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl">
@@ -536,20 +548,36 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
         )}
 
         {/* Empty State */}
-        {!isLoading && !error && filteredClients.length === 0 && (
+        {!isLoading && !error && displayedClients.length === 0 && (
           <div className="py-12 px-4 text-center">
             <div className="w-16 h-16 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center mx-auto mb-3">
               <FolderOpen className="w-8 h-8" />
             </div>
             <h3 className="text-base font-semibold text-slate-800">
-              {hasActiveFilter ? 'Tidak ada data yang cocok' : 'Belum ada data klien'}
+              {viewMode === 'cards' && filteredClients.length > 0
+                ? 'Belum ada klien yang diisi oleh akun Anda di tampilan Kartu'
+                : hasActiveFilter
+                  ? 'Tidak ada data yang cocok'
+                  : 'Belum ada data klien'}
             </h3>
-            <p className="text-sm text-slate-500 mt-1 max-w-sm mx-auto">
-              {hasActiveFilter
-                ? 'Ubah kata kunci pencarian atau reset filter untuk menampilkan seluruh klien.'
-                : 'Silakan tambahkan catatan kedatangan klien baru melalui tombol di pojok kanan atas.'}
+            <p className="text-sm text-slate-500 mt-1 max-w-md mx-auto">
+              {viewMode === 'cards' && filteredClients.length > 0
+                ? `Tampilan Kartu hanya menampilkan klien yang diisi atau ditangani oleh ${loggedInStaffName || 'akun Anda'}. Terdapat ${filteredClients.length} data masuk yang dapat dilihat di mode Tabel.`
+                : hasActiveFilter
+                  ? 'Ubah kata kunci pencarian atau reset filter untuk menampilkan seluruh klien.'
+                  : 'Silakan tambahkan catatan kedatangan klien baru melalui tombol di pojok kanan atas.'}
             </p>
-            <div className="mt-4">
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+              {viewMode === 'cards' && filteredClients.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setViewMode('table')}
+                  className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-nawasena-600 hover:bg-nawasena-700 rounded-xl transition"
+                >
+                  <List className="w-4 h-4" />
+                  <span>Lihat Semua di Mode Tabel ({filteredClients.length})</span>
+                </button>
+              )}
               {hasActiveFilter ? (
                 <button
                   type="button"
@@ -572,10 +600,29 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
           </div>
         )}
 
+        {/* Info strip for Kartu view */}
+        {!isLoading && !error && displayedClients.length > 0 && viewMode === 'cards' && (
+          <div className="px-5 py-2.5 bg-slate-50 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+            <span>
+              Tampilan Kartu menampilkan klien yang Anda isi atau tangani
+              {loggedInStaffName ? ` (${loggedInStaffName})` : ''}.
+            </span>
+            {filteredClients.length > displayedClients.length && (
+              <button
+                type="button"
+                onClick={() => setViewMode('table')}
+                className="font-semibold text-nawasena-700 hover:underline"
+              >
+                Lihat seluruh data masuk ({filteredClients.length}) di mode Tabel
+              </button>
+            )}
+          </div>
+        )}
+
         {/* Kartu Klien View */}
-        {!isLoading && !error && filteredClients.length > 0 && viewMode === 'cards' && (
+        {!isLoading && !error && displayedClients.length > 0 && viewMode === 'cards' && (
           <div className="p-5 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 bg-slate-50/40">
-            {filteredClients.map((client, idx) => {
+            {displayedClients.map((client, idx) => {
               const no = formatCellValue(getClientNoRaw(client)) || '-';
               const no2 = formatCellValue(client['NO. 2']) || '-';
               const rm = formatCellValue(client['NO REKAM MEDIS']) || 'Belum ada No. RM';

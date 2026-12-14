@@ -3,6 +3,7 @@ import {
   AlertCircle,
   ArrowLeft,
   ArrowRight,
+  Bell,
   CheckCircle2,
   Edit3,
   ExternalLink,
@@ -11,6 +12,7 @@ import {
   Info,
   Loader2,
   Lock,
+  LogOut,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -42,6 +44,7 @@ import {
   calculate23HariStatus,
   calculateAgeFromBirthDate,
   calculateDaysBetween,
+  composeAlamatRumah,
   CompressedPhotoResult,
   compressImageOnCanvas,
   extractPhonesFromFamilyContacts,
@@ -51,6 +54,7 @@ import {
   formatIndonesianSentence,
   formatIndonesianTitle,
   formatInputWithCursor,
+  formatPjPenjemputanPair,
   generateNextClientNumbers,
   generateNoRekamMedis,
   getClientNoRaw,
@@ -60,6 +64,7 @@ import {
   getTanggalKedatanganRaw,
   isAffirmative,
   parseFamilyContactsString,
+  parsePjPenjemputanPair,
   toDateInputValue,
   willRequireChronologicalResequence,
 } from '../utils/helpers';
@@ -75,6 +80,7 @@ import { StaffMember } from './StaffSettingsView';
 interface ClientFormModalProps {
   isOpen: boolean;
   editingClient?: ClientRecord | null;
+  initialTab?: 1 | 2 | 3 | 4 | 5;
   existingClients: ClientRecord[];
   staffMembers: StaffMember[];
   loggedInStaff?: StaffMember | null;
@@ -84,6 +90,14 @@ interface ClientFormModalProps {
     rowNumber?: number | null;
     noRekamMedis?: string;
     namaLengkap?: string;
+  }) => void;
+  onNotifyAssignedCounselor?: (info: {
+    targetStaffName: string;
+    clientName: string;
+    noRekamMedis: string;
+    tanggalKedatangan: string;
+    sumberPasien: string;
+    rowNumber?: number;
   }) => void;
   onClose: () => void;
   onStepSynced?: () => void;
@@ -173,6 +187,9 @@ interface SavedFormDraft {
   form: ClientRecord;
   genderCode: 'L' | 'P';
   isRmManual: boolean;
+  pj1?: string;
+  pj2?: string;
+  isAlamatManual?: boolean;
   familyContacts: Array<{ nama: string; hubungan: string; telp: string }>;
   photoSlotsMeta?: Array<{ category: PhotoCategory; existingUrl: string }>;
   syncedRowNumber?: number | null;
@@ -181,6 +198,14 @@ interface SavedFormDraft {
   syncedOrigNama?: string;
   activeTab: 1 | 2 | 3 | 4 | 5;
   savedAt: string;
+}
+
+function getTodayIsoDate(): string {
+  const today = new Date();
+  const yyyy = today.getFullYear();
+  const mm = String(today.getMonth() + 1).padStart(2, '0');
+  const dd = String(today.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
 }
 
 function getDraftStorageKey(editing: ClientRecord | null | undefined): string {
@@ -196,19 +221,30 @@ function getDraftStorageKey(editing: ClientRecord | null | undefined): string {
 export const ClientFormModal: React.FC<ClientFormModalProps> = ({
   isOpen,
   editingClient = null,
+  initialTab,
   existingClients,
   staffMembers,
   loggedInStaff = null,
   onRegisterBackHandler,
   onPushBackHistory,
   onRecordCreatedByMe,
+  onNotifyAssignedCounselor,
   onClose,
   onStepSynced,
   onSuccess,
 }) => {
   const isEditMode = Boolean(editingClient);
   const isSuperAdmin = Boolean(loggedInStaff?.roles.masterAdmin);
-  const isCounselorLockedForStaff = isEditMode && !isSuperAdmin;
+  const isRegistrationLocked = !isSuperAdmin;
+  const isKonselorLocked = !isSuperAdmin;
+  const isAsstLocked =
+    isEditMode &&
+    !isSuperAdmin &&
+    Boolean(String(editingClient?.['ASST. KONSELOR'] || '').trim());
+  const isNamaLockedInIdentitas =
+    isEditMode &&
+    !isSuperAdmin &&
+    Boolean(String(editingClient?.['NAMA LENGKAP'] || '').trim());
   const draftStorageKey = useMemo(() => getDraftStorageKey(editingClient), [editingClient]);
 
   const buildInitialForm = (clientsList: ClientRecord[]): ClientRecord => {
@@ -277,6 +313,9 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
         if (!base['LAMA PERAWATAN']) {
           base['LAMA PERAWATAN'] = `${days} Hari`;
         }
+        if (!base['JML PULANG']) {
+          base['JML PULANG'] = base['LAMA PERAWATAN'];
+        }
         if (!base['23 HARI']) {
           base['23 HARI'] = calculate23HariStatus(
             base['TANGGAL KEDATANGAN'],
@@ -284,6 +323,8 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
           );
         }
       }
+    } else if (base['LAMA PERAWATAN'] && !base['JML PULANG']) {
+      base['JML PULANG'] = base['LAMA PERAWATAN'];
     }
 
     SUBSTANCE_KEYS.forEach((key) => {
@@ -337,6 +378,10 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
   const [genderCode, setGenderCode] = useState<'L' | 'P'>('L');
   const [isRmManual, setIsRmManual] = useState(false);
   const [form, setForm] = useState<ClientRecord>(() => buildInitialForm(existingClients));
+  const [pj1, setPj1] = useState('');
+  const [pj2, setPj2] = useState('');
+  const [sumberBiayaCustomSelected, setSumberBiayaCustomSelected] = useState(false);
+  const [isAlamatManual, setIsAlamatManual] = useState(false);
   const [familyContacts, setFamilyContacts] = useState<
     Array<{ nama: string; hubungan: string; telp: string }>
   >([{ nama: '', hubungan: '', telp: '' }]);
@@ -344,6 +389,9 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isStepSyncing, setIsStepSyncing] = useState(false);
   const [isConfirmingSubmit, setIsConfirmingSubmit] = useState(false);
+  const [isConfirmingDischarge, setIsConfirmingDischarge] = useState(false);
+  const [dischargeDateInput, setDischargeDateInput] = useState(() => getTodayIsoDate());
+  const [dischargeJmlPulangInput, setDischargeJmlPulangInput] = useState('');
   const [syncedRowNumber, setSyncedRowNumber] = useState<number | null>(null);
   const [hasCreatedRowInSession, setHasCreatedRowInSession] = useState(false);
   const [syncedOrigRm, setSyncedOrigRm] = useState('');
@@ -388,6 +436,9 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
         form,
         genderCode,
         isRmManual,
+        pj1,
+        pj2,
+        isAlamatManual,
         familyContacts,
         photoSlotsMeta: photoSlots.slice(0, 3).map((s) => ({
           category: s.category,
@@ -447,17 +498,35 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
       if (rawDraft) {
         const parsed = JSON.parse(rawDraft) as SavedFormDraft;
         if (parsed && parsed.form) {
-          const restoredForm =
-            isEditMode && !isSuperAdmin && editingClient
-              ? {
-                  ...parsed.form,
-                  'NAMA KONSELOR': String(editingClient['NAMA KONSELOR'] || '').trim(),
-                  'ASST. KONSELOR': String(editingClient['ASST. KONSELOR'] || '').trim(),
-                }
-              : parsed.form;
+          const restoredForm = { ...parsed.form };
+          if (!isSuperAdmin) {
+            if (editingClient) {
+              restoredForm['NAMA KONSELOR'] = String(editingClient['NAMA KONSELOR'] || '').trim();
+              if (String(editingClient['ASST. KONSELOR'] || '').trim()) {
+                restoredForm['ASST. KONSELOR'] = String(editingClient['ASST. KONSELOR'] || '').trim();
+              }
+              if (String(editingClient['NAMA LENGKAP'] || '').trim()) {
+                restoredForm['NAMA LENGKAP'] = String(editingClient['NAMA LENGKAP'] || '').trim();
+              }
+            } else {
+              restoredForm['NAMA KONSELOR'] = '';
+            }
+          }
           setForm(restoredForm);
           setGenderCode(parsed.genderCode === 'P' ? 'P' : 'L');
           setIsRmManual(Boolean(parsed.isRmManual));
+          const parsedPj = parsePjPenjemputanPair(restoredForm['PJ PENJEMPUTAN']);
+          setPj1(parsed.pj1 !== undefined ? parsed.pj1 : parsedPj.pj1);
+          setPj2(parsed.pj2 !== undefined ? parsed.pj2 : parsedPj.pj2);
+          const biayaVal = String(restoredForm['SUMBER BIAYA'] || '').trim();
+          setSumberBiayaCustomSelected(Boolean(biayaVal && biayaVal.toUpperCase() !== 'MANDIRI'));
+          if (parsed.isAlamatManual !== undefined) {
+            setIsAlamatManual(Boolean(parsed.isAlamatManual));
+          } else {
+            const composed = composeAlamatRumah(restoredForm);
+            const existingAddr = String(restoredForm['ALAMAT RUMAH'] || '').trim();
+            setIsAlamatManual(Boolean(existingAddr && existingAddr !== composed));
+          }
           const restoredContacts =
             Array.isArray(parsed.familyContacts) && parsed.familyContacts.length > 0
               ? parsed.familyContacts
@@ -485,7 +554,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
             parsed.syncedOrigNama ?? String(editingClient?.['NAMA LENGKAP'] || '').trim()
           );
 
-          const tabVal = parsed.activeTab;
+          const tabVal = initialTab ?? parsed.activeTab;
           const safeTab: 1 | 2 | 3 | 4 | 5 = tabVal >= 1 && tabVal <= 5 ? tabVal : 1;
           setActiveTab(safeTab);
           stepHistoryRef.current = Array.from(
@@ -517,6 +586,14 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
         const prefilled = buildFormFromClient(editingClient);
         setForm(prefilled.form);
         setGenderCode(prefilled.gender);
+        const parsedPj = parsePjPenjemputanPair(prefilled.form['PJ PENJEMPUTAN']);
+        setPj1(parsedPj.pj1);
+        setPj2(parsedPj.pj2);
+        const biayaVal = String(prefilled.form['SUMBER BIAYA'] || '').trim();
+        setSumberBiayaCustomSelected(Boolean(biayaVal && biayaVal.toUpperCase() !== 'MANDIRI'));
+        const composed = composeAlamatRumah(prefilled.form);
+        const existingAddr = String(prefilled.form['ALAMAT RUMAH'] || '').trim();
+        setIsAlamatManual(Boolean(existingAddr && existingAddr !== composed));
         setFamilyContacts(prefilled.contacts);
         setCustomHubunganIdx(buildCustomHubunganMap(prefilled.contacts));
         const rmStr = String(prefilled.form['NO REKAM MEDIS'] || '').trim();
@@ -528,6 +605,10 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
       } else {
         setForm(buildInitialForm(existingClients));
         setGenderCode('L');
+        setPj1('');
+        setPj2('');
+        setSumberBiayaCustomSelected(false);
+        setIsAlamatManual(false);
         setFamilyContacts([{ nama: '', hubungan: '', telp: '' }]);
         setCustomHubunganIdx({});
         setIsRmManual(false);
@@ -536,8 +617,14 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
         setSyncedOrigRm('');
         setSyncedOrigNama('');
       }
-      setActiveTab(1);
-      stepHistoryRef.current = [1];
+      const startTab: 1 | 2 | 3 | 4 | 5 =
+        initialTab && initialTab >= 1 && initialTab <= 5
+          ? initialTab
+          : !isSuperAdmin
+            ? 2
+            : 1;
+      setActiveTab(startTab);
+      stepHistoryRef.current = [startTab];
       setDraftNotice(null);
       setPhotoSlots(buildFixedPhotoSlots(editingClient));
     }
@@ -550,9 +637,23 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     setOpenDrivePickerSlotId(null);
     setDrivePhotosError(null);
     setIsConfirmingSubmit(false);
+    setIsConfirmingDischarge(false);
+    const todayIso = getTodayIsoDate();
+    setDischargeDateInput(todayIso);
+    const arrivalRaw = toDateInputValue(
+      editingClient ? getTanggalKedatanganRaw(editingClient) : ''
+    );
+    const initDays = arrivalRaw ? calculateDaysBetween(arrivalRaw, todayIso) : null;
+    const autoLamaOnInit =
+      initDays !== null
+        ? `${initDays} Hari`
+        : String(editingClient?.['LAMA PERAWATAN'] || '').trim();
+    setDischargeJmlPulangInput(
+      String(editingClient?.['JML PULANG'] || '').trim() || autoLamaOnInit
+    );
     setStepSavedTime(null);
     hasInitializedRef.current = true;
-  }, [isOpen, editingClient, draftStorageKey, isEditMode]);
+  }, [isOpen, editingClient, initialTab, draftStorageKey, isEditMode, isSuperAdmin]);
 
   // Daftarkan handler tombol Back / gestur geser HP saat modal formulir terbuka
   useEffect(() => {
@@ -601,6 +702,9 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     form,
     genderCode,
     isRmManual,
+    pj1,
+    pj2,
+    isAlamatManual,
     familyContacts,
     photoSlotsDraftSignature,
     syncedRowNumber,
@@ -738,12 +842,29 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     value: string,
     inputEl?: HTMLInputElement | HTMLTextAreaElement
   ) => {
-    if (isCounselorLockedForStaff && (key === 'NAMA KONSELOR' || key === 'ASST. KONSELOR')) {
+    if (isKonselorLocked && key === 'NAMA KONSELOR') {
+      return;
+    }
+    if (isAsstLocked && key === 'ASST. KONSELOR') {
+      return;
+    }
+    const regOnlyKeys: Array<keyof ClientRecord> = [
+      'L/P',
+      'TANGGAL KEDATANGAN',
+      'BULAN',
+      'SUMBER PASIEN',
+      'SUMBER BIAYA',
+      'NO REKAM MEDIS',
+    ];
+    if (isRegistrationLocked && regOnlyKeys.includes(key)) {
       return;
     }
     let nextValue = value;
     if (key === 'NIK') {
       nextValue = value.replace(/\D/g, '').slice(0, 16);
+    } else if (key === 'SUMBER BIAYA') {
+      const upper = value.trim().toUpperCase();
+      nextValue = upper === 'MANDIRI' ? 'MANDIRI' : value;
     } else {
       const formatter = getFieldFormatter(key);
       if (formatter) {
@@ -758,12 +879,23 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
         setGenderCode('L');
       }
     }
+    if (key === 'ALAMAT RUMAH') {
+      setIsAlamatManual(Boolean(nextValue.trim()));
+    }
     if (key === 'RAWAT INAP' && nextValue !== 'Ya') {
       setInapCustomSelected(false);
     }
     if (key === 'RAWAT JALAN' && nextValue !== 'Ya') {
       setJalanCustomSelected(false);
     }
+
+    const addressPartKeys: Array<keyof ClientRecord> = [
+      'JL/DESA - RT/RW',
+      'DESA/KELURAHAN',
+      'KECAMATAN',
+      'KABUPATEN',
+      'PROVINSI',
+    ];
 
     setForm((prev) => {
       const next = { ...prev, [key]: nextValue };
@@ -777,6 +909,9 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
       if (key === 'NO.' || key === 'NO') {
         next['NO'] = nextValue;
         next['NO.'] = nextValue;
+      }
+      if (addressPartKeys.includes(key) && !isAlamatManual) {
+        next['ALAMAT RUMAH'] = composeAlamatRumah(next);
       }
       if (key === 'RAWAT INAP' && nextValue !== 'Ya') {
         next['TEMPAT REHABILITASI (INAP)'] = '';
@@ -847,19 +982,27 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
             next['TANGGAL KEPULANGAN']
           );
           if (days !== null) {
-            next['LAMA PERAWATAN'] = `${days} Hari`;
+            const autoLama = `${days} Hari`;
+            next['LAMA PERAWATAN'] = autoLama;
+            next['JML PULANG'] = autoLama;
             next['23 HARI'] = calculate23HariStatus(
               next['TANGGAL KEDATANGAN'],
               next['TANGGAL KEPULANGAN']
             );
           } else {
             next['LAMA PERAWATAN'] = '';
+            next['JML PULANG'] = '';
             next['23 HARI'] = '';
           }
         } else {
           next['LAMA PERAWATAN'] = '';
+          next['JML PULANG'] = '';
           next['23 HARI'] = '';
         }
+      }
+
+      if (key === 'LAMA PERAWATAN') {
+        next['JML PULANG'] = nextValue;
       }
 
       return next;
@@ -872,6 +1015,38 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
         return copy;
       });
     }
+  };
+
+  const handleUpdatePjSlot = (
+    slotIndex: 1 | 2,
+    rawVal: string,
+    inputEl?: HTMLInputElement
+  ) => {
+    const formatted = inputEl
+      ? formatInputWithCursor(inputEl, (v) =>
+          staffExactNameSet.has(v) ? v : formatIndonesianName(v)
+        )
+      : staffExactNameSet.has(rawVal)
+        ? rawVal
+        : formatIndonesianName(rawVal);
+
+    const nextPj1 = slotIndex === 1 ? formatted : pj1;
+    const nextPj2 = slotIndex === 2 ? formatted : pj2;
+    if (slotIndex === 1) setPj1(formatted);
+    else setPj2(formatted);
+
+    setForm((prev) => ({
+      ...prev,
+      'PJ PENJEMPUTAN': formatPjPenjemputanPair(nextPj1, nextPj2),
+    }));
+  };
+
+  const handleRegenerateAlamatRumah = () => {
+    setIsAlamatManual(false);
+    setForm((prev) => ({
+      ...prev,
+      'ALAMAT RUMAH': composeAlamatRumah(prev),
+    }));
   };
 
   const handleGenderChange = (nextGender: 'L' | 'P') => {
@@ -1116,6 +1291,14 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
       const prefilled = buildFormFromClient(editingClient);
       setForm(prefilled.form);
       setGenderCode(prefilled.gender);
+      const parsedPj = parsePjPenjemputanPair(prefilled.form['PJ PENJEMPUTAN']);
+      setPj1(parsedPj.pj1);
+      setPj2(parsedPj.pj2);
+      const biayaVal = String(prefilled.form['SUMBER BIAYA'] || '').trim();
+      setSumberBiayaCustomSelected(Boolean(biayaVal && biayaVal.toUpperCase() !== 'MANDIRI'));
+      const composed = composeAlamatRumah(prefilled.form);
+      const existingAddr = String(prefilled.form['ALAMAT RUMAH'] || '').trim();
+      setIsAlamatManual(Boolean(existingAddr && existingAddr !== composed));
       setFamilyContacts(prefilled.contacts);
       setCustomHubunganIdx(buildCustomHubunganMap(prefilled.contacts));
       const rmStr = String(prefilled.form['NO REKAM MEDIS'] || '').trim();
@@ -1128,6 +1311,10 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
       setGenderCode('L');
       setIsRmManual(false);
       setForm(buildInitialForm(existingClients));
+      setPj1('');
+      setPj2('');
+      setSumberBiayaCustomSelected(false);
+      setIsAlamatManual(false);
       setFamilyContacts([{ nama: '', hubungan: '', telp: '' }]);
       setCustomHubunganIdx({});
       setSyncedRowNumber(null);
@@ -1144,8 +1331,15 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     setDraftNotice(null);
     setStepSavedTime(null);
     setIsConfirmingSubmit(false);
-    setActiveTab(1);
-    stepHistoryRef.current = [1];
+    setIsConfirmingDischarge(false);
+    const resetTab: 1 | 2 | 3 | 4 | 5 =
+      initialTab && initialTab >= 1 && initialTab <= 5
+        ? initialTab
+        : !isSuperAdmin
+          ? 2
+          : 1;
+    setActiveTab(resetTab);
+    stepHistoryRef.current = [resetTab];
   };
 
   const buildClientPayload = (
@@ -1229,6 +1423,10 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     const contactPhones = extractPhonesFromFamilyContacts(familyContacts);
     const phoneAkValue = contactPhones || String(form['NO TELEPON/ HP'] || '').trim();
 
+    const combinedPj = formatPjPenjemputanPair(pj1, pj2) || String(form['PJ PENJEMPUTAN'] || '').trim();
+    const resolvedAlamatRumah =
+      String(form['ALAMAT RUMAH'] || '').trim() || composeAlamatRumah(form);
+
     const payload: ClientPostPayload = {
       ...form,
       action: isExistingRow ? 'update' : 'create',
@@ -1239,12 +1437,14 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
       'TANGGAL': form['TANGGAL KEDATANGAN'],
       'TANGGAL KEDATANGAN': form['TANGGAL KEDATANGAN'],
       'NAMA LENGKAP': trimmedName,
+      'PJ PENJEMPUTAN': combinedPj,
+      'ALAMAT RUMAH': resolvedAlamatRumah,
       'NO TELEPON/ HP': phoneAkValue,
       'NAMA KELUARGA (BS DIHUB)': formattedContacts,
-      'NAMA KONSELOR': isCounselorLockedForStaff
+      'NAMA KONSELOR': isKonselorLocked
         ? String(editingClient?.['NAMA KONSELOR'] ?? form['NAMA KONSELOR'] ?? '').trim()
         : String(form['NAMA KONSELOR'] || '').trim(),
-      'ASST. KONSELOR': isCounselorLockedForStaff
+      'ASST. KONSELOR': isAsstLocked
         ? String(editingClient?.['ASST. KONSELOR'] ?? form['ASST. KONSELOR'] ?? '').trim()
         : String(form['ASST. KONSELOR'] || '').trim(),
       'FOTO KEDATANGAN': resolveSlotColumnUrl('datang'),
@@ -1299,6 +1499,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     setErrorMsg(null);
     setStepSyncWarning(null);
     setIsConfirmingSubmit(false);
+    setIsConfirmingDischarge(false);
 
     const trimmedName = String(form['NAMA LENGKAP'] || '').trim();
     if (!trimmedName) {
@@ -1363,12 +1564,11 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     }
   };
 
-  const openConfirmPanel = () => {
-    setErrorMsg(null);
+  const validateBeforeSave = (): boolean => {
     const trimmedName = String(form['NAMA LENGKAP'] || '').trim();
     if (!trimmedName) {
       setFieldErrors({ 'NAMA LENGKAP': 'NAMA LENGKAP wajib diisi sebelum menyimpan.' });
-      const targetTab: 1 | 2 = activeTab === 2 ? 2 : 1;
+      const targetTab: 1 | 3 = isSuperAdmin ? 1 : 3;
       if (activeTab !== targetTab) {
         pushStepToHistory(targetTab);
         setActiveTab(targetTab);
@@ -1377,8 +1577,32 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
       setErrorMsg(
         'Mohon lengkapi field wajib: NAMA LENGKAP pada bagian Registrasi atau Identitas Klien.'
       );
-      return;
+      return false;
     }
+
+    const nikDigits = String(form['NIK'] || '').trim();
+    if (nikDigits.length > 0 && nikDigits.length !== 16) {
+      setFieldErrors({
+        NIK: `NIK harus 16 digit (saat ini ${nikDigits.length} digit), atau kosongkan jika belum ada.`,
+      });
+      if (activeTab !== 3) {
+        pushStepToHistory(3);
+        setActiveTab(3);
+      }
+      setIsConfirmingSubmit(false);
+      setErrorMsg(
+        `NIK harus tepat 16 digit atau dikosongkan (saat ini terisi ${nikDigits.length} digit).`
+      );
+      return false;
+    }
+
+    return true;
+  };
+
+  const openConfirmPanel = () => {
+    setErrorMsg(null);
+    setIsConfirmingDischarge(false);
+    if (!validateBeforeSave()) return;
     persistDraftNow(activeTab);
     onPushBackHistory?.();
     setIsConfirmingSubmit(true);
@@ -1393,16 +1617,137 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     openConfirmPanel();
   };
 
-  const handleConfirmSaveToServer = async () => {
+  const maybeNotifyCounselorAfterSave = (
+    savedName: string,
+    savedRowNumber?: number | null
+  ) => {
+    if (!isSuperAdmin) return;
+    const assignedCounselor = String(form['NAMA KONSELOR'] || '').trim();
+    if (!assignedCounselor) return;
+    const prevCounselor = String(editingClient?.['NAMA KONSELOR'] || '').trim();
+    const shouldNotify =
+      !isEditMode || assignedCounselor.toLowerCase() !== prevCounselor.toLowerCase();
+    if (shouldNotify) {
+      onNotifyAssignedCounselor?.({
+        targetStaffName: assignedCounselor,
+        clientName: savedName,
+        noRekamMedis: String(form['NO REKAM MEDIS'] || '').trim(),
+        tanggalKedatangan: String(form['TANGGAL KEDATANGAN'] || '').trim(),
+        sumberPasien: String(form['SUMBER PASIEN'] || '').trim(),
+        rowNumber: typeof savedRowNumber === 'number' ? savedRowNumber : undefined,
+      });
+    }
+  };
+
+  const handleQuickSaveRegistration = async () => {
+    if (!isSuperAdmin) return;
+    setErrorMsg(null);
+    setStepSyncWarning(null);
+    if (!validateBeforeSave()) return;
+    const trimmedName = String(form['NAMA LENGKAP'] || '').trim();
+
+    setIsSubmitting(true);
+    try {
+      const payload = buildClientPayload(trimmedName, false);
+      const res = await saveClient(payload);
+      const savedRow =
+        typeof res.rowNumber === 'number' && res.rowNumber >= 2
+          ? res.rowNumber
+          : syncedRowNumber;
+      if (!isEditMode) {
+        onRecordCreatedByMe?.({
+          rowNumber: savedRow,
+          noRekamMedis: String(form['NO REKAM MEDIS'] || '').trim(),
+          namaLengkap: trimmedName,
+        });
+      }
+      maybeNotifyCounselorAfterSave(trimmedName, savedRow);
+      clearDraftStorage();
+      onSuccess(trimmedName, isEditMode, res.warning || undefined);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Gagal menyimpan registrasi klien ke Google Spreadsheet.'
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const openQuickDischargePanel = (toggle = false) => {
+    setErrorMsg(null);
+    setIsConfirmingSubmit(false);
+    setIsConfirmingDischarge((prev) => {
+      const nextOpen = toggle ? !prev : true;
+      if (nextOpen) {
+        const cleanDate = toDateInputValue(dischargeDateInput) || getTodayIsoDate();
+        const days = form['TANGGAL KEDATANGAN']
+          ? calculateDaysBetween(form['TANGGAL KEDATANGAN'], cleanDate)
+          : null;
+        const autoLama =
+          days !== null ? `${days} Hari` : String(form['LAMA PERAWATAN'] || '').trim();
+        setDischargeJmlPulangInput(autoLama || String(form['JML PULANG'] || '').trim());
+      }
+      return nextOpen;
+    });
+  };
+
+  const handleConfirmDischarge = async () => {
     setErrorMsg(null);
     setStepSyncWarning(null);
     const trimmedName = String(form['NAMA LENGKAP'] || '').trim();
     if (!trimmedName) {
-      setIsConfirmingSubmit(false);
-      setActiveTab(1);
-      setFieldErrors({ 'NAMA LENGKAP': 'NAMA LENGKAP wajib diisi sebelum menyimpan.' });
+      setErrorMsg('Nama klien wajib terisi sebelum memulangkan klien.');
       return;
     }
+    const cleanDate = toDateInputValue(dischargeDateInput) || getTodayIsoDate();
+    const arrivalDate = form['TANGGAL KEDATANGAN'];
+    const days = arrivalDate ? calculateDaysBetween(arrivalDate, cleanDate) : null;
+    const nextLama = days !== null ? `${days} Hari` : String(form['LAMA PERAWATAN'] || '').trim();
+    const next23Hari =
+      arrivalDate && cleanDate
+        ? calculate23HariStatus(arrivalDate, cleanDate)
+        : String(form['23 HARI'] || '').trim();
+    const nextJmlPulang = dischargeJmlPulangInput.trim() || nextLama;
+
+    setIsSubmitting(true);
+    try {
+      const basePayload = buildClientPayload(trimmedName, true);
+      const dischargePayload: ClientPostPayload = {
+        ...basePayload,
+        'TANGGAL KEPULANGAN': cleanDate,
+        'LAMA PERAWATAN': nextLama,
+        '23 HARI': next23Hari,
+        'JML PULANG': nextJmlPulang,
+      };
+      const res = await saveClient(dischargePayload);
+      const serverPhotoWarnings = Array.isArray(res.photoErrors)
+        ? res.photoErrors.filter(Boolean)
+        : [];
+      const photoWarning =
+        serverPhotoWarnings.length > 0
+          ? `Klien "${trimmedName}" berhasil dipulangkan (${cleanDate}), namun foto gagal diunggah: ${serverPhotoWarnings.join('; ')}.`
+          : res.warning || undefined;
+      clearDraftStorage();
+      setIsConfirmingDischarge(false);
+      onSuccess(trimmedName, true, photoWarning);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Gagal menyimpan status kepulangan klien ke Google Spreadsheet.'
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleConfirmSaveToServer = async () => {
+    setErrorMsg(null);
+    setStepSyncWarning(null);
+    if (!validateBeforeSave()) return;
+    const trimmedName = String(form['NAMA LENGKAP'] || '').trim();
 
     const hasNewPhotos = photoSlots.some((slot) => Boolean(slot.photoData));
     setIsSubmitting(true);
@@ -1417,16 +1762,19 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
           ? `Peringatan upload foto gagal: ${serverPhotoWarnings.join('; ')}. Data teks tetap tersimpan ke Spreadsheet.`
           : res.warning || undefined;
 
+      const savedRow =
+        typeof res.rowNumber === 'number' && res.rowNumber >= 2
+          ? res.rowNumber
+          : syncedRowNumber;
+
       if (!isEditMode) {
         onRecordCreatedByMe?.({
-          rowNumber:
-            typeof res.rowNumber === 'number' && res.rowNumber >= 2
-              ? res.rowNumber
-              : syncedRowNumber,
+          rowNumber: savedRow,
           noRekamMedis: String(form['NO REKAM MEDIS'] || '').trim(),
           namaLengkap: trimmedName,
         });
       }
+      maybeNotifyCounselorAfterSave(trimmedName, savedRow);
       clearDraftStorage();
       setIsConfirmingSubmit(false);
       onSuccess(trimmedName, isEditMode, photoWarning);
@@ -1454,6 +1802,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
               namaLengkap: trimmedName,
             });
           }
+          maybeNotifyCounselorAfterSave(trimmedName, fallbackRow);
           clearDraftStorage();
           setIsConfirmingSubmit(false);
           onSuccess(
@@ -1514,6 +1863,17 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
+              {isEditMode && !form['TANGGAL KEPULANGAN'] && (
+                <button
+                  type="button"
+                  disabled={isSubmitting || isStepSyncing}
+                  onClick={() => openQuickDischargePanel(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-emerald-500 hover:bg-emerald-400 text-white rounded-lg shadow-sm transition disabled:opacity-50"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Pulangkan</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleResetForm}
@@ -1544,7 +1904,9 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
             {SECTION_METADATA.map((sec) => {
               const isActive = activeTab === sec.id;
               const hasNameError =
-                (sec.id === 1 || sec.id === 2) && Boolean(fieldErrors['NAMA LENGKAP']);
+                (sec.id === 1 || sec.id === 3) && Boolean(fieldErrors['NAMA LENGKAP']);
+              const hasNikError = sec.id === 3 && Boolean(fieldErrors['NIK']);
+              const hasErr = hasNameError || hasNikError;
               return (
                 <button
                   key={sec.id}
@@ -1556,7 +1918,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                   className={`py-3 px-3 border-b-2 flex items-center justify-center gap-2 transition ${
                     isActive
                       ? 'border-nawasena-600 text-nawasena-700 bg-nawasena-50/60'
-                      : hasNameError
+                      : hasErr
                         ? 'border-rose-500 text-rose-700 bg-rose-50/70'
                         : 'border-transparent text-slate-500 hover:text-slate-800 hover:bg-slate-100/60'
                   }`}
@@ -1565,7 +1927,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                     className={`w-5 h-5 rounded-full text-[11px] flex items-center justify-center shrink-0 font-mono tabular-nums ${
                       isActive
                         ? 'bg-nawasena-600 text-white'
-                        : hasNameError
+                        : hasErr
                           ? 'bg-rose-200 text-rose-800'
                           : 'bg-slate-200 text-slate-600'
                     }`}
@@ -1615,19 +1977,155 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
               </div>
             )}
 
-            {/* TAB 1: REGISTRASI & LAYANAN */}
+            {/* Panel Pulangkan Klien Langsung (Edit Mode) */}
+            {isEditMode && isConfirmingDischarge && (
+              <div className="rounded-2xl border-2 border-emerald-600 bg-emerald-50/75 p-5 space-y-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                      <LogOut className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h4 className="text-sm sm:text-base font-bold text-slate-900">
+                        Pulangkan Klien Sekarang
+                      </h4>
+                      <p className="text-xs text-slate-600 mt-0.5">
+                        Atur tanggal kepulangan untuk klien{' '}
+                        <strong>{form['NAMA LENGKAP'] || '-'}</strong>. Lama perawatan &amp; status 23 hari dihitung otomatis dan langsung disimpan ke Spreadsheet.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsConfirmingDischarge(false)}
+                    className="p-1 text-slate-500 hover:text-slate-800 rounded-lg"
+                    aria-label="Tutup panel pulangkan"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {(() => {
+                  const previewDays = form['TANGGAL KEDATANGAN']
+                    ? calculateDaysBetween(form['TANGGAL KEDATANGAN'], dischargeDateInput)
+                    : null;
+                  const preview23 =
+                    form['TANGGAL KEDATANGAN'] && dischargeDateInput
+                      ? calculate23HariStatus(form['TANGGAL KEDATANGAN'], dischargeDateInput)
+                      : '-';
+                  return (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-white rounded-xl border border-emerald-200 p-4 text-xs">
+                      <div>
+                        <label
+                          htmlFor="m-quick-discharge-date"
+                          className="block text-[11px] font-semibold text-slate-700 mb-1"
+                        >
+                          Tanggal Kepulangan
+                        </label>
+                        <input
+                          id="m-quick-discharge-date"
+                          type="date"
+                          value={dischargeDateInput}
+                          onChange={(e) => {
+                            const nextDate = e.target.value;
+                            setDischargeDateInput(nextDate);
+                            const nextDays = form['TANGGAL KEDATANGAN']
+                              ? calculateDaysBetween(form['TANGGAL KEDATANGAN'], nextDate)
+                              : null;
+                            setDischargeJmlPulangInput(
+                              nextDays !== null
+                                ? `${nextDays} Hari`
+                                : String(form['LAMA PERAWATAN'] || '').trim()
+                            );
+                          }}
+                          className={`${INPUT_CLASS} font-mono tabular-nums py-1.5`}
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="m-quick-jml-pulang"
+                          className="block text-[11px] font-semibold text-slate-700 mb-1"
+                        >
+                          JML Pulang <span className="text-slate-400 font-normal">(otomatis)</span>
+                        </label>
+                        <input
+                          id="m-quick-jml-pulang"
+                          type="text"
+                          value={dischargeJmlPulangInput}
+                          onChange={(e) => setDischargeJmlPulangInput(e.target.value)}
+                          placeholder="Sama dengan lama perawatan"
+                          className={`${INPUT_CLASS} font-mono tabular-nums py-1.5`}
+                        />
+                      </div>
+                      <div>
+                        <span className="block text-[11px] font-semibold text-slate-500 mb-1">
+                          Lama Perawatan (Otomatis)
+                        </span>
+                        <span className="inline-block font-bold text-slate-900 text-sm py-1.5">
+                          {previewDays !== null ? `${previewDays} Hari` : '-'}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="block text-[11px] font-semibold text-slate-500 mb-1">
+                          Status 23 Hari (Otomatis)
+                        </span>
+                        <span className="inline-block font-bold text-emerald-700 text-sm py-1.5">
+                          {preview23 || '-'}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                <div className="flex flex-wrap items-center justify-end gap-2.5">
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={() => setIsConfirmingDischarge(false)}
+                    className="px-4 py-2 text-xs sm:text-sm font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-xl transition disabled:opacity-50"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={() => void handleConfirmDischarge()}
+                    className="px-5 py-2 text-xs sm:text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl shadow-sm transition inline-flex items-center gap-2 disabled:opacity-60"
+                  >
+                    {isSubmitting ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Memproses Kepulangan...</span>
+                      </>
+                    ) : (
+                      <>
+                        <LogOut className="w-4 h-4" />
+                        <span>Ya, Pulangkan Klien Sekarang</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* TAB 1: REGISTRASI (KHUSUS MASTER ADMIN) */}
             {activeTab === 1 && (
               <div className="space-y-4">
-                <div className="flex items-start gap-2.5 rounded-xl border border-teal-200 bg-nawasena-50 px-4 py-3 text-xs text-nawasena-900">
-                  <Info className="w-4 h-4 text-nawasena-700 shrink-0 mt-0.5" />
-                  <p>
-                    <strong>NO</strong> (nomor urut berkas keseluruhan mulai 1) dan{' '}
-                    <strong>NO. 2</strong> (nomor klien per bulan, otomatis kembali ke{' '}
-                    <strong>1</strong> setiap ganti bulan) diisi otomatis di Google Spreadsheet.{' '}
-                    <strong>NO REKAM MEDIS</strong> otomatis mengikuti <strong>L/P</strong> &amp;{' '}
-                    <strong>TANGGAL KEDATANGAN</strong>.
-                  </p>
-                </div>
+                {isRegistrationLocked ? (
+                  <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+                    <Lock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                    <p>
+                      <strong>Hanya untuk Master Admin:</strong> Bagian Registrasi (Nama Klien, Tanggal Kedatangan, Asal Kedatangan, Konselor, Sumber Biaya, dan No. Rekam Medis) hanya dapat diisi atau diubah oleh Master Admin. Silakan lanjut ke bagian <strong>Konselor</strong>, <strong>Identitas</strong>, <strong>Alamat</strong>, dan <strong>Riwayat &amp; Foto</strong>.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="flex items-start gap-2.5 rounded-xl border border-teal-200 bg-nawasena-50 px-4 py-3 text-xs text-nawasena-900">
+                    <Info className="w-4 h-4 text-nawasena-700 shrink-0 mt-0.5" />
+                    <p>
+                      <strong>Registrasi Master Admin:</strong> Nama klien otomatis terhubung ke Identitas Klien, <strong>NO</strong> &amp; <strong>NO. 2</strong> otomatis diisi Spreadsheet, dan <strong>NO REKAM MEDIS</strong> otomatis mengikuti <strong>L/P</strong> &amp; <strong>TANGGAL KEDATANGAN</strong>. Saat konselor dipilih &amp; disimpan, notifikasi otomatis dikirim ke akun staf/konselor tersebut.
+                    </p>
+                  </div>
+                )}
 
                 {(() => {
                   const reseq = willRequireChronologicalResequence(
@@ -1653,21 +2151,25 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                 })()}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {/* 1) Nama Klien + L/P */}
                   <div className="sm:col-span-2">
                     <label htmlFor="m-reg-nama" className={LABEL_CLASS}>
-                      NAMA LENGKAP <span className="text-rose-600">*</span>{' '}
+                      1. NAMA KLIEN <span className="text-rose-600">*</span>{' '}
                       <span className="text-slate-400 font-normal">
-                        (tersinkron otomatis ke Identitas)
+                        (terisi otomatis ke Identitas)
                       </span>
                     </label>
                     <input
                       id="m-reg-nama"
                       type="text"
                       required
+                      disabled={isRegistrationLocked}
                       value={form['NAMA LENGKAP']}
                       onChange={(e) => updateField('NAMA LENGKAP', e.target.value, e.target)}
                       placeholder="Nama lengkap klien sesuai KTP"
                       className={`${INPUT_CLASS} ${
+                        isRegistrationLocked ? 'bg-slate-100 text-slate-600 cursor-not-allowed' : ''
+                      } ${
                         fieldErrors['NAMA LENGKAP'] ? 'border-rose-500 ring-2 ring-rose-500/20' : ''
                       }`}
                     />
@@ -1678,42 +2180,52 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
 
                   <div>
                     <label htmlFor="m-gender-code" className={LABEL_CLASS}>
-                      L/P <span className="text-slate-400 font-normal">(Jenis Kelamin)</span>
+                      L/P <span className="text-slate-400 font-normal">(untuk No. RM)</span>
                     </label>
                     <select
                       id="m-gender-code"
+                      disabled={isRegistrationLocked}
                       value={genderCode}
                       onChange={(e) => handleGenderChange(e.target.value as 'L' | 'P')}
-                      className={INPUT_CLASS}
+                      className={`${INPUT_CLASS} ${
+                        isRegistrationLocked ? 'bg-slate-100 text-slate-600 cursor-not-allowed' : ''
+                      }`}
                     >
                       <option value="L">L (Laki-laki)</option>
                       <option value="P">P (Perempuan)</option>
                     </select>
                   </div>
 
+                  {/* 2) Tanggal Kedatangan & Bulan */}
                   <div>
                     <label htmlFor="m-tgl-kedatangan" className={LABEL_CLASS}>
-                      TANGGAL KEDATANGAN
+                      2. TANGGAL KEDATANGAN
                     </label>
                     <input
                       id="m-tgl-kedatangan"
                       type="date"
+                      disabled={isRegistrationLocked}
                       value={form['TANGGAL KEDATANGAN']}
                       onChange={(e) => updateField('TANGGAL KEDATANGAN', e.target.value)}
-                      className={`${INPUT_CLASS} font-mono tabular-nums`}
+                      className={`${INPUT_CLASS} font-mono tabular-nums ${
+                        isRegistrationLocked ? 'bg-slate-100 text-slate-600 cursor-not-allowed' : ''
+                      }`}
                     />
                   </div>
 
                   <div>
                     <label htmlFor="m-bulan" className={LABEL_CLASS}>
                       BULAN{' '}
-                      <span className="text-slate-400 font-normal">(otomatis dari Tgl Kedatangan)</span>
+                      <span className="text-slate-400 font-normal">(otomatis dari tanggal)</span>
                     </label>
                     <select
                       id="m-bulan"
+                      disabled={isRegistrationLocked}
                       value={form['BULAN']}
                       onChange={(e) => updateField('BULAN', e.target.value)}
-                      className={INPUT_CLASS}
+                      className={`${INPUT_CLASS} ${
+                        isRegistrationLocked ? 'bg-slate-100 text-slate-600 cursor-not-allowed' : ''
+                      }`}
                     >
                       <option value="">-- Pilih Bulan --</option>
                       {BULAN_OPTIONS.map((b) => (
@@ -1724,12 +2236,135 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                     </select>
                   </div>
 
+                  {/* 3) Asal Kedatangan */}
+                  <div>
+                    <label htmlFor="m-sumber-pasien" className={LABEL_CLASS}>
+                      3. ASAL KEDATANGAN
+                    </label>
+                    <select
+                      id="m-sumber-pasien"
+                      disabled={isRegistrationLocked}
+                      value={form['SUMBER PASIEN']}
+                      onChange={(e) => updateField('SUMBER PASIEN', e.target.value)}
+                      className={`${INPUT_CLASS} ${
+                        isRegistrationLocked ? 'bg-slate-100 text-slate-600 cursor-not-allowed' : ''
+                      }`}
+                    >
+                      <option value="">-- Pilih Asal Kedatangan --</option>
+                      {form['SUMBER PASIEN'] &&
+                        !SUMBER_PASIEN_OPTIONS.includes(
+                          form['SUMBER PASIEN'] as (typeof SUMBER_PASIEN_OPTIONS)[number]
+                        ) && <option value={form['SUMBER PASIEN']}>{form['SUMBER PASIEN']}</option>}
+                      {SUMBER_PASIEN_OPTIONS.map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {/* 4) Konselor (Khusus Master Admin) */}
+                  <div>
+                    <label htmlFor="m-reg-konselor" className={LABEL_CLASS}>
+                      4. KONSELOR{' '}
+                      <span className="text-slate-400 font-normal">(pilih staf penerima tugas)</span>
+                    </label>
+                    <select
+                      id="m-reg-konselor"
+                      disabled={isRegistrationLocked}
+                      value={form['NAMA KONSELOR']}
+                      onChange={(e) => updateField('NAMA KONSELOR', e.target.value)}
+                      className={`${INPUT_CLASS} ${
+                        isRegistrationLocked ? 'bg-slate-100 text-slate-600 cursor-not-allowed' : ''
+                      }`}
+                    >
+                      <option value="">-- Pilih Nama Konselor --</option>
+                      {form['NAMA KONSELOR'] &&
+                        !konselorList.includes(form['NAMA KONSELOR']) && (
+                          <option value={form['NAMA KONSELOR']}>{form['NAMA KONSELOR']}</option>
+                        )}
+                      {konselorList.map((n) => (
+                        <option key={n} value={n}>
+                          {n}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {/* 5) Sumber Biaya (MANDIRI / Isi sendiri) */}
+                  <div className="space-y-2">
+                    <label htmlFor="m-sumber-biaya" className={LABEL_CLASS}>
+                      5. SUMBER BIAYA
+                    </label>
+                    {(() => {
+                      const curBiaya = String(form['SUMBER BIAYA'] || '').trim();
+                      const selectBiayaVal =
+                        curBiaya.toUpperCase() === 'MANDIRI'
+                          ? 'MANDIRI'
+                          : sumberBiayaCustomSelected || curBiaya !== ''
+                            ? 'Lain-lain'
+                            : '';
+                      return (
+                        <>
+                          <select
+                            id="m-sumber-biaya"
+                            disabled={isRegistrationLocked}
+                            value={selectBiayaVal}
+                            onChange={(e) => {
+                              const picked = e.target.value;
+                              if (picked === 'MANDIRI') {
+                                setSumberBiayaCustomSelected(false);
+                                updateField('SUMBER BIAYA', 'MANDIRI');
+                              } else if (picked === 'Lain-lain') {
+                                setSumberBiayaCustomSelected(true);
+                                if (curBiaya.toUpperCase() === 'MANDIRI') {
+                                  updateField('SUMBER BIAYA', '');
+                                }
+                              } else {
+                                setSumberBiayaCustomSelected(false);
+                                updateField('SUMBER BIAYA', '');
+                              }
+                            }}
+                            className={`${INPUT_CLASS} ${
+                              isRegistrationLocked
+                                ? 'bg-slate-100 text-slate-600 cursor-not-allowed'
+                                : ''
+                            }`}
+                          >
+                            <option value="">-- Pilih Sumber Biaya --</option>
+                            {SUMBER_BIAYA_OPTIONS.map((opt) => (
+                              <option key={opt} value={opt}>
+                                {opt === 'Lain-lain' ? 'Lain-lain (Isi Sendiri)' : opt}
+                              </option>
+                            ))}
+                          </select>
+                          {selectBiayaVal === 'Lain-lain' && (
+                            <input
+                              id="m-sumber-biaya-custom"
+                              type="text"
+                              disabled={isRegistrationLocked}
+                              value={form['SUMBER BIAYA']}
+                              onChange={(e) => updateField('SUMBER BIAYA', e.target.value)}
+                              placeholder="Ketik sumber biaya (mis. BPJS / BNN / Gratis)..."
+                              className={`${INPUT_CLASS} ${
+                                isRegistrationLocked
+                                  ? 'bg-slate-100 text-slate-600 cursor-not-allowed'
+                                  : ''
+                              }`}
+                            />
+                          )}
+                        </>
+                      );
+                    })()}
+                  </div>
+
+                  {/* 6) Nomor Rekam Medis */}
                   <div>
                     <div className="flex items-center justify-between mb-1">
                       <label htmlFor="m-rm" className="text-xs font-semibold text-slate-700">
-                        NO REKAM MEDIS
+                        6. NOMOR REKAM MEDIS
                       </label>
-                      {isRmManual && (
+                      {isRmManual && !isRegistrationLocked && (
                         <button
                           type="button"
                           onClick={handleRegenerateRm}
@@ -1743,142 +2378,309 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                     <input
                       id="m-rm"
                       type="text"
+                      disabled={isRegistrationLocked}
                       value={form['NO REKAM MEDIS']}
                       onChange={(e) => updateField('NO REKAM MEDIS', e.target.value)}
                       placeholder="NAI/L/1226/01"
-                      className={`${INPUT_CLASS} font-mono font-semibold text-nawasena-800 tabular-nums`}
+                      className={`${INPUT_CLASS} font-mono font-semibold text-nawasena-800 tabular-nums ${
+                        isRegistrationLocked ? 'bg-slate-100 text-slate-600 cursor-not-allowed' : ''
+                      }`}
                     />
                   </div>
+                </div>
 
-                  <div>
-                    <label htmlFor="m-sumber-pasien" className={LABEL_CLASS}>
-                      SUMBER KLIEN
-                    </label>
-                    <select
-                      id="m-sumber-pasien"
-                      value={form['SUMBER PASIEN']}
-                      onChange={(e) => updateField('SUMBER PASIEN', e.target.value)}
-                      className={INPUT_CLASS}
+                {/* Tombol Simpan Cepat Registrasi oleh Master Admin */}
+                {isSuperAdmin && !isConfirmingSubmit && (
+                  <div className="rounded-xl border border-nawasena-200 bg-nawasena-50/70 p-3.5 flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-2 text-xs text-nawasena-900">
+                      <Bell className="w-4 h-4 text-nawasena-700 shrink-0" />
+                      <span>
+                        {form['NAMA KONSELOR']
+                          ? `Registrasi siap disimpan & notifikasi pengisian data klien akan dikirim ke "${form['NAMA KONSELOR']}".`
+                          : 'Pilih Konselor di atas jika ingin mengirim notifikasi tugas pengisian data ke akun staf tersebut.'}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isSubmitting || isStepSyncing}
+                      onClick={() => void handleQuickSaveRegistration()}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl shadow-sm transition whitespace-nowrap disabled:opacity-60"
                     >
-                      <option value="">-- Pilih Sumber Klien --</option>
-                      {form['SUMBER PASIEN'] &&
-                        !SUMBER_PASIEN_OPTIONS.includes(
-                          form['SUMBER PASIEN'] as (typeof SUMBER_PASIEN_OPTIONS)[number]
-                        ) && <option value={form['SUMBER PASIEN']}>{form['SUMBER PASIEN']}</option>}
-                      {SUMBER_PASIEN_OPTIONS.map((opt) => (
-                        <option key={opt} value={opt}>
-                          {opt}
-                        </option>
-                      ))}
-                    </select>
+                      {isSubmitting ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <span>Menyimpan Registrasi...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Save className="w-3.5 h-3.5" />
+                          <span>Simpan Registrasi &amp; Kirim Notifikasi</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* TAB 2: KONSELOR & PENJEMPUTAN */}
+            {activeTab === 2 && (
+              <div className="space-y-5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {/* 1) Nama Konselor (Otomatis dari Registrasi, hanya Master Admin) */}
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label htmlFor="m-konselor" className="text-xs font-semibold text-slate-700">
+                        1. NAMA KONSELOR
+                      </label>
+                      {isKonselorLocked && (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700">
+                          <Lock className="w-3 h-3" />
+                          <span>Diisi Master Admin</span>
+                        </span>
+                      )}
+                    </div>
+                    <input
+                      id="m-konselor"
+                      type="text"
+                      list="datalist-konselor"
+                      disabled={isKonselorLocked}
+                      value={form['NAMA KONSELOR']}
+                      onChange={(e) => updateField('NAMA KONSELOR', e.target.value, e.target)}
+                      placeholder={
+                        isKonselorLocked
+                          ? 'Otomatis sesuai pilihan Master Admin'
+                          : 'Pilih atau ketik nama konselor'
+                      }
+                      title={
+                        isKonselorLocked
+                          ? 'Nama Konselor mengikuti Registrasi dan hanya dapat diubah oleh Master Admin.'
+                          : undefined
+                      }
+                      className={`${INPUT_CLASS} ${
+                        isKonselorLocked ? 'bg-slate-100 text-slate-600 cursor-not-allowed' : ''
+                      }`}
+                    />
+                    {!isKonselorLocked && (
+                      <datalist id="datalist-konselor">
+                        {konselorList.map((n) => (
+                          <option key={n} value={n} />
+                        ))}
+                      </datalist>
+                    )}
                   </div>
 
+                  {/* 2) Asisten Konselor */}
                   <div>
-                    <label htmlFor="m-sumber-biaya" className={LABEL_CLASS}>
-                      SUMBER BIAYA
-                    </label>
-                    <select
-                      id="m-sumber-biaya"
-                      value={form['SUMBER BIAYA']}
-                      onChange={(e) => updateField('SUMBER BIAYA', e.target.value)}
-                      className={INPUT_CLASS}
-                    >
-                      <option value="">-- Pilih Sumber Biaya --</option>
-                      {form['SUMBER BIAYA'] &&
-                        !SUMBER_BIAYA_OPTIONS.includes(
-                          form['SUMBER BIAYA'] as (typeof SUMBER_BIAYA_OPTIONS)[number]
-                        ) && <option value={form['SUMBER BIAYA']}>{form['SUMBER BIAYA']}</option>}
-                      {SUMBER_BIAYA_OPTIONS.map((opt) => (
-                        <option key={opt} value={opt}>
-                          {opt}
-                        </option>
-                      ))}
-                    </select>
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label htmlFor="m-asst" className="text-xs font-semibold text-slate-700">
+                        2. ASISTEN KONSELOR
+                      </label>
+                      {isAsstLocked && (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700">
+                          <Lock className="w-3 h-3" />
+                          <span>Khusus Super Admin</span>
+                        </span>
+                      )}
+                    </div>
+                    <input
+                      id="m-asst"
+                      type="text"
+                      list="datalist-asst"
+                      disabled={isAsstLocked}
+                      value={form['ASST. KONSELOR']}
+                      onChange={(e) => updateField('ASST. KONSELOR', e.target.value, e.target)}
+                      placeholder="Pilih atau ketik asisten konselor"
+                      title={
+                        isAsstLocked
+                          ? 'Asisten Konselor sudah disimpan dan hanya dapat diubah oleh Super Admin.'
+                          : undefined
+                      }
+                      className={`${INPUT_CLASS} ${
+                        isAsstLocked ? 'bg-slate-100 text-slate-600 cursor-not-allowed' : ''
+                      }`}
+                    />
+                    {!isAsstLocked && (
+                      <datalist id="datalist-asst">
+                        {asstList.map((n) => (
+                          <option key={n} value={n} />
+                        ))}
+                      </datalist>
+                    )}
                   </div>
 
+                  {/* 3) PJ Penjemputan 1 */}
                   <div>
-                    <label htmlFor="m-tat" className={LABEL_CLASS}>
-                      TAT / TAT MEDIS
-                    </label>
-                    <select
-                      id="m-tat"
-                      value={form['TAT / TAT MEDIS']}
-                      onChange={(e) => updateField('TAT / TAT MEDIS', e.target.value)}
-                      className={INPUT_CLASS}
-                    >
-                      <option value="">-- Pilih TAT / TAT Medis --</option>
-                      {form['TAT / TAT MEDIS'] &&
-                        !TAT_OPTIONS.includes(
-                          form['TAT / TAT MEDIS'] as (typeof TAT_OPTIONS)[number]
-                        ) && <option value={form['TAT / TAT MEDIS']}>{form['TAT / TAT MEDIS']}</option>}
-                      {TAT_OPTIONS.map((opt) => (
-                        <option key={opt} value={opt}>
-                          {opt}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label htmlFor="m-rekom" className={LABEL_CLASS}>
-                      NOMOR REKOM
+                    <label htmlFor="m-pj-1" className={LABEL_CLASS}>
+                      3. PJ PENJEMPUTAN 1
                     </label>
                     <input
-                      id="m-rekom"
+                      id="m-pj-1"
                       type="text"
-                      value={form['NOMOR REKOM']}
-                      onChange={(e) => updateField('NOMOR REKOM', e.target.value)}
-                      placeholder="Nomor surat rekomendasi"
-                      className={`${INPUT_CLASS} font-mono tabular-nums`}
+                      list="datalist-pj"
+                      value={pj1}
+                      onChange={(e) => handleUpdatePjSlot(1, e.target.value, e.target)}
+                      placeholder="Pilih atau ketik PJ Penjemputan 1"
+                      className={INPUT_CLASS}
                     />
                   </div>
 
+                  {/* 4) PJ Penjemputan 2 */}
                   <div>
-                    <label htmlFor="m-jenis-perawatan" className={LABEL_CLASS}>
-                      JENIS PERAWATAN
+                    <label htmlFor="m-pj-2" className={LABEL_CLASS}>
+                      4. PJ PENJEMPUTAN 2
                     </label>
-                    <select
-                      id="m-jenis-perawatan"
-                      value={form['JENIS PERAWATAN']}
-                      onChange={(e) => updateField('JENIS PERAWATAN', e.target.value)}
+                    <input
+                      id="m-pj-2"
+                      type="text"
+                      list="datalist-pj"
+                      value={pj2}
+                      onChange={(e) => handleUpdatePjSlot(2, e.target.value, e.target)}
+                      placeholder="Opsional: PJ Penjemputan 2"
                       className={INPUT_CLASS}
-                    >
-                      <option value="">-- Pilih Jenis Perawatan --</option>
-                      {form['JENIS PERAWATAN'] &&
-                        !JENIS_PERAWATAN_OPTIONS.includes(
-                          form['JENIS PERAWATAN'] as (typeof JENIS_PERAWATAN_OPTIONS)[number]
-                        ) && (
-                          <option value={form['JENIS PERAWATAN']}>{form['JENIS PERAWATAN']}</option>
-                        )}
-                      {JENIS_PERAWATAN_OPTIONS.map((opt) => (
-                        <option key={opt} value={opt}>
-                          {opt}
-                        </option>
-                      ))}
-                    </select>
+                    />
+                  </div>
+
+                  <datalist id="datalist-pj">
+                    {pjList.map((n) => (
+                      <option key={n} value={n} />
+                    ))}
+                  </datalist>
+
+                  {/* 5) Koneksi dengan PJ */}
+                  <div>
+                    <label htmlFor="m-koneksi" className={LABEL_CLASS}>
+                      5. KONEKSI DENGAN PJ
+                    </label>
+                    <input
+                      id="m-koneksi"
+                      type="text"
+                      list="datalist-koneksi"
+                      value={form['KONEKSI DENGAN PJ']}
+                      onChange={(e) => updateField('KONEKSI DENGAN PJ', e.target.value, e.target)}
+                      placeholder="Terhubung / Terkendala / Belum"
+                      className={INPUT_CLASS}
+                    />
+                    <datalist id="datalist-koneksi">
+                      <option value="Terhubung" />
+                      <option value="Terkendala" />
+                      <option value="Belum" />
+                    </datalist>
+                  </div>
+                </div>
+
+                {/* Data Kepulangan */}
+                <div className="pt-4 border-t border-slate-100">
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-nawasena-700">
+                      Informasi Kepulangan &amp; Lama Perawatan
+                    </h4>
+                    {isEditMode && !form['TANGGAL KEPULANGAN'] && (
+                      <button
+                        type="button"
+                        onClick={() => openQuickDischargePanel(false)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition"
+                      >
+                        <LogOut className="w-3.5 h-3.5" />
+                        <span>Pulangkan Klien</span>
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                    <div>
+                      <label htmlFor="m-tgl-pulang" className={LABEL_CLASS}>
+                        TANGGAL KEPULANGAN
+                      </label>
+                      <input
+                        id="m-tgl-pulang"
+                        type="date"
+                        value={form['TANGGAL KEPULANGAN']}
+                        onChange={(e) => updateField('TANGGAL KEPULANGAN', e.target.value)}
+                        className={`${INPUT_CLASS} font-mono tabular-nums`}
+                      />
+                    </div>
+
+                    <div>
+                      <label htmlFor="m-23hari" className={LABEL_CLASS}>
+                        23 HARI <span className="text-slate-400 font-normal">(hitung otomatis)</span>
+                      </label>
+                      <input
+                        id="m-23hari"
+                        type="text"
+                        value={form['23 HARI']}
+                        onChange={(e) => updateField('23 HARI', e.target.value, e.target)}
+                        placeholder="Otomatis: Kurang X Hari / Lengkap"
+                        className={INPUT_CLASS}
+                      />
+                    </div>
+
+                    <div>
+                      <label htmlFor="m-lama" className={LABEL_CLASS}>
+                        LAMA PERAWATAN
+                      </label>
+                      <input
+                        id="m-lama"
+                        type="text"
+                        value={form['LAMA PERAWATAN']}
+                        onChange={(e) => updateField('LAMA PERAWATAN', e.target.value, e.target)}
+                        placeholder="Contoh: 30 Hari"
+                        className={INPUT_CLASS}
+                      />
+                    </div>
+
+                    <div>
+                      <label htmlFor="m-jml-pulang" className={LABEL_CLASS}>
+                        JML PULANG{' '}
+                        <span className="text-slate-400 font-normal">(otomatis = lama perawatan)</span>
+                      </label>
+                      <input
+                        id="m-jml-pulang"
+                        type="text"
+                        value={form['JML PULANG']}
+                        onChange={(e) => updateField('JML PULANG', e.target.value)}
+                        placeholder="Otomatis sama dengan lama perawatan"
+                        className={`${INPUT_CLASS} font-mono tabular-nums`}
+                      />
+                    </div>
                   </div>
                 </div>
               </div>
             )}
 
-            {/* TAB 2: IDENTITAS KLIEN & KELUARGA */}
-            {activeTab === 2 && (
+            {/* TAB 3: IDENTITAS KLIEN & KELUARGA */}
+            {activeTab === 3 && (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                <div className="sm:col-span-2">
-                  <label htmlFor="m-nama" className={LABEL_CLASS}>
-                    NAMA LENGKAP <span className="text-rose-600">*</span>{' '}
-                    <span className="text-slate-400 font-normal">
-                      (tersinkron otomatis dengan Registrasi)
-                    </span>
-                  </label>
+                {/* 1) Nama Klien (terhubung dengan Registrasi) */}
+                <div className="sm:col-span-2 lg:col-span-3">
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label htmlFor="m-nama" className="text-xs font-semibold text-slate-700">
+                      1. NAMA KLIEN <span className="text-rose-600">*</span>{' '}
+                      <span className="text-slate-400 font-normal">
+                        ({isNamaLockedInIdentitas
+                          ? 'terisi otomatis dari Registrasi Master Admin'
+                          : 'terhubung 2 arah dengan Registrasi'})
+                      </span>
+                    </label>
+                    {isNamaLockedInIdentitas && (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700">
+                        <Lock className="w-3 h-3" />
+                        <span>Dari Registrasi Master Admin</span>
+                      </span>
+                    )}
+                  </div>
                   <input
                     id="m-nama"
                     type="text"
                     required
+                    readOnly={isNamaLockedInIdentitas}
                     value={form['NAMA LENGKAP']}
                     onChange={(e) => updateField('NAMA LENGKAP', e.target.value, e.target)}
                     placeholder="Nama lengkap sesuai KTP"
                     className={`${INPUT_CLASS} ${
+                      isNamaLockedInIdentitas
+                        ? 'bg-slate-100 text-slate-700 font-semibold cursor-not-allowed'
+                        : ''
+                    } ${
                       fieldErrors['NAMA LENGKAP'] ? 'border-rose-500 ring-2 ring-rose-500/20' : ''
                     }`}
                   />
@@ -1887,12 +2689,84 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                   )}
                 </div>
 
+                {/* 2) Jenis Perawatan */}
+                <div>
+                  <label htmlFor="m-jenis-perawatan" className={LABEL_CLASS}>
+                    2. JENIS PERAWATAN
+                  </label>
+                  <select
+                    id="m-jenis-perawatan"
+                    value={form['JENIS PERAWATAN']}
+                    onChange={(e) => updateField('JENIS PERAWATAN', e.target.value)}
+                    className={INPUT_CLASS}
+                  >
+                    <option value="">-- Pilih Jenis Perawatan --</option>
+                    {form['JENIS PERAWATAN'] &&
+                      !JENIS_PERAWATAN_OPTIONS.includes(
+                        form['JENIS PERAWATAN'] as (typeof JENIS_PERAWATAN_OPTIONS)[number]
+                      ) && (
+                        <option value={form['JENIS PERAWATAN']}>{form['JENIS PERAWATAN']}</option>
+                      )}
+                    {JENIS_PERAWATAN_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* 3) TAT */}
+                <div>
+                  <label htmlFor="m-tat" className={LABEL_CLASS}>
+                    3. TAT / TAT MEDIS
+                  </label>
+                  <select
+                    id="m-tat"
+                    value={form['TAT / TAT MEDIS']}
+                    onChange={(e) => updateField('TAT / TAT MEDIS', e.target.value)}
+                    className={INPUT_CLASS}
+                  >
+                    <option value="">-- Pilih TAT --</option>
+                    {form['TAT / TAT MEDIS'] &&
+                      !TAT_OPTIONS.includes(
+                        form['TAT / TAT MEDIS'] as (typeof TAT_OPTIONS)[number]
+                      ) && <option value={form['TAT / TAT MEDIS']}>{form['TAT / TAT MEDIS']}</option>}
+                    {TAT_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label htmlFor="m-rekom" className={LABEL_CLASS}>
+                    NOMOR REKOM <span className="text-slate-400 font-normal">(jika ada)</span>
+                  </label>
+                  <input
+                    id="m-rekom"
+                    type="text"
+                    value={form['NOMOR REKOM']}
+                    onChange={(e) => updateField('NOMOR REKOM', e.target.value)}
+                    placeholder="Nomor surat rekomendasi"
+                    className={`${INPUT_CLASS} font-mono tabular-nums`}
+                  />
+                </div>
+
+                {/* 4) NIK (16 digit, bisa dikosongi, max 16 digit) */}
                 <div>
                   <div className="flex items-center justify-between mb-1">
                     <label htmlFor="m-nik" className="text-xs font-semibold text-slate-700">
-                      NIK
+                      4. NIK <span className="text-slate-400 font-normal">(opsional, 16 digit)</span>
                     </label>
-                    <span className="text-[11px] font-mono tabular-nums text-slate-500">
+                    <span
+                      className={`text-[11px] font-mono tabular-nums ${
+                        String(form['NIK'] || '').length > 0 &&
+                        String(form['NIK'] || '').length !== 16
+                          ? 'text-rose-600 font-semibold'
+                          : 'text-slate-500'
+                      }`}
+                    >
                       {String(form['NIK'] || '').length}/16 digit
                     </span>
                   </div>
@@ -1903,14 +2777,20 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                     maxLength={16}
                     value={form['NIK']}
                     onChange={(e) => updateField('NIK', e.target.value)}
-                    placeholder="Maksimal 16 digit NIK"
-                    className={`${INPUT_CLASS} font-mono tabular-nums`}
+                    placeholder="16 digit NIK (atau kosongkan)"
+                    className={`${INPUT_CLASS} font-mono tabular-nums ${
+                      fieldErrors['NIK'] ? 'border-rose-500 ring-2 ring-rose-500/20' : ''
+                    }`}
                   />
+                  {fieldErrors['NIK'] && (
+                    <p className="text-xs text-rose-600 mt-1">{fieldErrors['NIK']}</p>
+                  )}
                 </div>
 
+                {/* 5) Ibu */}
                 <div>
                   <label htmlFor="m-ibu" className={LABEL_CLASS}>
-                    NAMA IBU
+                    5. NAMA IBU
                   </label>
                   <input
                     id="m-ibu"
@@ -1922,9 +2802,10 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                   />
                 </div>
 
+                {/* 6) Ayah */}
                 <div>
                   <label htmlFor="m-ayah" className={LABEL_CLASS}>
-                    NAMA AYAH
+                    6. NAMA AYAH
                   </label>
                   <input
                     id="m-ayah"
@@ -1936,9 +2817,10 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                   />
                 </div>
 
+                {/* 7) Tempat Lahir */}
                 <div>
                   <label htmlFor="m-tempat-lahir" className={LABEL_CLASS}>
-                    TEMPAT LAHIR
+                    7. TEMPAT LAHIR
                   </label>
                   <input
                     id="m-tempat-lahir"
@@ -1950,9 +2832,10 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                   />
                 </div>
 
+                {/* 8) Tanggal Lahir */}
                 <div>
                   <label htmlFor="m-tgl-lahir" className={LABEL_CLASS}>
-                    TANGGAL LAHIR
+                    8. TANGGAL LAHIR
                   </label>
                   <input
                     id="m-tgl-lahir"
@@ -1963,9 +2846,10 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                   />
                 </div>
 
+                {/* 9) Umur Otomatis */}
                 <div>
                   <label htmlFor="m-umur" className={LABEL_CLASS}>
-                    UMUR <span className="text-slate-400 font-normal">(hitung otomatis)</span>
+                    9. UMUR <span className="text-slate-400 font-normal">(otomatis terisi)</span>
                   </label>
                   <input
                     id="m-umur"
@@ -1977,9 +2861,10 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                   />
                 </div>
 
+                {/* 10) Status Menikah */}
                 <div>
                   <label htmlFor="m-status-menikah" className={LABEL_CLASS}>
-                    STATUS MENIKAH
+                    10. STATUS MENIKAH
                   </label>
                   <select
                     id="m-status-menikah"
@@ -2000,9 +2885,10 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                   </select>
                 </div>
 
+                {/* 11) Pendidikan Terakhir */}
                 <div>
                   <label htmlFor="m-pendidikan" className={LABEL_CLASS}>
-                    PENDIDIKAN TERAKHIR
+                    11. PENDIDIKAN TERAKHIR
                   </label>
                   <input
                     id="m-pendidikan"
@@ -2014,9 +2900,10 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                   />
                 </div>
 
+                {/* 12) Pekerjaan */}
                 <div>
                   <label htmlFor="m-pekerjaan" className={LABEL_CLASS}>
-                    PEKERJAAN
+                    12. PEKERJAAN
                   </label>
                   <input
                     id="m-pekerjaan"
@@ -2028,9 +2915,10 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                   />
                 </div>
 
+                {/* 13) Gol. Darah */}
                 <div>
                   <label htmlFor="m-gol-darah" className={LABEL_CLASS}>
-                    GOL. DARAH
+                    13. GOL. DARAH
                   </label>
                   <select
                     id="m-gol-darah"
@@ -2050,9 +2938,10 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                   </select>
                 </div>
 
+                {/* 14) Agama */}
                 <div>
                   <label htmlFor="m-agama" className={LABEL_CLASS}>
-                    AGAMA
+                    14. AGAMA
                   </label>
                   <input
                     id="m-agama"
@@ -2064,9 +2953,10 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                   />
                 </div>
 
+                {/* 15) Suku */}
                 <div>
                   <label htmlFor="m-suku" className={LABEL_CLASS}>
-                    SUKU
+                    15. SUKU
                   </label>
                   <input
                     id="m-suku"
@@ -2078,16 +2968,17 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                   />
                 </div>
 
+                {/* 16) Nama Keluarga yang Bisa Dihubungi beserta No HP */}
                 <div className="sm:col-span-2 lg:col-span-3 p-4 bg-nawasena-50/70 border border-teal-200 rounded-xl space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <span className="block text-xs font-bold text-nawasena-900">
-                        NAMA KELUARGA (BS DIHUB) &amp; Nomor Telepon (Bisa Lebih dari 1)
+                        16. NAMA KELUARGA (BS DIHUB) &amp; Nomor Telepon / HP
                       </span>
                       <p className="text-[11px] text-nawasena-700">
-                        Nama dan status hubungan disimpan di kolom{' '}
-                        <strong>NAMA KELUARGA (BS DIHUB)</strong>, sedangkan nomor HP disimpan khusus di kolom{' '}
-                        <strong>NO TELEPON/ HP</strong>. Klik <strong>+ Tambah Kontak</strong> untuk menambah kontak lain.
+                        Nama keluarga dan hubungan disimpan di kolom{' '}
+                        <strong>NAMA KELUARGA (BS DIHUB)</strong>, sedangkan nomor HP disimpan di kolom{' '}
+                        <strong>NO TELEPON/ HP</strong>.
                       </p>
                     </div>
                     <button
@@ -2259,26 +3150,12 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
               </div>
             )}
 
-            {/* TAB 3: ALAMAT */}
-            {activeTab === 3 && (
+            {/* TAB 4: ALAMAT KLIEN */}
+            {activeTab === 4 && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="sm:col-span-2">
-                  <label htmlFor="m-alamat-rumah" className={LABEL_CLASS}>
-                    ALAMAT RUMAH
-                  </label>
-                  <input
-                    id="m-alamat-rumah"
-                    type="text"
-                    value={form['ALAMAT RUMAH']}
-                    onChange={(e) => updateField('ALAMAT RUMAH', e.target.value, e.target)}
-                    placeholder="Alamat domisili lengkap"
-                    className={INPUT_CLASS}
-                  />
-                </div>
-
-                <div className="sm:col-span-2">
                   <label htmlFor="m-jalan" className={LABEL_CLASS}>
-                    JL/DESA - RT/RW
+                    1. JL – RT/RW
                   </label>
                   <input
                     id="m-jalan"
@@ -2292,7 +3169,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
 
                 <div>
                   <label htmlFor="m-desa" className={LABEL_CLASS}>
-                    DESA/KELURAHAN
+                    2. DESA/KELURAHAN
                   </label>
                   <input
                     id="m-desa"
@@ -2306,7 +3183,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
 
                 <div>
                   <label htmlFor="m-kecamatan" className={LABEL_CLASS}>
-                    KECAMATAN
+                    3. KECAMATAN
                   </label>
                   <input
                     id="m-kecamatan"
@@ -2320,7 +3197,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
 
                 <div>
                   <label htmlFor="m-kabupaten" className={LABEL_CLASS}>
-                    KABUPATEN
+                    4. KABUPATEN
                   </label>
                   <input
                     id="m-kabupaten"
@@ -2334,7 +3211,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
 
                 <div>
                   <label htmlFor="m-provinsi" className={LABEL_CLASS}>
-                    PROVINSI
+                    5. PROVINSI
                   </label>
                   <input
                     id="m-provinsi"
@@ -2345,184 +3222,33 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                     className={INPUT_CLASS}
                   />
                 </div>
-              </div>
-            )}
 
-            {/* TAB 4: PENJEMPUTAN, KONSELOR & KEPULANGAN */}
-            {activeTab === 4 && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                <div>
-                  <label htmlFor="m-pj" className={LABEL_CLASS}>
-                    PJ PENJEMPUTAN
-                  </label>
-                  <input
-                    id="m-pj"
-                    type="text"
-                    list="datalist-pj"
-                    value={form['PJ PENJEMPUTAN']}
-                    onChange={(e) => updateField('PJ PENJEMPUTAN', e.target.value, e.target)}
-                    placeholder="Pilih atau ketik nama PJ"
-                    className={INPUT_CLASS}
-                  />
-                  <datalist id="datalist-pj">
-                    {pjList.map((n) => (
-                      <option key={n} value={n} />
-                    ))}
-                  </datalist>
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between gap-2 mb-1">
-                    <label htmlFor="m-konselor" className="text-xs font-semibold text-slate-700">
-                      NAMA KONSELOR
-                    </label>
-                    {isCounselorLockedForStaff && (
-                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700">
-                        <Lock className="w-3 h-3" />
-                        <span>Khusus Super Admin</span>
+                <div className="sm:col-span-2">
+                  <div className="flex items-center justify-between mb-1">
+                    <label htmlFor="m-alamat-rumah" className="text-xs font-semibold text-slate-700">
+                      6. ALAMAT RUMAH{' '}
+                      <span className="text-slate-400 font-normal">
+                        (terisi otomatis dari isian alamat di atas)
                       </span>
+                    </label>
+                    {isAlamatManual && (
+                      <button
+                        type="button"
+                        onClick={handleRegenerateAlamatRumah}
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-nawasena-700 hover:underline"
+                      >
+                        <RefreshCw className="w-3 h-3" />
+                        <span>Auto Susun Ulang</span>
+                      </button>
                     )}
                   </div>
                   <input
-                    id="m-konselor"
+                    id="m-alamat-rumah"
                     type="text"
-                    list="datalist-konselor"
-                    disabled={isCounselorLockedForStaff}
-                    value={form['NAMA KONSELOR']}
-                    onChange={(e) => updateField('NAMA KONSELOR', e.target.value, e.target)}
-                    placeholder="Pilih atau ketik nama konselor"
-                    title={
-                      isCounselorLockedForStaff
-                        ? 'Data sudah disimpan. Nama Konselor hanya dapat diubah oleh Super Admin.'
-                        : undefined
-                    }
-                    className={`${INPUT_CLASS} ${
-                      isCounselorLockedForStaff
-                        ? 'bg-slate-100 text-slate-600 cursor-not-allowed'
-                        : ''
-                    }`}
-                  />
-                  {!isCounselorLockedForStaff && (
-                    <datalist id="datalist-konselor">
-                      {konselorList.map((n) => (
-                        <option key={n} value={n} />
-                      ))}
-                    </datalist>
-                  )}
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between gap-2 mb-1">
-                    <label htmlFor="m-asst" className="text-xs font-semibold text-slate-700">
-                      ASST. KONSELOR
-                    </label>
-                    {isCounselorLockedForStaff && (
-                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700">
-                        <Lock className="w-3 h-3" />
-                        <span>Khusus Super Admin</span>
-                      </span>
-                    )}
-                  </div>
-                  <input
-                    id="m-asst"
-                    type="text"
-                    list="datalist-asst"
-                    disabled={isCounselorLockedForStaff}
-                    value={form['ASST. KONSELOR']}
-                    onChange={(e) => updateField('ASST. KONSELOR', e.target.value, e.target)}
-                    placeholder="Pilih atau ketik asisten"
-                    title={
-                      isCounselorLockedForStaff
-                        ? 'Data sudah disimpan. Asisten Konselor hanya dapat diubah oleh Super Admin.'
-                        : undefined
-                    }
-                    className={`${INPUT_CLASS} ${
-                      isCounselorLockedForStaff
-                        ? 'bg-slate-100 text-slate-600 cursor-not-allowed'
-                        : ''
-                    }`}
-                  />
-                  {!isCounselorLockedForStaff && (
-                    <datalist id="datalist-asst">
-                      {asstList.map((n) => (
-                        <option key={n} value={n} />
-                      ))}
-                    </datalist>
-                  )}
-                </div>
-
-                <div>
-                  <label htmlFor="m-koneksi" className={LABEL_CLASS}>
-                    KONEKSI DENGAN PJ
-                  </label>
-                  <input
-                    id="m-koneksi"
-                    type="text"
-                    list="datalist-koneksi"
-                    value={form['KONEKSI DENGAN PJ']}
-                    onChange={(e) => updateField('KONEKSI DENGAN PJ', e.target.value, e.target)}
-                    placeholder="Terhubung / Terkendala / Belum"
+                    value={form['ALAMAT RUMAH']}
+                    onChange={(e) => updateField('ALAMAT RUMAH', e.target.value, e.target)}
+                    placeholder="Terisi otomatis berdasarkan Jalan/RT-RW, Desa, Kecamatan, Kabupaten, Provinsi"
                     className={INPUT_CLASS}
-                  />
-                  <datalist id="datalist-koneksi">
-                    <option value="Terhubung" />
-                    <option value="Terkendala" />
-                    <option value="Belum" />
-                  </datalist>
-                </div>
-
-                <div>
-                  <label htmlFor="m-tgl-pulang" className={LABEL_CLASS}>
-                    TANGGAL KEPULANGAN
-                  </label>
-                  <input
-                    id="m-tgl-pulang"
-                    type="date"
-                    value={form['TANGGAL KEPULANGAN']}
-                    onChange={(e) => updateField('TANGGAL KEPULANGAN', e.target.value)}
-                    className={`${INPUT_CLASS} font-mono tabular-nums`}
-                  />
-                </div>
-
-                <div>
-                  <label htmlFor="m-23hari" className={LABEL_CLASS}>
-                    23 HARI <span className="text-slate-400 font-normal">(hitung otomatis)</span>
-                  </label>
-                  <input
-                    id="m-23hari"
-                    type="text"
-                    value={form['23 HARI']}
-                    onChange={(e) => updateField('23 HARI', e.target.value, e.target)}
-                    placeholder="Otomatis: Kurang X Hari / Lengkap"
-                    className={INPUT_CLASS}
-                  />
-                </div>
-
-                <div>
-                  <label htmlFor="m-lama" className={LABEL_CLASS}>
-                    LAMA PERAWATAN
-                  </label>
-                  <input
-                    id="m-lama"
-                    type="text"
-                    value={form['LAMA PERAWATAN']}
-                    onChange={(e) => updateField('LAMA PERAWATAN', e.target.value, e.target)}
-                    placeholder="Contoh: 30 Hari"
-                    className={INPUT_CLASS}
-                  />
-                </div>
-
-                <div>
-                  <label htmlFor="m-jml-pulang" className={LABEL_CLASS}>
-                    JML PULANG
-                  </label>
-                  <input
-                    id="m-jml-pulang"
-                    type="text"
-                    value={form['JML PULANG']}
-                    onChange={(e) => updateField('JML PULANG', e.target.value)}
-                    placeholder="Jumlah kepulangan"
-                    className={`${INPUT_CLASS} font-mono tabular-nums`}
                   />
                 </div>
               </div>
@@ -3226,7 +3952,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
             )}
 
             {/* Modal Footer Controls */}
-            {!isConfirmingSubmit && (
+            {!isConfirmingSubmit && !isConfirmingDischarge && (
               <div className="pt-4 border-t border-slate-200 flex flex-wrap justify-between items-center gap-3">
                 <div className="flex flex-wrap items-center gap-2">
                   {activeTab > 1 && (
@@ -3259,6 +3985,18 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                     Tutup
                   </button>
 
+                  {isEditMode && !form['TANGGAL KEPULANGAN'] && (
+                    <button
+                      type="button"
+                      disabled={isSubmitting || isStepSyncing || isCompressing}
+                      onClick={() => openQuickDischargePanel(false)}
+                      className="px-4 py-2 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl transition inline-flex items-center gap-1.5 disabled:opacity-60"
+                    >
+                      <LogOut className="w-4 h-4" />
+                      <span>Pulangkan</span>
+                    </button>
+                  )}
+
                   {activeTab < 5 ? (
                     <>
                       {isEditMode && (
@@ -3285,7 +4023,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                           </>
                         ) : (
                           <>
-                            <span>Simpan & Lanjut ke Langkah {activeTab + 1}</span>
+                            <span>Lanjut ke Langkah {activeTab + 1}</span>
                             <ArrowRight className="w-4 h-4" />
                           </>
                         )}

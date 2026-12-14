@@ -490,6 +490,9 @@ export function buildImportedClients(
         if (!record['LAMA PERAWATAN']) {
           record['LAMA PERAWATAN'] = `${days} Hari`;
         }
+        if (!record['JML PULANG']) {
+          record['JML PULANG'] = record['LAMA PERAWATAN'];
+        }
         if (!record['23 HARI']) {
           record['23 HARI'] = calculate23HariStatus(
             record['TANGGAL KEDATANGAN'],
@@ -497,6 +500,8 @@ export function buildImportedClients(
           );
         }
       }
+    } else if (record['LAMA PERAWATAN'] && !record['JML PULANG']) {
+      record['JML PULANG'] = record['LAMA PERAWATAN'];
     }
 
     if (record['NAMA KELUARGA (BS DIHUB)']) {

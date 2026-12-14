@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BarChart3,
+  Bell,
   CheckCircle2,
   ClipboardList,
   Download,
@@ -28,10 +29,15 @@ import {
   uploadStaffAvatarToGas,
 } from './services/api';
 import {
+  addStaffAssignmentNotification,
   canStaffEditClient,
+  dismissStaffAssignmentNotification,
   exportClientsToCsv,
+  formatCellValue,
+  getPendingStaffClientTasks,
   getStoredBrandLogo,
   getStoredStaffAvatars,
+  isClientFilledByAccount,
   recordLocalClientOwnership,
   saveStoredBrandLogo,
   saveStoredStaffAvatar,
@@ -128,8 +134,10 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [selectedClient, setSelectedClient] = useState<ClientRecord | null>(null);
   const [editingClient, setEditingClient] = useState<ClientRecord | null>(null);
+  const [formInitialTab, setFormInitialTab] = useState<1 | 2 | 3 | 4 | 5 | undefined>(undefined);
   const [deletingClients, setDeletingClients] = useState<ClientRecord[]>([]);
   const [isFormModalOpen, setIsFormModalOpen] = useState(false);
+  const [notifTick, setNotifTick] = useState(0);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [toastVariant, setToastVariant] = useState<'success' | 'warning'>('success');
   const [staffMembers, setStaffMembers] = useState<StaffMember[]>(() => {
@@ -160,6 +168,7 @@ export default function App() {
   const formBackHandlerRef = useRef<(() => boolean) | null>(null);
   const lastRootBackRef = useRef<number>(0);
   const hasPushedSentinelRef = useRef<boolean>(false);
+  const lastNotifiedLoginRef = useRef<string>('');
 
   const loggedInStaff = useMemo(
     () => staffMembers.find((s) => s.id === loggedInStaffId) || null,
@@ -167,6 +176,11 @@ export default function App() {
   );
 
   const isSuperAdmin = Boolean(loggedInStaff?.roles.masterAdmin);
+
+  const pendingTasks = useMemo(
+    () => getPendingStaffClientTasks(loggedInStaff, clients),
+    [loggedInStaff, clients, notifTick]
+  );
 
   const canEditClient = useCallback(
     (client: ClientRecord) => canStaffEditClient(client, loggedInStaff),
@@ -205,10 +219,12 @@ export default function App() {
     }
     viewHistoryRef.current = [];
     hasPushedSentinelRef.current = false;
+    lastNotifiedLoginRef.current = '';
     setLoggedInStaffId('');
     setSessionExpiredNotice(expired);
     setSelectedClient(null);
     setEditingClient(null);
+    setFormInitialTab(undefined);
     setDeletingClients([]);
     setIsFormModalOpen(false);
   }, []);
@@ -229,6 +245,7 @@ export default function App() {
         // Abaikan
       }
       viewHistoryRef.current = [];
+      lastNotifiedLoginRef.current = '';
       setActiveView('kedatangan');
       setLastStaffId(staff.id);
       setSessionExpiredNotice(false);
@@ -335,6 +352,21 @@ export default function App() {
       void loadClients();
     }
   }, [loggedInStaff?.id, loadClients]);
+
+  // Tampilkan notifikasi toast sekali setelah login jika staf memiliki tugas pengisian data klien baru
+  useEffect(() => {
+    if (!loggedInStaff || isLoading) return;
+    if (lastNotifiedLoginRef.current === loggedInStaff.id) return;
+    lastNotifiedLoginRef.current = loggedInStaff.id;
+    if (pendingTasks.length > 0) {
+      setToastVariant('warning');
+      setToastMessage(
+        `Anda memiliki ${pendingTasks.length} klien baru yang perlu dilengkapi datanya (${pendingTasks[0].clientName}${
+          pendingTasks.length > 1 ? ` & ${pendingTasks.length - 1} lainnya` : ''
+        }).`
+      );
+    }
+  }, [loggedInStaff, isLoading, pendingTasks]);
 
   // Pastikan Staf biasa tidak bisa membuka tab khusus Super Admin
   useEffect(() => {
@@ -584,6 +616,7 @@ export default function App() {
   const handleOpenCreateForm = () => {
     pushBackHistory();
     setEditingClient(null);
+    setFormInitialTab(isSuperAdmin ? 1 : 2);
     setIsFormModalOpen(true);
   };
 
@@ -592,17 +625,18 @@ export default function App() {
     setSelectedClient(client);
   };
 
-  const handleEditClient = (client: ClientRecord) => {
+  const handleEditClient = (client: ClientRecord, targetTab?: 1 | 2 | 3 | 4 | 5) => {
     if (!canEditClient(client)) {
       setToastVariant('warning');
       setToastMessage(
-        'Akses terbatas: Staf hanya dapat mengedit data klien yang telah diisi oleh dirinya sendiri.'
+        'Akses terbatas: Staf hanya dapat mengedit data klien yang telah diisi atau ditangani oleh dirinya sendiri.'
       );
       return;
     }
     pushBackHistory();
     setSelectedClient(null);
     setEditingClient(client);
+    setFormInitialTab(targetTab);
     setIsFormModalOpen(true);
   };
 
@@ -646,6 +680,7 @@ export default function App() {
   const handleFormSuccess = async (savedName: string, isEdit = false, photoWarning?: string) => {
     setIsFormModalOpen(false);
     setEditingClient(null);
+    setFormInitialTab(undefined);
     if (photoWarning) {
       setToastVariant('warning');
       setToastMessage(photoWarning);
@@ -857,6 +892,25 @@ export default function App() {
 
             {/* Action Buttons */}
             <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
+              {pendingTasks.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleSelectView('kedatangan');
+                    window.requestAnimationFrame(() => {
+                      document
+                        .getElementById('pending-staff-tasks-banner')
+                        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    });
+                  }}
+                  title="Lihat notifikasi pengisian data klien baru"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-amber-800 bg-amber-50 border border-amber-300 rounded-xl hover:bg-amber-100 transition shadow-xs whitespace-nowrap shrink-0"
+                >
+                  <Bell className="w-4 h-4 text-amber-600" />
+                  <span>{pendingTasks.length} Tugas Baru</span>
+                </button>
+              )}
+
               <div className="inline-flex items-center gap-2 px-2.5 py-1.5 text-xs bg-slate-100 border border-slate-200 rounded-xl text-slate-700">
                 <button
                   type="button"
@@ -975,12 +1029,84 @@ export default function App() {
         {/* View 1: Data Klien & Kedatangan */}
         {activeView === 'kedatangan' && (
           <div className="space-y-6">
+            {pendingTasks.length > 0 && (
+              <section
+                id="pending-staff-tasks-banner"
+                aria-label="Notifikasi pengisian data klien baru"
+                className="bg-amber-50 border border-amber-200 rounded-2xl p-4 sm:p-5 shadow-xs space-y-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-9 h-9 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+                      <Bell className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h2 className="text-sm font-bold text-amber-950">
+                        Notifikasi Pengisian Data Klien Baru ({pendingTasks.length})
+                      </h2>
+                      <p className="text-xs text-amber-800">
+                        Master Admin telah mendaftarkan klien berikut dan memilih Anda sebagai konselor. Silakan lengkapi data klien.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {pendingTasks.map((task) => {
+                    const tglDisplay =
+                      formatCellValue(task.tanggalKedatangan, true) || '-';
+                    return (
+                      <div
+                        key={task.notificationId}
+                        className="bg-white border border-amber-200 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-sm font-bold text-slate-900 truncate">
+                            {task.clientName}
+                          </p>
+                          <p className="text-xs text-slate-600 font-mono tabular-nums mt-0.5 truncate">
+                            {task.noRekamMedis || 'Belum ada No. RM'} · Datang: {tglDisplay}
+                          </p>
+                          <p className="text-[11px] text-slate-500 mt-0.5 truncate">
+                            Asal: {task.sumberPasien || '-'} · Dari: {task.assignedBy}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleEditClient(task.client, 2)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-nawasena-600 hover:bg-nawasena-700 rounded-xl transition whitespace-nowrap"
+                          >
+                            <span>Isi Data Klien</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              dismissStaffAssignmentNotification(loggedInStaff.name, task.client);
+                              setNotifTick((v) => v + 1);
+                            }}
+                            title="Sembunyikan notifikasi ini"
+                            className="px-2.5 py-1.5 text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl transition whitespace-nowrap"
+                          >
+                            Tutup
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
             <ClientDirectory
               clients={clients}
               isLoading={isLoading}
               error={error}
               isSuperAdmin={isSuperAdmin}
+              loggedInStaffName={loggedInStaff.name}
               canEditClient={canEditClient}
+              isClientInCardsView={(client) => isClientFilledByAccount(client, loggedInStaff)}
               onRetry={() => void loadClients()}
               onSelectClient={handleOpenDetailClient}
               onEditClient={handleEditClient}
@@ -1071,15 +1197,24 @@ export default function App() {
       <ClientFormModal
         isOpen={isFormModalOpen}
         editingClient={editingClient}
+        initialTab={formInitialTab}
         existingClients={clients}
         staffMembers={staffMembers}
         loggedInStaff={loggedInStaff}
         onRegisterBackHandler={registerFormBackHandler}
         onPushBackHistory={pushBackHistory}
         onRecordCreatedByMe={(info) => recordLocalClientOwnership(loggedInStaff, info)}
+        onNotifyAssignedCounselor={(info) => {
+          addStaffAssignmentNotification({
+            ...info,
+            createdByName: loggedInStaff.name,
+          });
+          setNotifTick((v) => v + 1);
+        }}
         onClose={() => {
           setIsFormModalOpen(false);
           setEditingClient(null);
+          setFormInitialTab(undefined);
         }}
         onStepSynced={() => void loadClients()}
         onSuccess={(name, isEdit, photoWarning) =>
