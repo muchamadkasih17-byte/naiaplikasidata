@@ -1304,7 +1304,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     if (!trimmedName) {
       persistDraftNow(
         nextTab,
-        'Draf tersimpan di perangkat (isi Nama Lengkap di Langkah 2 untuk sinkron otomatis ke Sheet)'
+        'Draf tersimpan di perangkat (isi Nama Lengkap di Registrasi/Identitas untuk sinkron otomatis ke Sheet)'
       );
       pushStepToHistory(nextTab);
       setActiveTab(nextTab);
@@ -1368,11 +1368,14 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     const trimmedName = String(form['NAMA LENGKAP'] || '').trim();
     if (!trimmedName) {
       setFieldErrors({ 'NAMA LENGKAP': 'NAMA LENGKAP wajib diisi sebelum menyimpan.' });
-      pushStepToHistory(2);
-      setActiveTab(2);
+      const targetTab: 1 | 2 = activeTab === 2 ? 2 : 1;
+      if (activeTab !== targetTab) {
+        pushStepToHistory(targetTab);
+        setActiveTab(targetTab);
+      }
       setIsConfirmingSubmit(false);
       setErrorMsg(
-        'Mohon lengkapi field wajib: NAMA LENGKAP pada langkah 2 (Identitas Klien & Keluarga).'
+        'Mohon lengkapi field wajib: NAMA LENGKAP pada bagian Registrasi atau Identitas Klien.'
       );
       return;
     }
@@ -1396,7 +1399,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     const trimmedName = String(form['NAMA LENGKAP'] || '').trim();
     if (!trimmedName) {
       setIsConfirmingSubmit(false);
-      setActiveTab(2);
+      setActiveTab(1);
       setFieldErrors({ 'NAMA LENGKAP': 'NAMA LENGKAP wajib diisi sebelum menyimpan.' });
       return;
     }
@@ -1540,7 +1543,8 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
           >
             {SECTION_METADATA.map((sec) => {
               const isActive = activeTab === sec.id;
-              const hasNameError = sec.id === 2 && Boolean(fieldErrors['NAMA LENGKAP']);
+              const hasNameError =
+                (sec.id === 1 || sec.id === 2) && Boolean(fieldErrors['NAMA LENGKAP']);
               return (
                 <button
                   key={sec.id}
@@ -1649,6 +1653,28 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                 })()}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  <div className="sm:col-span-2">
+                    <label htmlFor="m-reg-nama" className={LABEL_CLASS}>
+                      NAMA LENGKAP <span className="text-rose-600">*</span>{' '}
+                      <span className="text-slate-400 font-normal">
+                        (tersinkron otomatis ke Identitas)
+                      </span>
+                    </label>
+                    <input
+                      id="m-reg-nama"
+                      type="text"
+                      required
+                      value={form['NAMA LENGKAP']}
+                      onChange={(e) => updateField('NAMA LENGKAP', e.target.value, e.target)}
+                      placeholder="Nama lengkap klien sesuai KTP"
+                      className={`${INPUT_CLASS} ${
+                        fieldErrors['NAMA LENGKAP'] ? 'border-rose-500 ring-2 ring-rose-500/20' : ''
+                      }`}
+                    />
+                    {fieldErrors['NAMA LENGKAP'] && (
+                      <p className="text-xs text-rose-600 mt-1">{fieldErrors['NAMA LENGKAP']}</p>
+                    )}
+                  </div>
 
                   <div>
                     <label htmlFor="m-gender-code" className={LABEL_CLASS}>
@@ -1840,7 +1866,10 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                 <div className="sm:col-span-2">
                   <label htmlFor="m-nama" className={LABEL_CLASS}>
-                    NAMA LENGKAP <span className="text-rose-600">*</span>
+                    NAMA LENGKAP <span className="text-rose-600">*</span>{' '}
+                    <span className="text-slate-400 font-normal">
+                      (tersinkron otomatis dengan Registrasi)
+                    </span>
                   </label>
                   <input
                     id="m-nama"
