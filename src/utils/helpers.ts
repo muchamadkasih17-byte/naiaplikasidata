@@ -68,15 +68,28 @@ export function calculateDaysBetween(startStr: string, endStr: string): number |
 
 /**
  * Menghitung status kolom 23 HARI berdasarkan selisih tanggal kedatangan dan tanggal kepulangan.
- * Jika < 23 hari -> "Kurang X Hari". Jika >= 23 hari -> "Lengkap".
+ * Jika < 23 hari -> "<hari>/23" (contoh: "11/23"). Jika >= 23 hari -> kosong ("").
  */
 export function calculate23HariStatus(startStr: string, endStr: string): string {
   const days = calculateDaysBetween(startStr, endStr);
   if (days === null) return '';
   if (days < 23) {
-    return `Kurang ${23 - days} Hari`;
+    return `${days}/23`;
   }
-  return 'Lengkap';
+  return '';
+}
+
+export function isClientDischarged(client: ClientRecord | null | undefined): boolean {
+  if (!client) return false;
+  return String(client['STATUS KEPULANGAN'] || '').trim().toUpperCase() === 'DIPULANGKAN';
+}
+
+export function getClientDisplayName(client: ClientRecord | null | undefined): string {
+  if (!client) return '';
+  return (
+    String(client['NAMA LENGKAP'] || '').trim() ||
+    String(client['NAMA SEMENTARA'] || '').trim()
+  );
 }
 
 /**
@@ -213,6 +226,12 @@ function inferPhotoCategoryFromLabel(text: string, fallbackIndex: number): {
   label: string;
 } {
   const lower = text.toLowerCase();
+  if (lower.includes('ktp') || lower.includes('sim') || lower.includes('paspor')) {
+    return { category: 'ktp', label: 'Foto KTP / SIM / PASPOR' };
+  }
+  if (/\bkk\b/.test(lower) || lower.includes('kartu keluarga')) {
+    return { category: 'kk', label: 'Foto KK (Kartu Keluarga)' };
+  }
   if (lower.includes('pulang')) {
     return { category: 'pulang', label: 'Foto Klien Pulang' };
   }
@@ -548,9 +567,15 @@ export function getClientPhotoByCategory(
     datang: 'FOTO KEDATANGAN',
     konseling: 'FOTO KONSELING',
     pulang: 'FOTO KEPULANGAN',
+    ktp: 'FOTO KTP / SIM / PASPOR',
+    kk: 'FOTO KK',
   };
   const direct = String(client[colMap[category]] ?? '').trim();
   if (direct) return direct;
+
+  if (category === 'ktp' || category === 'kk') {
+    return '';
+  }
 
   const legacyRaw =
     client['FOTO'] ??
@@ -977,47 +1002,45 @@ export function isClientFilledByAccount(
 
   const staffId = staff.id.trim().toLowerCase();
   const staffName = staff.name.trim().toLowerCase();
+  const konselor = String(client['NAMA KONSELOR'] || '').trim().toLowerCase();
+  const asst = String(client['ASST. KONSELOR'] || '').trim().toLowerCase();
 
-  const serverCreatorId = String(client._createdById || '').trim().toLowerCase();
-  const serverCreatorName = String(client._createdByName || '').trim().toLowerCase();
-  if (serverCreatorId && serverCreatorId === staffId) return true;
-  if (serverCreatorName && serverCreatorName === staffName) return true;
+  // Fitur 2: Konselor yang dipilih Master Admin & Asisten Konselor yang dipilih Konselor sendiri
+  if (staffName && (konselor === staffName || asst === staffName)) {
+    return true;
+  }
 
-  const rowNum = typeof client._rowNumber === 'number' ? client._rowNumber : undefined;
-  const rm = String(client['NO REKAM MEDIS'] || '').trim().toLowerCase();
-  const nama = String(client['NAMA LENGKAP'] || '').trim().toLowerCase();
+  // Jika Master Admin belum menentukan konselor, pembuat baris awal tetap memiliki akses
+  if (!konselor) {
+    const serverCreatorId = String(client._createdById || '').trim().toLowerCase();
+    const serverCreatorName = String(client._createdByName || '').trim().toLowerCase();
+    if (serverCreatorId && serverCreatorId === staffId) return true;
+    if (serverCreatorName && serverCreatorName === staffName) return true;
 
-  const localEntries = readLocalOwnershipList();
-  const matchedLocal = localEntries.some((entry) => {
-    const sameStaff =
-      entry.staffId.trim().toLowerCase() === staffId ||
-      (Boolean(staffName) && entry.staffName.trim().toLowerCase() === staffName);
-    if (!sameStaff) return false;
+    const rowNum = typeof client._rowNumber === 'number' ? client._rowNumber : undefined;
+    const rm = String(client['NO REKAM MEDIS'] || '').trim().toLowerCase();
+    const nama = getClientDisplayName(client).toLowerCase();
 
-    if (rowNum && entry.rowNumber && entry.rowNumber === rowNum) return true;
-    if (rm && entry.noRekamMedis && entry.noRekamMedis.trim().toLowerCase() === rm) return true;
-    if (
-      nama &&
-      !rm &&
-      entry.namaLengkap &&
-      entry.namaLengkap.trim().toLowerCase() === nama
-    ) {
-      return true;
-    }
-    return false;
-  });
-  if (matchedLocal) return true;
+    const localEntries = readLocalOwnershipList();
+    const matchedLocal = localEntries.some((entry) => {
+      const sameStaff =
+        entry.staffId.trim().toLowerCase() === staffId ||
+        (Boolean(staffName) && entry.staffName.trim().toLowerCase() === staffName);
+      if (!sameStaff) return false;
 
-  if (staffName) {
-    const konselor = String(client['NAMA KONSELOR'] || '').trim().toLowerCase();
-    const asst = String(client['ASST. KONSELOR'] || '').trim().toLowerCase();
-    const pjParts = String(client['PJ PENJEMPUTAN'] || '')
-      .split(/\s*(?:\/|;|,)\s*/)
-      .map((p) => p.trim().toLowerCase())
-      .filter(Boolean);
-    if (konselor === staffName || asst === staffName || pjParts.includes(staffName)) {
-      return true;
-    }
+      if (rowNum && entry.rowNumber && entry.rowNumber === rowNum) return true;
+      if (rm && entry.noRekamMedis && entry.noRekamMedis.trim().toLowerCase() === rm) return true;
+      if (
+        nama &&
+        !rm &&
+        entry.namaLengkap &&
+        entry.namaLengkap.trim().toLowerCase() === nama
+      ) {
+        return true;
+      }
+      return false;
+    });
+    if (matchedLocal) return true;
   }
 
   return false;
@@ -1228,7 +1251,15 @@ const BRAND_LOGO_STORAGE_KEY = 'nawasena_brand_logo_v1';
 export function getStoredBrandLogo(): string | null {
   try {
     const raw = localStorage.getItem(BRAND_LOGO_STORAGE_KEY);
-    return raw && raw.startsWith('data:image/') ? raw : null;
+    if (!raw) return null;
+    if (
+      raw.startsWith('data:image/') ||
+      raw.startsWith('https://') ||
+      raw.startsWith('http://')
+    ) {
+      return raw;
+    }
+    return null;
   } catch {
     return null;
   }
@@ -1483,7 +1514,7 @@ function buildClientNotificationKey(
 }
 
 export function isClientPendingStaffCompletion(client: ClientRecord): boolean {
-  const nama = String(client['NAMA LENGKAP'] || '').trim();
+  const nama = getClientDisplayName(client);
   const konselor = String(client['NAMA KONSELOR'] || '').trim();
   const pulang = String(client['TANGGAL KEPULANGAN'] || '').trim();
   if (!nama || !konselor || pulang) return false;
@@ -1573,7 +1604,7 @@ export function dismissStaffAssignmentNotification(
   if (!staffKey) return;
   const clientKey = buildClientNotificationKey(
     client['NO REKAM MEDIS'],
-    client['NAMA LENGKAP'],
+    getClientDisplayName(client),
     client._rowNumber
   );
 
@@ -1637,7 +1668,7 @@ export function getPendingStaffClientTasks(
 
     const k = buildClientNotificationKey(
       client['NO REKAM MEDIS'],
-      client['NAMA LENGKAP'],
+      getClientDisplayName(client),
       client._rowNumber
     );
     if (dismissedKeys.has(k) || seenKeys.has(k)) return;
@@ -1647,7 +1678,7 @@ export function getPendingStaffClientTasks(
     tasks.push({
       notificationId: matchedNotif?.id || `task-${k}`,
       client,
-      clientName: String(client['NAMA LENGKAP'] || '').trim(),
+      clientName: getClientDisplayName(client),
       noRekamMedis: String(client['NO REKAM MEDIS'] || '').trim(),
       tanggalKedatangan: getTanggalKedatanganRaw(client),
       sumberPasien: String(client['SUMBER PASIEN'] || '').trim(),
@@ -1658,6 +1689,157 @@ export function getPendingStaffClientTasks(
   return tasks;
 }
 
+const EARLY_DISCHARGE_NOTIF_KEY = 'nawasena_early_discharge_notif_v1';
+const EARLY_DISCHARGE_DISMISSED_KEY = 'nawasena_early_discharge_dismissed_v1';
 
+export interface EarlyDischargeAlert {
+  id: string;
+  client: ClientRecord;
+  clientName: string;
+  noRekamMedis: string;
+  tanggalKedatangan: string;
+  tanggalKepulangan: string;
+  daysCount: number;
+  status23Hari: string;
+  konselorName: string;
+}
 
+interface StoredEarlyDischargeEntry {
+  clientKey: string;
+  clientName: string;
+  noRekamMedis: string;
+  tanggalKedatangan: string;
+  tanggalKepulangan: string;
+  daysCount: number;
+  status23Hari: string;
+  konselorName: string;
+  createdAt: string;
+}
 
+export function addEarlyDischargeNotification(params: {
+  clientName: string;
+  noRekamMedis: string;
+  tanggalKedatangan: string;
+  tanggalKepulangan: string;
+  daysCount: number;
+  konselorName: string;
+  rowNumber?: number;
+}): void {
+  if (params.daysCount >= 23 || params.daysCount < 0) return;
+  try {
+    const clientKey = buildClientNotificationKey(
+      params.noRekamMedis,
+      params.clientName,
+      params.rowNumber
+    );
+    const raw = localStorage.getItem(EARLY_DISCHARGE_NOTIF_KEY);
+    const list: StoredEarlyDischargeEntry[] = raw ? JSON.parse(raw) : [];
+    const safeList = Array.isArray(list) ? list : [];
+    const filtered = safeList.filter((item) => item.clientKey !== clientKey);
+    filtered.push({
+      clientKey,
+      clientName: params.clientName.trim(),
+      noRekamMedis: params.noRekamMedis.trim(),
+      tanggalKedatangan: params.tanggalKedatangan.trim(),
+      tanggalKepulangan: params.tanggalKepulangan.trim(),
+      daysCount: params.daysCount,
+      status23Hari: `${params.daysCount}/23`,
+      konselorName: params.konselorName.trim() || 'Konselor',
+      createdAt: new Date().toISOString(),
+    });
+    localStorage.setItem(EARLY_DISCHARGE_NOTIF_KEY, JSON.stringify(filtered.slice(-200)));
+
+    const dismissedRaw = localStorage.getItem(EARLY_DISCHARGE_DISMISSED_KEY);
+    if (dismissedRaw) {
+      const dismissed = JSON.parse(dismissedRaw) as string[];
+      if (Array.isArray(dismissed)) {
+        localStorage.setItem(
+          EARLY_DISCHARGE_DISMISSED_KEY,
+          JSON.stringify(dismissed.filter((k) => k !== clientKey))
+        );
+      }
+    }
+  } catch {
+    // Abaikan jika localStorage penuh
+  }
+}
+
+export function dismissEarlyDischargeNotification(client: ClientRecord): void {
+  const clientKey = buildClientNotificationKey(
+    client['NO REKAM MEDIS'],
+    getClientDisplayName(client),
+    client._rowNumber
+  );
+  try {
+    const raw = localStorage.getItem(EARLY_DISCHARGE_DISMISSED_KEY);
+    const list: string[] = raw ? JSON.parse(raw) : [];
+    const safeList = Array.isArray(list) ? list : [];
+    if (!safeList.includes(clientKey)) {
+      localStorage.setItem(
+        EARLY_DISCHARGE_DISMISSED_KEY,
+        JSON.stringify([...safeList, clientKey].slice(-200))
+      );
+    }
+  } catch {
+    // Abaikan
+  }
+}
+
+export function getEarlyDischargeAlertsForMasterAdmin(
+  staff: { id: string; name: string; roles: { masterAdmin: boolean } } | null | undefined,
+  clients: ClientRecord[]
+): EarlyDischargeAlert[] {
+  if (!staff || !staff.roles.masterAdmin) return [];
+
+  let dismissedKeys = new Set<string>();
+  try {
+    const dismissedRaw = localStorage.getItem(EARLY_DISCHARGE_DISMISSED_KEY);
+    if (dismissedRaw) {
+      const arr = JSON.parse(dismissedRaw);
+      if (Array.isArray(arr)) {
+        dismissedKeys = new Set(arr.map(String));
+      }
+    }
+  } catch {
+    // Abaikan
+  }
+
+  const alerts: EarlyDischargeAlert[] = [];
+  const seenKeys = new Set<string>();
+
+  clients.forEach((client) => {
+    const status = String(client['STATUS KEPULANGAN'] || '').trim().toUpperCase();
+    const pulang = toDateInputValue(client['TANGGAL KEPULANGAN']);
+    const arrival = toDateInputValue(getTanggalKedatanganRaw(client));
+    if (status !== 'DIPULANGKAN' && !pulang) return;
+    if (!arrival || !pulang) return;
+
+    const days = calculateDaysBetween(arrival, pulang);
+    if (days === null || days >= 23) return;
+
+    // Jika Master Admin sudah mengisi Tanggal Seharusnya Pulang, notifikasi dianggap selesai
+    if (String(client['TANGGAL SEHARUSNYA PULANG'] || '').trim()) return;
+
+    const key = buildClientNotificationKey(
+      client['NO REKAM MEDIS'],
+      getClientDisplayName(client),
+      client._rowNumber
+    );
+    if (dismissedKeys.has(key) || seenKeys.has(key)) return;
+    seenKeys.add(key);
+
+    alerts.push({
+      id: `early-${key}`,
+      client,
+      clientName: getClientDisplayName(client),
+      noRekamMedis: String(client['NO REKAM MEDIS'] || '').trim(),
+      tanggalKedatangan: arrival,
+      tanggalKepulangan: pulang,
+      daysCount: days,
+      status23Hari: `${days}/23`,
+      konselorName: String(client['NAMA KONSELOR'] || '').trim() || 'Konselor',
+    });
+  });
+
+  return alerts;
+}

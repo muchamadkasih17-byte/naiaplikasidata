@@ -12,12 +12,12 @@ import {
   ClipboardList,
   Download,
   FileSpreadsheet,
-  HeartHandshake,
   LogOut,
   MapPin,
   RefreshCw,
   Settings,
   Table,
+  TrendingUp,
   UserPlus,
   X,
 } from 'lucide-react';
@@ -26,14 +26,18 @@ import {
   fetchClients,
   fetchStaffFromGas,
   saveStaffToGas,
+  uploadBrandLogoToGas,
   uploadStaffAvatarToGas,
 } from './services/api';
 import {
+  addEarlyDischargeNotification,
   addStaffAssignmentNotification,
   canStaffEditClient,
+  dismissEarlyDischargeNotification,
   dismissStaffAssignmentNotification,
   exportClientsToCsv,
   formatCellValue,
+  getEarlyDischargeAlertsForMasterAdmin,
   getPendingStaffClientTasks,
   getStoredBrandLogo,
   getStoredStaffAvatars,
@@ -43,12 +47,14 @@ import {
   saveStoredStaffAvatar,
 } from './utils/helpers';
 import { AppLoginScreen } from './components/AppLoginScreen';
+import { BrandLogoImage } from './components/BrandLogoImage';
 import { StaffAvatar } from './components/StaffAvatar';
 import { ClientDirectory } from './components/ClientDirectory';
 import { ClientFormModal } from './components/ClientFormModal';
 import { ClientDetailModal } from './components/ClientDetailModal';
 import { DeleteClientModal } from './components/DeleteClientModal';
 import { MonthlySummaryView } from './components/MonthlySummaryView';
+import { ArrivalDischargeChartsView } from './components/ArrivalDischargeChartsView';
 import { AsalKedatanganView } from './components/AsalKedatanganView';
 import { FullSpreadsheetView } from './components/FullSpreadsheetView';
 import { SpreadsheetImportView } from './components/SpreadsheetImportView';
@@ -60,7 +66,7 @@ import {
   StaffSettingsView,
 } from './components/StaffSettingsView';
 
-type MainView = 'kedatangan' | 'bulanan' | 'asal' | 'spreadsheet' | 'impor' | 'pengaturan';
+type MainView = 'kedatangan' | 'diagram' | 'bulanan' | 'asal' | 'spreadsheet' | 'impor' | 'pengaturan';
 
 const STAFF_STORAGE_KEY = 'nawasena_rehab_staff_v1';
 const AUTH_SESSION_STORAGE_KEY = 'nawasena_auth_session_v1';
@@ -134,7 +140,9 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [selectedClient, setSelectedClient] = useState<ClientRecord | null>(null);
   const [editingClient, setEditingClient] = useState<ClientRecord | null>(null);
-  const [formInitialTab, setFormInitialTab] = useState<1 | 2 | 3 | 4 | 5 | undefined>(undefined);
+  const [formInitialTab, setFormInitialTab] = useState<1 | 2 | 3 | 4 | 5 | undefined>(
+    undefined
+  );
   const [deletingClients, setDeletingClients] = useState<ClientRecord[]>([]);
   const [isFormModalOpen, setIsFormModalOpen] = useState(false);
   const [notifTick, setNotifTick] = useState(0);
@@ -179,6 +187,11 @@ export default function App() {
 
   const pendingTasks = useMemo(
     () => getPendingStaffClientTasks(loggedInStaff, clients),
+    [loggedInStaff, clients, notifTick]
+  );
+
+  const earlyDischargeAlerts = useMemo(
+    () => getEarlyDischargeAlertsForMasterAdmin(loggedInStaff, clients),
     [loggedInStaff, clients, notifTick]
   );
 
@@ -291,18 +304,22 @@ export default function App() {
           } catch {
             // Abaikan
           }
-          setStaffAvatars((prev) => {
-            let changed = false;
-            const next = { ...prev };
-            normalized.forEach((s) => {
-              if (s.fotoProfil && next[s.id] !== s.fotoProfil) {
-                next[s.id] = s.fotoProfil;
-                changed = true;
-              }
+            setStaffAvatars((prev) => {
+              let changed = false;
+              const next = { ...prev };
+              normalized.forEach((s) => {
+                if (s.fotoProfil && next[s.id] !== s.fotoProfil) {
+                  next[s.id] = s.fotoProfil;
+                  changed = true;
+                }
+              });
+              return changed ? next : prev;
             });
-            return changed ? next : prev;
-          });
-          setStaffSyncStatus('Tersinkron ke tab Data Karyawan Spreadsheet');
+            if (res.brandLogoUrl) {
+              saveStoredBrandLogo(res.brandLogoUrl);
+              setBrandLogo(res.brandLogoUrl);
+            }
+            setStaffSyncStatus('Tersinkron ke tab Data Karyawan Spreadsheet');
         } else if (pushIfEmpty) {
           const saved = await saveStaffToGas(staffMembers);
           setStaffSyncStatus(
@@ -327,6 +344,7 @@ export default function App() {
       setStaffSyncStatus(
         saved.synced ? 'Tersinkron ke tab Data Karyawan Spreadsheet' : saved.message
       );
+      setToastVariant(saved.synced ? 'success' : 'warning');
       setToastMessage(
         saved.synced
           ? 'Data karyawan & password berhasil disinkronkan ke tab Data Karyawan Google Spreadsheet.'
@@ -336,6 +354,7 @@ export default function App() {
       const msg =
         err instanceof Error ? err.message : 'Gagal menyinkronkan Data Karyawan ke server.';
       setStaffSyncStatus(msg);
+      setToastVariant('warning');
       setToastMessage(msg);
     } finally {
       setIsSyncingStaff(false);
@@ -353,11 +372,18 @@ export default function App() {
     }
   }, [loggedInStaff?.id, loadClients]);
 
-  // Tampilkan notifikasi toast sekali setelah login jika staf memiliki tugas pengisian data klien baru
+  // Tampilkan notifikasi toast sekali setelah login jika ada tugas konselor atau kepulangan < 23 hari
   useEffect(() => {
     if (!loggedInStaff || isLoading) return;
     if (lastNotifiedLoginRef.current === loggedInStaff.id) return;
     lastNotifiedLoginRef.current = loggedInStaff.id;
+    if (earlyDischargeAlerts.length > 0) {
+      setToastVariant('warning');
+      setToastMessage(
+        `Perhatian Master Admin: Terdapat ${earlyDischargeAlerts.length} klien pulang kurang dari 23 hari (${earlyDischargeAlerts[0].clientName}: ${earlyDischargeAlerts[0].status23Hari}).`
+      );
+      return;
+    }
     if (pendingTasks.length > 0) {
       setToastVariant('warning');
       setToastMessage(
@@ -366,7 +392,7 @@ export default function App() {
         }).`
       );
     }
-  }, [loggedInStaff, isLoading, pendingTasks]);
+  }, [loggedInStaff, isLoading, pendingTasks, earlyDischargeAlerts]);
 
   // Pastikan Staf biasa tidak bisa membuka tab khusus Super Admin
   useEffect(() => {
@@ -374,6 +400,7 @@ export default function App() {
       loggedInStaff &&
       !isSuperAdmin &&
       activeView !== 'kedatangan' &&
+      activeView !== 'diagram' &&
       activeView !== 'pengaturan'
     ) {
       setActiveView('kedatangan');
@@ -422,7 +449,10 @@ export default function App() {
         const prevView = viewHistoryRef.current.pop();
         if (!prevView) continue;
         const allowedForRole =
-          isSuperAdminRef.current || prevView === 'kedatangan' || prevView === 'pengaturan';
+          isSuperAdminRef.current ||
+          prevView === 'kedatangan' ||
+          prevView === 'diagram' ||
+          prevView === 'pengaturan';
         if (allowedForRole && prevView !== activeViewRef.current) {
           setActiveView(prevView);
           pushBackHistory();
@@ -599,7 +629,12 @@ export default function App() {
 
   const handleSelectView = (nextView: MainView) => {
     if (nextView === activeView) return;
-    if (!isSuperAdmin && nextView !== 'kedatangan' && nextView !== 'pengaturan') {
+    if (
+      !isSuperAdmin &&
+      nextView !== 'kedatangan' &&
+      nextView !== 'diagram' &&
+      nextView !== 'pengaturan'
+    ) {
       setToastVariant('warning');
       setToastMessage('Menu ini hanya dapat diakses oleh Super Admin.');
       return;
@@ -614,13 +649,21 @@ export default function App() {
   };
 
   const handleOpenCreateForm = () => {
+    if (!isSuperAdmin) return;
     pushBackHistory();
     setEditingClient(null);
-    setFormInitialTab(isSuperAdmin ? 1 : 2);
+    setFormInitialTab(1);
     setIsFormModalOpen(true);
   };
 
   const handleOpenDetailClient = (client: ClientRecord) => {
+    if (!isSuperAdmin && !canEditClient(client)) {
+      setToastVariant('warning');
+      setToastMessage(
+        'Akses terbatas: Hanya Master Admin, Konselor terpilih, atau Asisten Konselor terpilih yang dapat melihat detail klien ini.'
+      );
+      return;
+    }
     pushBackHistory();
     setSelectedClient(client);
   };
@@ -629,7 +672,7 @@ export default function App() {
     if (!canEditClient(client)) {
       setToastVariant('warning');
       setToastMessage(
-        'Akses terbatas: Staf hanya dapat mengedit data klien yang telah diisi atau ditangani oleh dirinya sendiri.'
+        'Akses terbatas: Hanya Master Admin, Konselor yang dipilih, atau Asisten Konselor yang ditunjuk yang dapat mengedit data klien ini.'
       );
       return;
     }
@@ -641,11 +684,9 @@ export default function App() {
   };
 
   const handleRequestDeleteClient = (client: ClientRecord) => {
-    if (!isSuperAdmin && !canEditClient(client)) {
+    if (!isSuperAdmin) {
       setToastVariant('warning');
-      setToastMessage(
-        'Akses terbatas: Staf hanya dapat menghapus data klien yang diisi oleh dirinya sendiri atau sesuai staf login.'
-      );
+      setToastMessage('Akses ditolak: Hanya Master Admin yang dapat menghapus data klien.');
       return;
     }
     pushBackHistory();
@@ -654,19 +695,14 @@ export default function App() {
   };
 
   const handleBulkDeleteClients = (targets: ClientRecord[]) => {
-    const allowedTargets = isSuperAdmin
-      ? targets
-      : targets.filter((client) => canEditClient(client));
-    if (allowedTargets.length === 0) {
+    if (!isSuperAdmin || targets.length === 0) {
       setToastVariant('warning');
-      setToastMessage(
-        'Akses terbatas: Staf hanya dapat menghapus data klien yang diisi oleh dirinya sendiri atau sesuai staf login.'
-      );
+      setToastMessage('Akses ditolak: Hanya Master Admin yang dapat menghapus data klien.');
       return;
     }
     pushBackHistory();
     setSelectedClient(null);
-    setDeletingClients(allowedTargets);
+    setDeletingClients(targets);
   };
 
   const handleClientsDeleted = async (summaryText: string, deletedList: ClientRecord[]) => {
@@ -695,20 +731,55 @@ export default function App() {
     await loadClients();
   };
 
-  const handleUpdateBrandLogo = (nextLogo: string | null) => {
+  const handleUpdateBrandLogo = async (nextLogo: string | null) => {
     try {
       saveStoredBrandLogo(nextLogo);
       setBrandLogo(nextLogo);
-      setToastVariant('success');
-      setToastMessage(
-        nextLogo
-          ? 'Logo yayasan berhasil disimpan dan diperbarui pada aplikasi.'
-          : 'Logo yayasan dikembalikan ke ikon bawaan aplikasi.'
-      );
     } catch (err) {
       setToastVariant('warning');
       setToastMessage(
         err instanceof Error ? err.message : 'Gagal menyimpan logo yayasan ke browser.'
+      );
+      return;
+    }
+
+    try {
+      if (!nextLogo) {
+        const res = await uploadBrandLogoToGas({
+          uploadedByName: loggedInStaff?.name || 'Master Admin',
+          remove: true,
+        });
+        setToastVariant('success');
+        setToastMessage(res.message || 'Logo yayasan dikembalikan ke ikon bawaan aplikasi.');
+        return;
+      }
+
+      const isPng = nextLogo.startsWith('data:image/png');
+      const isWebp = nextLogo.startsWith('data:image/webp');
+      const ext = isPng ? 'png' : isWebp ? 'webp' : 'jpg';
+      const mimeType = isPng ? 'image/png' : isWebp ? 'image/webp' : 'image/jpeg';
+      const uploadRes = await uploadBrandLogoToGas({
+        uploadedByName: loggedInStaff?.name || 'Master Admin',
+        fileName: `Logo_Yayasan_Nawasena_${Date.now()}.${ext}`,
+        mimeType,
+        fotoBase64: nextLogo,
+      });
+
+      if (uploadRes.supported && uploadRes.logoUrl) {
+        saveStoredBrandLogo(uploadRes.logoUrl);
+        setBrandLogo(uploadRes.logoUrl);
+        setToastVariant('success');
+        setToastMessage(uploadRes.message);
+      } else {
+        setToastVariant('warning');
+        setToastMessage(uploadRes.message);
+      }
+    } catch (err) {
+      setToastVariant('warning');
+      setToastMessage(
+        err instanceof Error
+          ? `Logo aktif di perangkat ini, namun gagal unggah ke Drive: ${err.message}`
+          : 'Logo aktif di perangkat ini, namun gagal sinkron ke Google Drive.'
       );
     }
   };
@@ -804,6 +875,7 @@ export default function App() {
       superAdminOnly?: boolean;
     }> = [
       { id: 'kedatangan', label: 'Data Klien & Kedatangan', icon: ClipboardList },
+      { id: 'diagram', label: 'Diagram Datang & Pulang', icon: TrendingUp },
       { id: 'bulanan', label: 'Jumlah Klien per Bulan', icon: BarChart3, superAdminOnly: true },
       { id: 'asal', label: 'Asal Kedatangan', icon: MapPin, superAdminOnly: true },
       { id: 'spreadsheet', label: 'Tampilan Tabel Spreadsheet', icon: Table, superAdminOnly: true },
@@ -867,19 +939,13 @@ export default function App() {
           <div className="flex flex-col sm:flex-row justify-between items-center py-4 gap-4">
             {/* Brand / Logo */}
             <div className="flex items-center gap-3 w-full sm:w-auto">
-              {brandLogo ? (
-                <div className="w-11 h-11 rounded-xl bg-white border border-slate-200 p-1 flex items-center justify-center shadow-sm shrink-0 overflow-hidden">
-                  <img
-                    src={brandLogo}
-                    alt="Logo Yayasan Rehabilitasi Nawasena Arsa Indonesia"
-                    className="w-full h-full object-contain"
-                  />
-                </div>
-              ) : (
-                <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-nawasena-600 to-emerald-700 flex items-center justify-center text-white shadow-md shrink-0">
-                  <HeartHandshake className="w-6 h-6" />
-                </div>
-              )}
+              <BrandLogoImage
+                logo={brandLogo}
+                alt="Logo Yayasan Rehabilitasi Nawasena Arsa Indonesia"
+                wrapperClassName="w-11 h-11 rounded-xl bg-white border border-slate-200 p-1 flex items-center justify-center shadow-sm shrink-0 overflow-hidden"
+                fallbackWrapperClassName="w-11 h-11 rounded-xl bg-gradient-to-br from-nawasena-600 to-emerald-700 flex items-center justify-center text-white shadow-md shrink-0"
+                iconClassName="w-6 h-6"
+              />
               <div className="min-w-0">
                 <h1 className="text-lg sm:text-xl font-bold text-slate-900 leading-tight truncate">
                   Yayasan Rehabilitasi Nawasena Arsa Indonesia
@@ -892,22 +958,28 @@ export default function App() {
 
             {/* Action Buttons */}
             <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
-              {pendingTasks.length > 0 && (
+              {pendingTasks.length + earlyDischargeAlerts.length > 0 && (
                 <button
                   type="button"
                   onClick={() => {
                     handleSelectView('kedatangan');
                     window.requestAnimationFrame(() => {
+                      const targetId =
+                        earlyDischargeAlerts.length > 0
+                          ? 'early-discharge-alerts-banner'
+                          : 'pending-staff-tasks-banner';
                       document
-                        .getElementById('pending-staff-tasks-banner')
+                        .getElementById(targetId)
                         ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
                     });
                   }}
-                  title="Lihat notifikasi pengisian data klien baru"
+                  title="Lihat notifikasi terbaru"
                   className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-amber-800 bg-amber-50 border border-amber-300 rounded-xl hover:bg-amber-100 transition shadow-xs whitespace-nowrap shrink-0"
                 >
                   <Bell className="w-4 h-4 text-amber-600" />
-                  <span>{pendingTasks.length} Tugas Baru</span>
+                  <span>
+                    {pendingTasks.length + earlyDischargeAlerts.length} Notifikasi
+                  </span>
                 </button>
               )}
 
@@ -973,14 +1045,16 @@ export default function App() {
                 </button>
               )}
 
-              <button
-                type="button"
-                onClick={handleOpenCreateForm}
-                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-nawasena-600 rounded-xl hover:bg-nawasena-700 transition shadow-sm shadow-nawasena-600/20 flex-1 sm:flex-initial whitespace-nowrap shrink-0"
-              >
-                <UserPlus className="w-4 h-4" />
-                <span>Catatan Kedatangan</span>
-              </button>
+              {isSuperAdmin && (
+                <button
+                  type="button"
+                  onClick={handleOpenCreateForm}
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-nawasena-600 rounded-xl hover:bg-nawasena-700 transition shadow-sm shadow-nawasena-600/20 flex-1 sm:flex-initial whitespace-nowrap shrink-0"
+                >
+                  <UserPlus className="w-4 h-4" />
+                  <span>Catatan Kedatangan</span>
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -1029,6 +1103,78 @@ export default function App() {
         {/* View 1: Data Klien & Kedatangan */}
         {activeView === 'kedatangan' && (
           <div className="space-y-6">
+            {earlyDischargeAlerts.length > 0 && (
+              <section
+                id="early-discharge-alerts-banner"
+                aria-label="Notifikasi klien pulang kurang dari 23 hari"
+                className="bg-rose-50 border border-rose-200 rounded-2xl p-4 sm:p-5 shadow-xs space-y-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-9 h-9 rounded-xl bg-rose-100 text-rose-700 flex items-center justify-center shrink-0">
+                      <AlertTriangle className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h2 className="text-sm font-bold text-rose-950">
+                        Notifikasi Klien Pulang Kurang dari 23 Hari ({earlyDischargeAlerts.length})
+                      </h2>
+                      <p className="text-xs text-rose-800">
+                        Klien berikut berstatus <strong>DIPULANGKAN</strong> sebelum 23 hari perawatan. Silakan lengkapi <strong>Tgl Seharusnya Pulang</strong> bila diperlukan.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {earlyDischargeAlerts.map((alert) => (
+                    <div
+                      key={alert.id}
+                      className="bg-white border border-rose-200 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <p className="text-sm font-bold text-slate-900 truncate">
+                            {alert.clientName}
+                          </p>
+                          <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-900 font-mono text-[11px] font-bold shrink-0">
+                            {alert.status23Hari}
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-600 font-mono tabular-nums mt-0.5 truncate">
+                          {alert.noRekamMedis || 'Tanpa No. RM'} · Pulang:{' '}
+                          {formatCellValue(alert.tanggalKepulangan, true) || alert.tanggalKepulangan}
+                        </p>
+                        <p className="text-[11px] text-slate-500 mt-0.5 truncate">
+                          Konselor: {alert.konselorName || '-'}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleEditClient(alert.client, 2)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-nawasena-600 hover:bg-nawasena-700 rounded-xl transition whitespace-nowrap"
+                        >
+                          <span>Isi Tgl Seharusnya Pulang</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            dismissEarlyDischargeNotification(alert.client);
+                            setNotifTick((v) => v + 1);
+                          }}
+                          title="Tutup notifikasi ini"
+                          className="px-2.5 py-1.5 text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl transition whitespace-nowrap"
+                        >
+                          Tutup
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
             {pendingTasks.length > 0 && (
               <section
                 id="pending-staff-tasks-banner"
@@ -1114,6 +1260,7 @@ export default function App() {
               onBulkDeleteClients={handleBulkDeleteClients}
               onNotify={(msg) => setToastMessage(msg)}
               onOpenForm={handleOpenCreateForm}
+              onOpenCharts={() => handleSelectView('diagram')}
             />
 
             {isSuperAdmin && (
@@ -1124,6 +1271,17 @@ export default function App() {
               />
             )}
           </div>
+        )}
+
+        {/* View 1b: Diagram Kedatangan & Kepulangan */}
+        {activeView === 'diagram' && (
+          <ArrivalDischargeChartsView
+            clients={clients}
+            isLoading={isLoading}
+            isSuperAdmin={isSuperAdmin}
+            canEditClient={canEditClient}
+            onSelectClient={handleOpenDetailClient}
+          />
         )}
 
         {/* View 2: Jumlah Klien per Bulan (Khusus Super Admin) */}
@@ -1211,6 +1369,18 @@ export default function App() {
           });
           setNotifTick((v) => v + 1);
         }}
+        onNotifyEarlyDischarge={(info) => {
+          addEarlyDischargeNotification({
+            clientName: info.clientName,
+            noRekamMedis: info.noRekamMedis,
+            tanggalKedatangan: info.tanggalKedatangan,
+            tanggalKepulangan: info.tanggalKepulangan,
+            daysCount: info.actualDays,
+            konselorName: info.dischargedByName,
+            rowNumber: info.rowNumber,
+          });
+          setNotifTick((v) => v + 1);
+        }}
         onClose={() => {
           setIsFormModalOpen(false);
           setEditingClient(null);
@@ -1231,9 +1401,7 @@ export default function App() {
             : undefined
         }
         onDeleteClient={
-          selectedClient && (isSuperAdmin || canEditClient(selectedClient))
-            ? handleRequestDeleteClient
-            : undefined
+          selectedClient && isSuperAdmin ? handleRequestDeleteClient : undefined
         }
         onClose={() => setSelectedClient(null)}
       />

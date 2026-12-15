@@ -28,6 +28,7 @@ import {
   ClientPostPayload,
   ClientRecord,
   createEmptyClientForm,
+  DOCUMENT_PHOTO_OPTIONS,
   JENIS_PERAWATAN_OPTIONS,
   PHOTO_CATEGORY_OPTIONS,
   PhotoCategory,
@@ -57,12 +58,14 @@ import {
   formatPjPenjemputanPair,
   generateNextClientNumbers,
   generateNoRekamMedis,
+  getClientDisplayName,
   getClientNoRaw,
   getClientPhotoByCategory,
   getClientPhotoRaw,
   getMonthNameFromDate,
   getTanggalKedatanganRaw,
   isAffirmative,
+  isClientDischarged,
   parseFamilyContactsString,
   parsePjPenjemputanPair,
   toDateInputValue,
@@ -77,10 +80,12 @@ import {
 import { ClientAvatar } from './ClientAvatar';
 import { StaffMember } from './StaffSettingsView';
 
+type FormTabId = 1 | 2 | 3 | 4 | 5;
+
 interface ClientFormModalProps {
   isOpen: boolean;
   editingClient?: ClientRecord | null;
-  initialTab?: 1 | 2 | 3 | 4 | 5;
+  initialTab?: FormTabId;
   existingClients: ClientRecord[];
   staffMembers: StaffMember[];
   loggedInStaff?: StaffMember | null;
@@ -98,6 +103,16 @@ interface ClientFormModalProps {
     tanggalKedatangan: string;
     sumberPasien: string;
     rowNumber?: number;
+  }) => void;
+  onNotifyEarlyDischarge?: (info: {
+    client: ClientRecord;
+    clientName: string;
+    noRekamMedis: string;
+    tanggalKedatangan: string;
+    tanggalKepulangan: string;
+    actualDays: number;
+    rowNumber?: number;
+    dischargedByName: string;
   }) => void;
   onClose: () => void;
   onStepSynced?: () => void;
@@ -145,9 +160,11 @@ interface ClientPhotoSlot {
   isCompressing: boolean;
 }
 
+const ALL_PHOTO_SLOT_OPTIONS = [...PHOTO_CATEGORY_OPTIONS, ...DOCUMENT_PHOTO_OPTIONS];
+
 function getPhotoCategoryMeta(category: PhotoCategory) {
   return (
-    PHOTO_CATEGORY_OPTIONS.find((opt) => opt.id === category) || PHOTO_CATEGORY_OPTIONS[0]
+    ALL_PHOTO_SLOT_OPTIONS.find((opt) => opt.id === category) || PHOTO_CATEGORY_OPTIONS[0]
   );
 }
 
@@ -155,10 +172,20 @@ function getPhotoCategoryLabel(category: PhotoCategory): string {
   return getPhotoCategoryMeta(category).label;
 }
 
-
 function buildFixedPhotoSlots(client?: ClientRecord | null): ClientPhotoSlot[] {
   return PHOTO_CATEGORY_OPTIONS.map((opt, idx) => ({
     id: `slot-${opt.id}-${Date.now()}-${idx}`,
+    category: opt.id,
+    photoData: null,
+    existingUrl: client ? getClientPhotoByCategory(client, opt.id) : '',
+    error: null,
+    isCompressing: false,
+  }));
+}
+
+function buildDocumentPhotoSlots(client?: ClientRecord | null): ClientPhotoSlot[] {
+  return DOCUMENT_PHOTO_OPTIONS.map((opt, idx) => ({
+    id: `doc-slot-${opt.id}-${Date.now()}-${idx}`,
     category: opt.id,
     photoData: null,
     existingUrl: client ? getClientPhotoByCategory(client, opt.id) : '',
@@ -183,6 +210,22 @@ function normalizeThreePhotoSlots(
   });
 }
 
+function normalizeDocPhotoSlots(
+  metaList?: Array<{ category: PhotoCategory; existingUrl: string }>
+): ClientPhotoSlot[] {
+  return DOCUMENT_PHOTO_OPTIONS.map((opt, idx) => {
+    const matched = metaList?.find((m) => m.category === opt.id);
+    return {
+      id: `doc-slot-draft-${opt.id}-${Date.now()}-${idx}`,
+      category: opt.id,
+      photoData: null,
+      existingUrl: matched?.existingUrl || '',
+      error: null,
+      isCompressing: false,
+    };
+  });
+}
+
 interface SavedFormDraft {
   form: ClientRecord;
   genderCode: 'L' | 'P';
@@ -192,11 +235,12 @@ interface SavedFormDraft {
   isAlamatManual?: boolean;
   familyContacts: Array<{ nama: string; hubungan: string; telp: string }>;
   photoSlotsMeta?: Array<{ category: PhotoCategory; existingUrl: string }>;
+  docPhotoSlotsMeta?: Array<{ category: PhotoCategory; existingUrl: string }>;
   syncedRowNumber?: number | null;
   hasCreatedRowInSession?: boolean;
   syncedOrigRm?: string;
   syncedOrigNama?: string;
-  activeTab: 1 | 2 | 3 | 4 | 5;
+  activeTab: FormTabId;
   savedAt: string;
 }
 
@@ -229,6 +273,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
   onPushBackHistory,
   onRecordCreatedByMe,
   onNotifyAssignedCounselor,
+  onNotifyEarlyDischarge,
   onClose,
   onStepSynced,
   onSuccess,
@@ -237,14 +282,6 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
   const isSuperAdmin = Boolean(loggedInStaff?.roles.masterAdmin);
   const isRegistrationLocked = !isSuperAdmin;
   const isKonselorLocked = !isSuperAdmin;
-  const isAsstLocked =
-    isEditMode &&
-    !isSuperAdmin &&
-    Boolean(String(editingClient?.['ASST. KONSELOR'] || '').trim());
-  const isNamaLockedInIdentitas =
-    isEditMode &&
-    !isSuperAdmin &&
-    Boolean(String(editingClient?.['NAMA LENGKAP'] || '').trim());
   const draftStorageKey = useMemo(() => getDraftStorageKey(editingClient), [editingClient]);
 
   const buildInitialForm = (clientsList: ClientRecord[]): ClientRecord => {
@@ -285,7 +322,12 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     base['TANGGAL KEDATANGAN'] = toDateInputValue(getTanggalKedatanganRaw(client));
     base['TANGGAL LAHIR'] = toDateInputValue(client['TANGGAL LAHIR']);
     base['TANGGAL KEPULANGAN'] = toDateInputValue(client['TANGGAL KEPULANGAN']);
+    base['TANGGAL SEHARUSNYA PULANG'] = toDateInputValue(client['TANGGAL SEHARUSNYA PULANG']);
     base['FOTO'] = getClientPhotoRaw(client);
+
+    if (!base['NAMA LENGKAP'] && base['NAMA SEMENTARA']) {
+      base['NAMA LENGKAP'] = base['NAMA SEMENTARA'];
+    }
 
     if (!base['BULAN'] && base['TANGGAL KEDATANGAN']) {
       base['BULAN'] = getMonthNameFromDate(base['TANGGAL KEDATANGAN']);
@@ -316,15 +358,23 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
         if (!base['JML PULANG']) {
           base['JML PULANG'] = base['LAMA PERAWATAN'];
         }
-        if (!base['23 HARI']) {
-          base['23 HARI'] = calculate23HariStatus(
-            base['TANGGAL KEDATANGAN'],
-            base['TANGGAL KEPULANGAN']
-          );
-        }
+        base['23 HARI'] = calculate23HariStatus(
+          base['TANGGAL KEDATANGAN'],
+          base['TANGGAL KEPULANGAN']
+        );
       }
     } else if (base['LAMA PERAWATAN'] && !base['JML PULANG']) {
       base['JML PULANG'] = base['LAMA PERAWATAN'];
+    }
+
+    if (base['TANGGAL KEDATANGAN'] && base['TANGGAL SEHARUSNYA PULANG']) {
+      const expDays = calculateDaysBetween(
+        base['TANGGAL KEDATANGAN'],
+        base['TANGGAL SEHARUSNYA PULANG']
+      );
+      if (expDays !== null && !base['JUMLAH HARI SEHARUSNYA']) {
+        base['JUMLAH HARI SEHARUSNYA'] = `${expDays} Hari`;
+      }
     }
 
     SUBSTANCE_KEYS.forEach((key) => {
@@ -348,6 +398,8 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     base['FOTO KEDATANGAN'] = getClientPhotoByCategory(client, 'datang');
     base['FOTO KONSELING'] = getClientPhotoByCategory(client, 'konseling');
     base['FOTO KEPULANGAN'] = getClientPhotoByCategory(client, 'pulang');
+    base['FOTO KTP / SIM / PASPOR'] = getClientPhotoByCategory(client, 'ktp');
+    base['FOTO KK'] = getClientPhotoByCategory(client, 'kk');
     const contacts = parseFamilyContactsString(client['NAMA KELUARGA (BS DIHUB)']);
     const existingPhoneAk = String(base['NO TELEPON/ HP'] || '').trim();
     const contactPhones = extractPhonesFromFamilyContacts(contacts);
@@ -374,7 +426,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     return { form: base, gender, contacts };
   };
 
-  const [activeTab, setActiveTab] = useState<1 | 2 | 3 | 4 | 5>(1);
+  const [activeTab, setActiveTab] = useState<FormTabId>(1);
   const [genderCode, setGenderCode] = useState<'L' | 'P'>('L');
   const [isRmManual, setIsRmManual] = useState(false);
   const [form, setForm] = useState<ClientRecord>(() => buildInitialForm(existingClients));
@@ -386,10 +438,14 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     Array<{ nama: string; hubungan: string; telp: string }>
   >([{ nama: '', hubungan: '', telp: '' }]);
   const [photoSlots, setPhotoSlots] = useState<ClientPhotoSlot[]>(() => buildFixedPhotoSlots(null));
+  const [docPhotoSlots, setDocPhotoSlots] = useState<ClientPhotoSlot[]>(() =>
+    buildDocumentPhotoSlots(null)
+  );
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isStepSyncing, setIsStepSyncing] = useState(false);
   const [isConfirmingSubmit, setIsConfirmingSubmit] = useState(false);
   const [isConfirmingDischarge, setIsConfirmingDischarge] = useState(false);
+  const [isConfirmingUndoDischarge, setIsConfirmingUndoDischarge] = useState(false);
   const [dischargeDateInput, setDischargeDateInput] = useState(() => getTodayIsoDate());
   const [dischargeJmlPulangInput, setDischargeJmlPulangInput] = useState('');
   const [syncedRowNumber, setSyncedRowNumber] = useState<number | null>(null);
@@ -409,19 +465,33 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
   const [drivePhotosError, setDrivePhotosError] = useState<string | null>(null);
   const [openDrivePickerSlotId, setOpenDrivePickerSlotId] = useState<string | null>(null);
   const hasInitializedRef = useRef(false);
-  const stepHistoryRef = useRef<Array<1 | 2 | 3 | 4 | 5>>([1]);
-  const activeTabRef = useRef<1 | 2 | 3 | 4 | 5>(1);
+  const stepHistoryRef = useRef<Array<FormTabId>>([1]);
+  const activeTabRef = useRef<FormTabId>(1);
   const isConfirmingSubmitRef = useRef(false);
   const openDrivePickerSlotIdRef = useRef<string | null>(null);
   const isSubmittingRef = useRef(false);
   const onCloseRef = useRef(onClose);
-  const isCompressing = photoSlots.some((s) => s.isCompressing);
-  const photoSlotsDraftSignature = photoSlots
+  const isCompressing =
+    photoSlots.some((s) => s.isCompressing) || docPhotoSlots.some((s) => s.isCompressing);
+  const photoSlotsDraftSignature = [...photoSlots, ...docPhotoSlots]
     .map((s) => `${s.category}|${s.existingUrl}`)
     .join('||');
 
+  const assignedKonselorName = String(
+    form['NAMA KONSELOR'] || editingClient?.['NAMA KONSELOR'] || ''
+  ).trim();
+  const isAssignedKonselor = Boolean(
+    loggedInStaff &&
+      assignedKonselorName &&
+      loggedInStaff.name.trim().toLowerCase() === assignedKonselorName.toLowerCase()
+  );
+  const isAsstLocked = !isSuperAdmin && Boolean(assignedKonselorName) && !isAssignedKonselor;
+  const isDischargedLocked =
+    isClientDischarged(editingClient) ||
+    String(form['STATUS KEPULANGAN'] || '').trim().toUpperCase() === 'DIPULANGKAN';
+
   const persistDraftNow = (
-    targetTab: 1 | 2 | 3 | 4 | 5,
+    targetTab: FormTabId,
     statusLabel?: string | false,
     syncOverrides?: {
       rowNumber?: number | null;
@@ -441,6 +511,10 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
         isAlamatManual,
         familyContacts,
         photoSlotsMeta: photoSlots.slice(0, 3).map((s) => ({
+          category: s.category,
+          existingUrl: s.existingUrl,
+        })),
+        docPhotoSlotsMeta: docPhotoSlots.slice(0, 2).map((s) => ({
           category: s.category,
           existingUrl: s.existingUrl,
         })),
@@ -502,11 +576,18 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
           if (!isSuperAdmin) {
             if (editingClient) {
               restoredForm['NAMA KONSELOR'] = String(editingClient['NAMA KONSELOR'] || '').trim();
-              if (String(editingClient['ASST. KONSELOR'] || '').trim()) {
-                restoredForm['ASST. KONSELOR'] = String(editingClient['ASST. KONSELOR'] || '').trim();
+              if (String(editingClient['NAMA SEMENTARA'] || '').trim()) {
+                restoredForm['NAMA SEMENTARA'] = String(editingClient['NAMA SEMENTARA'] || '').trim();
               }
-              if (String(editingClient['NAMA LENGKAP'] || '').trim()) {
-                restoredForm['NAMA LENGKAP'] = String(editingClient['NAMA LENGKAP'] || '').trim();
+              if (String(editingClient['PENJELASAN DARI GRUP'] || '').trim()) {
+                restoredForm['PENJELASAN DARI GRUP'] = String(editingClient['PENJELASAN DARI GRUP'] || '').trim();
+              }
+              if (isClientDischarged(editingClient)) {
+                restoredForm['STATUS KEPULANGAN'] = 'DIPULANGKAN';
+                restoredForm['TANGGAL KEPULANGAN'] = toDateInputValue(editingClient['TANGGAL KEPULANGAN']);
+                restoredForm['LAMA PERAWATAN'] = String(editingClient['LAMA PERAWATAN'] || '').trim();
+                restoredForm['JML PULANG'] = String(editingClient['JML PULANG'] || '').trim();
+                restoredForm['23 HARI'] = String(editingClient['23 HARI'] || '').trim();
               }
             } else {
               restoredForm['NAMA KONSELOR'] = '';
@@ -538,6 +619,11 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
           } else {
             setPhotoSlots(buildFixedPhotoSlots(editingClient || parsed.form));
           }
+          if (Array.isArray(parsed.docPhotoSlotsMeta) && parsed.docPhotoSlotsMeta.length > 0) {
+            setDocPhotoSlots(normalizeDocPhotoSlots(parsed.docPhotoSlotsMeta));
+          } else {
+            setDocPhotoSlots(buildDocumentPhotoSlots(editingClient || parsed.form));
+          }
 
           setSyncedRowNumber(
             typeof parsed.syncedRowNumber === 'number'
@@ -555,11 +641,11 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
           );
 
           const tabVal = initialTab ?? parsed.activeTab;
-          const safeTab: 1 | 2 | 3 | 4 | 5 = tabVal >= 1 && tabVal <= 5 ? tabVal : 1;
+          const safeTab: FormTabId = tabVal >= 1 && tabVal <= 5 ? tabVal : 1;
           setActiveTab(safeTab);
           stepHistoryRef.current = Array.from(
             { length: safeTab },
-            (_, idx) => (idx + 1) as 1 | 2 | 3 | 4 | 5
+            (_, idx) => (idx + 1) as FormTabId
           );
 
           const savedDate = parsed.savedAt ? new Date(parsed.savedAt) : null;
@@ -617,7 +703,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
         setSyncedOrigRm('');
         setSyncedOrigNama('');
       }
-      const startTab: 1 | 2 | 3 | 4 | 5 =
+      const startTab: FormTabId =
         initialTab && initialTab >= 1 && initialTab <= 5
           ? initialTab
           : !isSuperAdmin
@@ -627,6 +713,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
       stepHistoryRef.current = [startTab];
       setDraftNotice(null);
       setPhotoSlots(buildFixedPhotoSlots(editingClient));
+      setDocPhotoSlots(buildDocumentPhotoSlots(editingClient));
     }
 
     setErrorMsg(null);
@@ -638,6 +725,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     setDrivePhotosError(null);
     setIsConfirmingSubmit(false);
     setIsConfirmingDischarge(false);
+    setIsConfirmingUndoDischarge(false);
     const todayIso = getTodayIsoDate();
     setDischargeDateInput(todayIso);
     const arrivalRaw = toDateInputValue(
@@ -677,7 +765,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
         return true;
       }
       if (activeTabRef.current > 1) {
-        const prevTab = (activeTabRef.current - 1) as 1 | 2 | 3 | 4 | 5;
+        const prevTab = (activeTabRef.current - 1) as FormTabId;
         stepHistoryRef.current = [prevTab];
         persistDraftNowRef.current(prevTab, false);
         setActiveTab(prevTab);
@@ -799,6 +887,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
 
   const getFieldFormatter = (key: keyof ClientRecord): ((v: string) => string) | null => {
     switch (key) {
+      case 'NAMA SEMENTARA':
       case 'NAMA LENGKAP':
       case 'NAMA IBU':
       case 'NAMA AYAH':
@@ -826,6 +915,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
       case 'KONEKSI DENGAN PJ':
       case '23 HARI':
       case 'LAMA PERAWATAN':
+      case 'PENJELASAN DARI GRUP':
       case 'USIA PERTAMA KALI MENGGUNAKAN':
       case 'RIWAYAT KESEHATAN PENYAKIT':
       case 'KETERANGAN ZAT LAIN-LAIN':
@@ -848,13 +938,27 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     if (isAsstLocked && key === 'ASST. KONSELOR') {
       return;
     }
+    const dischargedLockedKeys: Array<keyof ClientRecord> = [
+      'TANGGAL KEPULANGAN',
+      '23 HARI',
+      'LAMA PERAWATAN',
+      'JML PULANG',
+      'STATUS KEPULANGAN',
+    ];
+    if (isDischargedLocked && dischargedLockedKeys.includes(key)) {
+      return;
+    }
     const regOnlyKeys: Array<keyof ClientRecord> = [
+      'NAMA SEMENTARA',
+      'PENJELASAN DARI GRUP',
       'L/P',
       'TANGGAL KEDATANGAN',
       'BULAN',
       'SUMBER PASIEN',
       'SUMBER BIAYA',
       'NO REKAM MEDIS',
+      'TANGGAL SEHARUSNYA PULANG',
+      'JUMLAH HARI SEHARUSNYA',
     ];
     if (isRegistrationLocked && regOnlyKeys.includes(key)) {
       return;
@@ -899,6 +1003,13 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
 
     setForm((prev) => {
       const next = { ...prev, [key]: nextValue };
+      if (key === 'NAMA SEMENTARA') {
+        const prevNama = String(prev['NAMA LENGKAP'] || '').trim();
+        const prevSementara = String(prev['NAMA SEMENTARA'] || '').trim();
+        if (!prevNama || prevNama === prevSementara) {
+          next['NAMA LENGKAP'] = nextValue;
+        }
+      }
       if (key === 'NO REKAM MEDIS') {
         if (/\/P(\/|$)/i.test(nextValue)) {
           next['L/P'] = 'P';
@@ -1005,6 +1116,18 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
         next['JML PULANG'] = nextValue;
       }
 
+      if (key === 'TANGGAL KEDATANGAN' || key === 'TANGGAL SEHARUSNYA PULANG') {
+        if (next['TANGGAL KEDATANGAN'] && next['TANGGAL SEHARUSNYA PULANG']) {
+          const expDays = calculateDaysBetween(
+            next['TANGGAL KEDATANGAN'],
+            next['TANGGAL SEHARUSNYA PULANG']
+          );
+          next['JUMLAH HARI SEHARUSNYA'] = expDays !== null ? `${expDays} Hari` : '';
+        } else if (key === 'TANGGAL SEHARUSNYA PULANG' && !next['TANGGAL SEHARUSNYA PULANG']) {
+          next['JUMLAH HARI SEHARUSNYA'] = '';
+        }
+      }
+
       return next;
     });
 
@@ -1092,7 +1215,8 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
   };
 
   const handleSlotExistingUrlChange = (slotId: string, url: string) => {
-    const targetSlot = photoSlots.find((s) => s.id === slotId);
+    const targetSlot =
+      photoSlots.find((s) => s.id === slotId) || docPhotoSlots.find((s) => s.id === slotId);
     if (targetSlot) {
       const meta = getPhotoCategoryMeta(targetSlot.category);
       setForm((prev) => ({ ...prev, [meta.columnKey]: url }));
@@ -1100,15 +1224,24 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     setPhotoSlots((prev) =>
       prev.map((s) => (s.id === slotId ? { ...s, existingUrl: url } : s))
     );
+    setDocPhotoSlots((prev) =>
+      prev.map((s) => (s.id === slotId ? { ...s, existingUrl: url } : s))
+    );
   };
 
   const handleClearSlotPhoto = (slotId: string) => {
-    const targetSlot = photoSlots.find((s) => s.id === slotId);
+    const targetSlot =
+      photoSlots.find((s) => s.id === slotId) || docPhotoSlots.find((s) => s.id === slotId);
     if (targetSlot) {
       const meta = getPhotoCategoryMeta(targetSlot.category);
       setForm((prev) => ({ ...prev, [meta.columnKey]: '' }));
     }
     setPhotoSlots((prev) =>
+      prev.map((s) =>
+        s.id === slotId ? { ...s, photoData: null, existingUrl: '', error: null } : s
+      )
+    );
+    setDocPhotoSlots((prev) =>
       prev.map((s) =>
         s.id === slotId ? { ...s, photoData: null, existingUrl: '', error: null } : s
       )
@@ -1150,12 +1283,20 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
   };
 
   const handlePickDrivePhoto = (slotId: string, item: DrivePhotoItem) => {
-    const targetSlot = photoSlots.find((s) => s.id === slotId);
+    const targetSlot =
+      photoSlots.find((s) => s.id === slotId) || docPhotoSlots.find((s) => s.id === slotId);
     if (targetSlot) {
       const meta = getPhotoCategoryMeta(targetSlot.category);
       setForm((prev) => ({ ...prev, [meta.columnKey]: item.url }));
     }
     setPhotoSlots((prev) =>
+      prev.map((s) =>
+        s.id === slotId
+          ? { ...s, photoData: null, existingUrl: item.url, error: null }
+          : s
+      )
+    );
+    setDocPhotoSlots((prev) =>
       prev.map((s) =>
         s.id === slotId
           ? { ...s, photoData: null, existingUrl: item.url, error: null }
@@ -1172,13 +1313,16 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
 
+    const isDocSlot = docPhotoSlots.some((s) => s.id === slotId);
+    const setTargetSlots = isDocSlot ? setDocPhotoSlots : setPhotoSlots;
+
     const isHeic =
       /\.(heic|heif)$/i.test(file.name) ||
       file.type === 'image/heic' ||
       file.type === 'image/heif';
 
     if (isHeic) {
-      setPhotoSlots((prev) =>
+      setTargetSlots((prev) =>
         prev.map((s) =>
           s.id === slotId
             ? {
@@ -1198,7 +1342,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
       /\.(jpe?g|png|webp|gif|bmp|avif|jfif)$/i.test(file.name);
 
     if (!isImageFile) {
-      setPhotoSlots((prev) =>
+      setTargetSlots((prev) =>
         prev.map((s) =>
           s.id === slotId
             ? { ...s, error: 'Harap pilih file gambar yang valid (JPG, PNG, atau WebP).' }
@@ -1210,20 +1354,23 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     }
 
     setErrorMsg(null);
-    setPhotoSlots((prev) =>
+    setTargetSlots((prev) =>
       prev.map((s) => (s.id === slotId ? { ...s, error: null, isCompressing: true } : s))
     );
 
     try {
-      const compressed = await compressImageOnCanvas(file, 800, 0.82, 300);
-      setPhotoSlots((prev) =>
+      // Fitur 4: Dokumen KTP/KK dikompres maks lebar/tinggi 1200px, kualitas JPEG 70% agar tulisan tetap jelas terbaca
+      const compressed = isDocSlot
+        ? await compressImageOnCanvas(file, 1200, 0.7, 420)
+        : await compressImageOnCanvas(file, 800, 0.82, 300);
+      setTargetSlots((prev) =>
         prev.map((s) =>
           s.id === slotId ? { ...s, photoData: compressed, isCompressing: false } : s
         )
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Gagal memproses gambar.';
-      setPhotoSlots((prev) =>
+      setTargetSlots((prev) =>
         prev.map((s) => (s.id === slotId ? { ...s, error: msg, isCompressing: false } : s))
       );
     } finally {
@@ -1323,6 +1470,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
       setSyncedOrigNama('');
     }
     setPhotoSlots(buildFixedPhotoSlots(editingClient));
+    setDocPhotoSlots(buildDocumentPhotoSlots(editingClient));
     setFieldErrors({});
     setInapCustomSelected(false);
     setJalanCustomSelected(false);
@@ -1332,7 +1480,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     setStepSavedTime(null);
     setIsConfirmingSubmit(false);
     setIsConfirmingDischarge(false);
-    const resetTab: 1 | 2 | 3 | 4 | 5 =
+    const resetTab: FormTabId =
       initialTab && initialTab >= 1 && initialTab <= 5
         ? initialTab
         : !isSuperAdmin
@@ -1355,8 +1503,9 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
       .replace(/[^a-zA-Z0-9_-]+/g, '_')
       .replace(/^_+|_+$/g, '');
 
-    const activePhotoItems: PhotoUploadItem[] = photoSlots
-      .slice(0, 3)
+    const combinedSlots = [...photoSlots.slice(0, 3), ...docPhotoSlots.slice(0, 2)];
+
+    const activePhotoItems: PhotoUploadItem[] = combinedSlots
       .filter((slot) =>
         includeNewPhotoData
           ? Boolean(slot.photoData || slot.existingUrl.trim())
@@ -1364,7 +1513,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
       )
       .map((slot) => {
         const meta = getPhotoCategoryMeta(slot.category);
-        const colTag = meta.columnKey.replace(/\s+/g, '_');
+        const colTag = meta.columnKey.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '');
         const prefixedFileName = slot.photoData
           ? [safeClientTag, safeRmTag, colTag, slot.photoData.fileName]
               .filter(Boolean)
@@ -1383,7 +1532,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
       });
 
     const resolveSlotColumnUrl = (cat: PhotoCategory) => {
-      const slot = photoSlots.find((s) => s.category === cat);
+      const slot = combinedSlots.find((s) => s.category === cat);
       if (!slot) return '';
       const meta = getPhotoCategoryMeta(cat);
       return String(slot.existingUrl || form[meta.columnKey] || '').trim();
@@ -1426,6 +1575,8 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     const combinedPj = formatPjPenjemputanPair(pj1, pj2) || String(form['PJ PENJEMPUTAN'] || '').trim();
     const resolvedAlamatRumah =
       String(form['ALAMAT RUMAH'] || '').trim() || composeAlamatRumah(form);
+    const resolvedNamaSementara =
+      String(form['NAMA SEMENTARA'] || editingClient?.['NAMA SEMENTARA'] || trimmedName).trim();
 
     const payload: ClientPostPayload = {
       ...form,
@@ -1436,6 +1587,12 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
       'L/P': String(form['L/P'] || genderCode).trim() || genderCode,
       'TANGGAL': form['TANGGAL KEDATANGAN'],
       'TANGGAL KEDATANGAN': form['TANGGAL KEDATANGAN'],
+      'NAMA SEMENTARA': isRegistrationLocked
+        ? String(editingClient?.['NAMA SEMENTARA'] ?? resolvedNamaSementara).trim()
+        : resolvedNamaSementara,
+      'PENJELASAN DARI GRUP': isRegistrationLocked
+        ? String(editingClient?.['PENJELASAN DARI GRUP'] ?? form['PENJELASAN DARI GRUP'] ?? '').trim()
+        : String(form['PENJELASAN DARI GRUP'] || '').trim(),
       'NAMA LENGKAP': trimmedName,
       'PJ PENJEMPUTAN': combinedPj,
       'ALAMAT RUMAH': resolvedAlamatRumah,
@@ -1450,10 +1607,22 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
       'FOTO KEDATANGAN': resolveSlotColumnUrl('datang'),
       'FOTO KONSELING': resolveSlotColumnUrl('konseling'),
       'FOTO KEPULANGAN': resolveSlotColumnUrl('pulang'),
+      'FOTO KTP / SIM / PASPOR': resolveSlotColumnUrl('ktp'),
+      'FOTO KK': resolveSlotColumnUrl('kk'),
+      'STATUS KEPULANGAN': isDischargedLocked
+        ? 'DIPULANGKAN'
+        : String(form['STATUS KEPULANGAN'] || '').trim(),
+      'TANGGAL SEHARUSNYA PULANG': isRegistrationLocked
+        ? String(editingClient?.['TANGGAL SEHARUSNYA PULANG'] ?? form['TANGGAL SEHARUSNYA PULANG'] ?? '').trim()
+        : String(form['TANGGAL SEHARUSNYA PULANG'] || '').trim(),
+      'JUMLAH HARI SEHARUSNYA': isRegistrationLocked
+        ? String(editingClient?.['JUMLAH HARI SEHARUSNYA'] ?? form['JUMLAH HARI SEHARUSNYA'] ?? '').trim()
+        : String(form['JUMLAH HARI SEHARUSNYA'] || '').trim(),
       'FOTO': existingOnlyFotoStr,
       folderId: DEFAULT_DRIVE_FOLDER_ID,
       driveFolderId: DEFAULT_DRIVE_FOLDER_ID,
       skipResequence: options?.skipResequence,
+      lockKonselorForStaff: !isSuperAdmin,
       createdById: editingClient?._createdById || loggedInStaff?.id,
       createdByName: editingClient?._createdByName || loggedInStaff?.name,
     };
@@ -1486,7 +1655,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     return payload;
   };
 
-  const pushStepToHistory = (nextTab: 1 | 2 | 3 | 4 | 5) => {
+  const pushStepToHistory = (nextTab: FormTabId) => {
     const hist = stepHistoryRef.current;
     if (hist[hist.length - 1] !== nextTab) {
       hist.push(nextTab);
@@ -1494,18 +1663,18 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     }
   };
 
-  const handleNavigateToStep = async (nextTab: 1 | 2 | 3 | 4 | 5) => {
+  const handleNavigateToStep = async (nextTab: FormTabId) => {
     if (isSubmitting || isStepSyncing) return;
     setErrorMsg(null);
     setStepSyncWarning(null);
     setIsConfirmingSubmit(false);
     setIsConfirmingDischarge(false);
 
-    const trimmedName = String(form['NAMA LENGKAP'] || '').trim();
+    const trimmedName = String(form['NAMA LENGKAP'] || form['NAMA SEMENTARA'] || '').trim();
     if (!trimmedName) {
       persistDraftNow(
         nextTab,
-        'Draf tersimpan di perangkat (isi Nama Lengkap di Registrasi/Identitas untuk sinkron otomatis ke Sheet)'
+        'Draf tersimpan di perangkat (isi Nama Sementara di Registrasi atau Nama Sesuai KTP untuk sinkron otomatis ke Sheet)'
       );
       pushStepToHistory(nextTab);
       setActiveTab(nextTab);
@@ -1565,9 +1734,11 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
   };
 
   const validateBeforeSave = (): boolean => {
-    const trimmedName = String(form['NAMA LENGKAP'] || '').trim();
+    const trimmedName = String(form['NAMA LENGKAP'] || form['NAMA SEMENTARA'] || '').trim();
     if (!trimmedName) {
-      setFieldErrors({ 'NAMA LENGKAP': 'NAMA LENGKAP wajib diisi sebelum menyimpan.' });
+      setFieldErrors({
+        'NAMA LENGKAP': 'Nama Sementara (Registrasi) atau Nama Sesuai KTP wajib diisi sebelum menyimpan.',
+      });
       const targetTab: 1 | 3 = isSuperAdmin ? 1 : 3;
       if (activeTab !== targetTab) {
         pushStepToHistory(targetTab);
@@ -1575,7 +1746,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
       }
       setIsConfirmingSubmit(false);
       setErrorMsg(
-        'Mohon lengkapi field wajib: NAMA LENGKAP pada bagian Registrasi atau Identitas Klien.'
+        'Mohon lengkapi Nama Sementara pada Registrasi atau Nama Sesuai KTP pada bagian Identitas.'
       );
       return false;
     }
@@ -1611,7 +1782,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
   const handleRequestConfirm = (e: React.FormEvent) => {
     e.preventDefault();
     if (activeTab < 5) {
-      void handleNavigateToStep((activeTab + 1) as 1 | 2 | 3 | 4 | 5);
+      void handleNavigateToStep((activeTab + 1) as FormTabId);
       return;
     }
     openConfirmPanel();
@@ -1644,7 +1815,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     setErrorMsg(null);
     setStepSyncWarning(null);
     if (!validateBeforeSave()) return;
-    const trimmedName = String(form['NAMA LENGKAP'] || '').trim();
+    const trimmedName = String(form['NAMA LENGKAP'] || form['NAMA SEMENTARA'] || '').trim();
 
     setIsSubmitting(true);
     try {
@@ -1676,12 +1847,17 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
   };
 
   const openQuickDischargePanel = (toggle = false) => {
+    if (isDischargedLocked) return;
     setErrorMsg(null);
     setIsConfirmingSubmit(false);
     setIsConfirmingDischarge((prev) => {
       const nextOpen = toggle ? !prev : true;
       if (nextOpen) {
-        const cleanDate = toDateInputValue(dischargeDateInput) || getTodayIsoDate();
+        const cleanDate =
+          toDateInputValue(form['TANGGAL KEPULANGAN']) ||
+          toDateInputValue(dischargeDateInput) ||
+          getTodayIsoDate();
+        setDischargeDateInput(cleanDate);
         const days = form['TANGGAL KEDATANGAN']
           ? calculateDaysBetween(form['TANGGAL KEDATANGAN'], cleanDate)
           : null;
@@ -1694,9 +1870,10 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
   };
 
   const handleConfirmDischarge = async () => {
+    if (isDischargedLocked) return;
     setErrorMsg(null);
     setStepSyncWarning(null);
-    const trimmedName = String(form['NAMA LENGKAP'] || '').trim();
+    const trimmedName = String(form['NAMA LENGKAP'] || form['NAMA SEMENTARA'] || '').trim();
     if (!trimmedName) {
       setErrorMsg('Nama klien wajib terisi sebelum memulangkan klien.');
       return;
@@ -1708,7 +1885,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     const next23Hari =
       arrivalDate && cleanDate
         ? calculate23HariStatus(arrivalDate, cleanDate)
-        : String(form['23 HARI'] || '').trim();
+        : '';
     const nextJmlPulang = dischargeJmlPulangInput.trim() || nextLama;
 
     setIsSubmitting(true);
@@ -1720,8 +1897,26 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
         'LAMA PERAWATAN': nextLama,
         '23 HARI': next23Hari,
         'JML PULANG': nextJmlPulang,
+        'STATUS KEPULANGAN': 'DIPULANGKAN',
       };
       const res = await saveClient(dischargePayload);
+      if (days !== null && days < 23) {
+        onNotifyEarlyDischarge?.({
+          client: editingClient
+            ? { ...editingClient, ...dischargePayload }
+            : (dischargePayload as ClientRecord),
+          clientName: trimmedName,
+          noRekamMedis: String(form['NO REKAM MEDIS'] || '').trim(),
+          tanggalKedatangan: String(arrivalDate || '').trim(),
+          tanggalKepulangan: cleanDate,
+          actualDays: days,
+          rowNumber:
+            typeof res.rowNumber === 'number' && res.rowNumber >= 2
+              ? res.rowNumber
+              : editingClient?._rowNumber,
+          dischargedByName: loggedInStaff?.name || String(form['NAMA KONSELOR'] || 'Konselor'),
+        });
+      }
       const serverPhotoWarnings = Array.isArray(res.photoErrors)
         ? res.photoErrors.filter(Boolean)
         : [];
@@ -1743,13 +1938,65 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     }
   };
 
+  const handleConfirmUndoDischarge = async () => {
+    if (!isEditMode || !isDischargedLocked) return;
+    setErrorMsg(null);
+    setStepSyncWarning(null);
+    const trimmedName = String(form['NAMA LENGKAP'] || form['NAMA SEMENTARA'] || '').trim();
+    if (!trimmedName) {
+      setErrorMsg('Nama klien tidak ditemukan untuk pembatalan kepulangan.');
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const basePayload = buildClientPayload(trimmedName, false);
+      const undoPayload: ClientPostPayload = {
+        ...basePayload,
+        action: 'update',
+        cancelDischarge: true,
+        'STATUS KEPULANGAN': '',
+        'TANGGAL KEPULANGAN': '',
+        '23 HARI': '',
+        'LAMA PERAWATAN': '',
+        'JML PULANG': '',
+      };
+      await saveClient(undoPayload);
+      setForm((prev) => ({
+        ...prev,
+        'STATUS KEPULANGAN': '',
+        'TANGGAL KEPULANGAN': '',
+        '23 HARI': '',
+        'LAMA PERAWATAN': '',
+        'JML PULANG': '',
+      }));
+      clearDraftStorage();
+      setIsConfirmingUndoDischarge(false);
+      onSuccess(
+        trimmedName,
+        true,
+        `Kepulangan klien "${trimmedName}" dibatalkan. Klien dikembalikan ke daftar aktif dirawat.`
+      );
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Gagal membatalkan kepulangan klien di Google Spreadsheet.'
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
   const handleConfirmSaveToServer = async () => {
     setErrorMsg(null);
     setStepSyncWarning(null);
     if (!validateBeforeSave()) return;
-    const trimmedName = String(form['NAMA LENGKAP'] || '').trim();
+    const trimmedName = String(form['NAMA LENGKAP'] || form['NAMA SEMENTARA'] || '').trim();
 
-    const hasNewPhotos = photoSlots.some((slot) => Boolean(slot.photoData));
+    const hasNewPhotos =
+      photoSlots.some((slot) => Boolean(slot.photoData)) ||
+      docPhotoSlots.some((slot) => Boolean(slot.photoData));
     setIsSubmitting(true);
     try {
       const payload = buildClientPayload(trimmedName, true);
@@ -1852,7 +2099,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                 </h3>
                 <p className="text-xs text-nawasena-100 truncate">
                   {isEditMode && editingClient
-                    ? `Memperbarui data: ${editingClient['NAMA LENGKAP'] || '-'}${
+                    ? `Memperbarui data: ${getClientDisplayName(editingClient)}${
                         editingClient['NO REKAM MEDIS']
                           ? ` · ${editingClient['NO REKAM MEDIS']}`
                           : ''
@@ -1863,7 +2110,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
-              {isEditMode && !form['TANGGAL KEPULANGAN'] && (
+              {isEditMode && !isDischargedLocked && (
                 <button
                   type="button"
                   disabled={isSubmitting || isStepSyncing}
@@ -1873,6 +2120,30 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                   <LogOut className="w-3.5 h-3.5" />
                   <span>Pulangkan</span>
                 </button>
+              )}
+              {isDischargedLocked && (
+                <div className="flex items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold bg-emerald-500/25 border border-emerald-300/60 text-white rounded-lg">
+                    <Lock className="w-3 h-3" />
+                    <span>DIPULANGKAN</span>
+                  </span>
+                  {isEditMode && (
+                    <button
+                      type="button"
+                      disabled={isSubmitting || isStepSyncing}
+                      onClick={() => {
+                        setIsConfirmingSubmit(false);
+                        setIsConfirmingDischarge(false);
+                        setIsConfirmingUndoDischarge((prev) => !prev);
+                      }}
+                      title="Batalkan kepulangan & kembalikan klien ke daftar aktif"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold bg-amber-500 hover:bg-amber-400 text-white rounded-lg shadow-sm transition disabled:opacity-50"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      <span>Batalkan Pulang</span>
+                    </button>
+                  )}
+                </div>
               )}
               <button
                 type="button"
@@ -1990,8 +2261,9 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                         Pulangkan Klien Sekarang
                       </h4>
                       <p className="text-xs text-slate-600 mt-0.5">
-                        Atur tanggal kepulangan untuk klien{' '}
-                        <strong>{form['NAMA LENGKAP'] || '-'}</strong>. Lama perawatan &amp; status 23 hari dihitung otomatis dan langsung disimpan ke Spreadsheet.
+                        Atur tanggal pulang asli untuk klien{' '}
+                        <strong>{form['NAMA LENGKAP'] || form['NAMA SEMENTARA'] || '-'}</strong>. Status langsung menjadi{' '}
+                        <strong>DIPULANGKAN</strong> dan <strong>dikunci permanen</strong>. Jika kurang dari 23 hari, notifikasi otomatis dikirim ke Master Admin.
                       </p>
                     </div>
                   </div>
@@ -2012,7 +2284,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                   const preview23 =
                     form['TANGGAL KEDATANGAN'] && dischargeDateInput
                       ? calculate23HariStatus(form['TANGGAL KEDATANGAN'], dischargeDateInput)
-                      : '-';
+                      : '';
                   return (
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-white rounded-xl border border-emerald-200 p-4 text-xs">
                       <div>
@@ -2067,10 +2339,14 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                       </div>
                       <div>
                         <span className="block text-[11px] font-semibold text-slate-500 mb-1">
-                          Status 23 Hari (Otomatis)
+                          Kolom 23 Hari (Otomatis)
                         </span>
-                        <span className="inline-block font-bold text-emerald-700 text-sm py-1.5">
-                          {preview23 || '-'}
+                        <span
+                          className={`inline-block font-bold text-sm py-1.5 font-mono tabular-nums ${
+                            preview23 ? 'text-amber-700' : 'text-emerald-700'
+                          }`}
+                        >
+                          {preview23 ? `${preview23} (Notif Admin)` : 'Kosong (>= 23 hari)'}
                         </span>
                       </div>
                     </div>
@@ -2108,6 +2384,65 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
               </div>
             )}
 
+            {/* Panel Konfirmasi Batalkan Kepulangan / Undo (Edit Mode) */}
+            {isEditMode && isDischargedLocked && isConfirmingUndoDischarge && (
+              <div className="rounded-2xl border-2 border-amber-500 bg-amber-50/85 p-5 space-y-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0">
+                      <RotateCcw className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h4 className="text-sm sm:text-base font-bold text-slate-900">
+                        Batalkan Kepulangan &amp; Kembalikan ke Daftar Aktif?
+                      </h4>
+                      <p className="text-xs text-slate-700 mt-0.5 leading-relaxed">
+                        Status <strong>DIPULANGKAN</strong>, tanggal kepulangan, lama perawatan, dan indikator 23 Hari untuk klien{' '}
+                        <strong>{form['NAMA LENGKAP'] || form['NAMA SEMENTARA'] || '-'}</strong> akan dikosongkan sehingga klien masuk kembali ke daftar klien aktif dirawat.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsConfirmingUndoDischarge(false)}
+                    className="p-1 text-slate-500 hover:text-slate-800 rounded-lg"
+                    aria-label="Tutup panel batalkan pulang"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-end gap-2.5">
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={() => setIsConfirmingUndoDischarge(false)}
+                    className="px-4 py-2 text-xs sm:text-sm font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-xl transition disabled:opacity-50"
+                  >
+                    Tutup
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={() => void handleConfirmUndoDischarge()}
+                    className="px-5 py-2 text-xs sm:text-sm font-semibold text-white bg-amber-600 hover:bg-amber-700 rounded-xl shadow-sm transition inline-flex items-center gap-2 disabled:opacity-60"
+                  >
+                    {isSubmitting ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Mengembalikan ke Daftar Aktif...</span>
+                      </>
+                    ) : (
+                      <>
+                        <RotateCcw className="w-4 h-4" />
+                        <span>Ya, Batalkan Kepulangan</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* TAB 1: REGISTRASI (KHUSUS MASTER ADMIN) */}
             {activeTab === 1 && (
               <div className="space-y-4">
@@ -2115,14 +2450,14 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                   <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
                     <Lock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                     <p>
-                      <strong>Hanya untuk Master Admin:</strong> Bagian Registrasi (Nama Klien, Tanggal Kedatangan, Asal Kedatangan, Konselor, Sumber Biaya, dan No. Rekam Medis) hanya dapat diisi atau diubah oleh Master Admin. Silakan lanjut ke bagian <strong>Konselor</strong>, <strong>Identitas</strong>, <strong>Alamat</strong>, dan <strong>Riwayat &amp; Foto</strong>.
+                      <strong>Hanya untuk Master Admin:</strong> Bagian Registrasi (Nama Sementara, Penjelasan Dari Grup, Tanggal Kedatangan, Asal Kedatangan, Konselor, Sumber Biaya, dan No. Rekam Medis) hanya dapat diisi atau diubah oleh Master Admin dan dikunci bagi Konselor. Silakan lanjut ke bagian <strong>Konselor</strong> untuk mengisi <strong>Nama Sesuai KTP</strong> dan data lengkap klien.
                     </p>
                   </div>
                 ) : (
                   <div className="flex items-start gap-2.5 rounded-xl border border-teal-200 bg-nawasena-50 px-4 py-3 text-xs text-nawasena-900">
                     <Info className="w-4 h-4 text-nawasena-700 shrink-0 mt-0.5" />
                     <p>
-                      <strong>Registrasi Master Admin:</strong> Nama klien otomatis terhubung ke Identitas Klien, <strong>NO</strong> &amp; <strong>NO. 2</strong> otomatis diisi Spreadsheet, dan <strong>NO REKAM MEDIS</strong> otomatis mengikuti <strong>L/P</strong> &amp; <strong>TANGGAL KEDATANGAN</strong>. Saat konselor dipilih &amp; disimpan, notifikasi otomatis dikirim ke akun staf/konselor tersebut.
+                      <strong>Registrasi Master Admin:</strong> Isi <strong>Nama Sementara</strong> dan <strong>Penjelasan Dari Grup</strong> sesuai info awal grup WhatsApp. Nama Sementara dikunci bagi Konselor, dan Konselor dapat melengkapi <strong>Nama Sesuai KTP</strong> pada form Konselor/Identitas.
                     </p>
                   </div>
                 )}
@@ -2151,22 +2486,30 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                 })()}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {/* 1) Nama Klien + L/P */}
+                  {/* 1) Nama Sementara + L/P */}
                   <div className="sm:col-span-2">
-                    <label htmlFor="m-reg-nama" className={LABEL_CLASS}>
-                      1. NAMA KLIEN <span className="text-rose-600">*</span>{' '}
-                      <span className="text-slate-400 font-normal">
-                        (terisi otomatis ke Identitas)
-                      </span>
-                    </label>
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label htmlFor="m-reg-nama" className="text-xs font-semibold text-slate-700">
+                        1. NAMA SEMENTARA <span className="text-rose-600">*</span>{' '}
+                        <span className="text-slate-400 font-normal">
+                          (sesuai info awal Grup WhatsApp)
+                        </span>
+                      </label>
+                      {isRegistrationLocked && (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700">
+                          <Lock className="w-3 h-3" />
+                          <span>Dikunci Admin</span>
+                        </span>
+                      )}
+                    </div>
                     <input
                       id="m-reg-nama"
                       type="text"
                       required
                       disabled={isRegistrationLocked}
-                      value={form['NAMA LENGKAP']}
-                      onChange={(e) => updateField('NAMA LENGKAP', e.target.value, e.target)}
-                      placeholder="Nama lengkap klien sesuai KTP"
+                      value={form['NAMA SEMENTARA']}
+                      onChange={(e) => updateField('NAMA SEMENTARA', e.target.value, e.target)}
+                      placeholder="Nama awal klien sesuai info Grup WhatsApp"
                       className={`${INPUT_CLASS} ${
                         isRegistrationLocked ? 'bg-slate-100 text-slate-600 cursor-not-allowed' : ''
                       } ${
@@ -2387,6 +2730,27 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                       }`}
                     />
                   </div>
+
+                  {/* 7) Penjelasan Dari Grup (WhatsApp) */}
+                  <div className="sm:col-span-2 lg:col-span-3">
+                    <label htmlFor="m-penjelasan-grup" className={LABEL_CLASS}>
+                      7. PENJELASAN DARI GRUP{' '}
+                      <span className="text-slate-400 font-normal">
+                        (keterangan awal dari grup WhatsApp Yayasan)
+                      </span>
+                    </label>
+                    <textarea
+                      id="m-penjelasan-grup"
+                      rows={3}
+                      disabled={isRegistrationLocked}
+                      value={form['PENJELASAN DARI GRUP']}
+                      onChange={(e) => updateField('PENJELASAN DARI GRUP', e.target.value, e.target)}
+                      placeholder="Tuliskan keterangan dari grup WhatsApp mengenai klien baru ini..."
+                      className={`${INPUT_CLASS} ${
+                        isRegistrationLocked ? 'bg-slate-100 text-slate-600 cursor-not-allowed' : ''
+                      }`}
+                    />
+                  </div>
                 </div>
 
                 {/* Tombol Simpan Cepat Registrasi oleh Master Admin */}
@@ -2426,8 +2790,39 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
             {/* TAB 2: KONSELOR & PENJEMPUTAN */}
             {activeTab === 2 && (
               <div className="space-y-5">
+                {/* Fitur 5: Banner Hanya Menampilkan Nama dari Admin (Nama Sementara) + Keterangan Asal Grup WA */}
+                <div className="rounded-xl border border-teal-200 bg-nawasena-50/75 p-4 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="block text-[11px] font-bold uppercase tracking-wider text-nawasena-800">
+                        Nama dari Admin (Nama Sementara)
+                      </span>
+                      <p className="text-base font-bold text-slate-900 mt-0.5">
+                        {form['NAMA SEMENTARA'] || form['NAMA LENGKAP'] || '-'}
+                      </p>
+                    </div>
+                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-800 bg-amber-100 px-2.5 py-1 rounded-lg">
+                      <Lock className="w-3 h-3" />
+                      <span>Data Awal Admin (Dikunci)</span>
+                    </span>
+                  </div>
+
+                  <p className="text-xs text-nawasena-900 leading-relaxed">
+                    <strong>Keterangan:</strong> Nama sementara ini didapatkan dari data awal di{' '}
+                    <strong>grup WhatsApp Yayasan</strong> yang dicatat oleh Admin. Untuk mengisi atau menyesuaikan{' '}
+                    <strong>Nama Sesuai KTP</strong>, silakan isi pada langkah <strong>3. Identitas</strong>.
+                  </p>
+
+                  {form['PENJELASAN DARI GRUP'] && (
+                    <div className="rounded-lg bg-white border border-teal-100 px-3 py-2 text-xs text-slate-700">
+                      <span className="font-semibold text-nawasena-800">Penjelasan dari Grup WhatsApp: </span>
+                      <span>{form['PENJELASAN DARI GRUP']}</span>
+                    </div>
+                  )}
+                </div>
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {/* 1) Nama Konselor (Otomatis dari Registrasi, hanya Master Admin) */}
+                  {/* 1) Nama Konselor (Otomatis dari Registrasi, tidak bisa diubah oleh Staf) */}
                   <div>
                     <div className="flex items-center justify-between gap-2 mb-1">
                       <label htmlFor="m-konselor" className="text-xs font-semibold text-slate-700">
@@ -2436,7 +2831,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                       {isKonselorLocked && (
                         <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700">
                           <Lock className="w-3 h-3" />
-                          <span>Diisi Master Admin</span>
+                          <span>Dikunci · Pilihan Admin</span>
                         </span>
                       )}
                     </div>
@@ -2470,16 +2865,17 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                     )}
                   </div>
 
-                  {/* 2) Asisten Konselor */}
+                  {/* 2) Asisten Konselor (Hanya Konselor Terpilih atau Master Admin) */}
                   <div>
                     <div className="flex items-center justify-between gap-2 mb-1">
                       <label htmlFor="m-asst" className="text-xs font-semibold text-slate-700">
-                        2. ASISTEN KONSELOR
+                        2. ASISTEN KONSELOR{' '}
+                        <span className="text-slate-400 font-normal">(opsional)</span>
                       </label>
                       {isAsstLocked && (
                         <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700">
                           <Lock className="w-3 h-3" />
-                          <span>Khusus Super Admin</span>
+                          <span>Hanya Konselor Terpilih</span>
                         </span>
                       )}
                     </div>
@@ -2490,10 +2886,10 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                       disabled={isAsstLocked}
                       value={form['ASST. KONSELOR']}
                       onChange={(e) => updateField('ASST. KONSELOR', e.target.value, e.target)}
-                      placeholder="Pilih atau ketik asisten konselor"
+                      placeholder="Pilih atau ketik asisten konselor (boleh kosong)"
                       title={
                         isAsstLocked
-                          ? 'Asisten Konselor sudah disimpan dan hanya dapat diubah oleh Super Admin.'
+                          ? 'Asisten Konselor hanya dapat dipilih oleh Konselor yang ditunjuk Master Admin.'
                           : undefined
                       }
                       className={`${INPUT_CLASS} ${
@@ -2569,13 +2965,21 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                   </div>
                 </div>
 
-                {/* Data Kepulangan */}
-                <div className="pt-4 border-t border-slate-100">
-                  <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                    <h4 className="text-xs font-bold uppercase tracking-wider text-nawasena-700">
-                      Informasi Kepulangan &amp; Lama Perawatan
-                    </h4>
-                    {isEditMode && !form['TANGGAL KEPULANGAN'] && (
+                {/* Data Kepulangan & Jadwal Seharusnya (Fitur 6) */}
+                <div className="pt-4 border-t border-slate-100 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <h4 className="text-xs font-bold uppercase tracking-wider text-nawasena-700">
+                        Informasi Kepulangan &amp; Lama Perawatan
+                      </h4>
+                      {isDischargedLocked && (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 text-[11px] font-bold bg-emerald-100 text-emerald-800 rounded-md">
+                          <Lock className="w-3 h-3" />
+                          <span>STATUS: DIPULANGKAN (DIKUNCI)</span>
+                        </span>
+                      )}
+                    </div>
+                    {isEditMode && !isDischargedLocked && (
                       <button
                         type="button"
                         onClick={() => openQuickDischargePanel(false)}
@@ -2586,6 +2990,33 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                       </button>
                     )}
                   </div>
+
+                  {isDischargedLocked && (
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-xs text-emerald-900">
+                      <div className="flex items-start gap-2 flex-1 min-w-[220px]">
+                        <Lock className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                        <span>
+                          Klien berstatus <strong>DIPULANGKAN</strong> dan tanggal kepulangan terkunci. Jika salah memencet tombol Pulangkan, klik <strong>Batalkan Kepulangan</strong> untuk mengembalikan ke daftar aktif.
+                        </span>
+                      </div>
+                      {isEditMode && (
+                        <button
+                          type="button"
+                          disabled={isSubmitting || isStepSyncing}
+                          onClick={() => {
+                            setIsConfirmingSubmit(false);
+                            setIsConfirmingDischarge(false);
+                            setIsConfirmingUndoDischarge(true);
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-amber-900 bg-amber-100 hover:bg-amber-200 border border-amber-300 rounded-lg transition shrink-0 disabled:opacity-50"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          <span>Batalkan Kepulangan</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                     <div>
                       <label htmlFor="m-tgl-pulang" className={LABEL_CLASS}>
@@ -2594,9 +3025,12 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                       <input
                         id="m-tgl-pulang"
                         type="date"
+                        disabled={isDischargedLocked}
                         value={form['TANGGAL KEPULANGAN']}
                         onChange={(e) => updateField('TANGGAL KEPULANGAN', e.target.value)}
-                        className={`${INPUT_CLASS} font-mono tabular-nums`}
+                        className={`${INPUT_CLASS} font-mono tabular-nums ${
+                          isDischargedLocked ? 'bg-slate-100 text-slate-600 cursor-not-allowed' : ''
+                        }`}
                       />
                     </div>
 
@@ -2607,10 +3041,13 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                       <input
                         id="m-23hari"
                         type="text"
+                        disabled={isDischargedLocked}
                         value={form['23 HARI']}
                         onChange={(e) => updateField('23 HARI', e.target.value, e.target)}
-                        placeholder="Otomatis: Kurang X Hari / Lengkap"
-                        className={INPUT_CLASS}
+                        placeholder="Kosong jika >= 23 hari (atau X/23)"
+                        className={`${INPUT_CLASS} font-mono tabular-nums ${
+                          isDischargedLocked ? 'bg-slate-100 text-slate-600 cursor-not-allowed' : ''
+                        }`}
                       />
                     </div>
 
@@ -2621,10 +3058,13 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                       <input
                         id="m-lama"
                         type="text"
+                        disabled={isDischargedLocked}
                         value={form['LAMA PERAWATAN']}
                         onChange={(e) => updateField('LAMA PERAWATAN', e.target.value, e.target)}
                         placeholder="Contoh: 30 Hari"
-                        className={INPUT_CLASS}
+                        className={`${INPUT_CLASS} ${
+                          isDischargedLocked ? 'bg-slate-100 text-slate-600 cursor-not-allowed' : ''
+                        }`}
                       />
                     </div>
 
@@ -2636,10 +3076,68 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                       <input
                         id="m-jml-pulang"
                         type="text"
+                        disabled={isDischargedLocked}
                         value={form['JML PULANG']}
                         onChange={(e) => updateField('JML PULANG', e.target.value)}
                         placeholder="Otomatis sama dengan lama perawatan"
-                        className={`${INPUT_CLASS} font-mono tabular-nums`}
+                        className={`${INPUT_CLASS} font-mono tabular-nums ${
+                          isDischargedLocked ? 'bg-slate-100 text-slate-600 cursor-not-allowed' : ''
+                        }`}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Tanggal Seharusnya Pulang (Khusus Master Admin) */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 pt-3 border-t border-slate-100">
+                    <div>
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <label htmlFor="m-tgl-seharusnya" className="text-xs font-semibold text-slate-700">
+                          TGL SEHARUSNYA PULANG
+                        </label>
+                        {isRegistrationLocked && (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700">
+                            <Lock className="w-3 h-3" />
+                            <span>Khusus Master Admin</span>
+                          </span>
+                        )}
+                      </div>
+                      <input
+                        id="m-tgl-seharusnya"
+                        type="date"
+                        disabled={isRegistrationLocked}
+                        value={form['TANGGAL SEHARUSNYA PULANG']}
+                        onChange={(e) => updateField('TANGGAL SEHARUSNYA PULANG', e.target.value)}
+                        className={`${INPUT_CLASS} font-mono tabular-nums ${
+                          isRegistrationLocked ? 'bg-slate-100 text-slate-600 cursor-not-allowed' : ''
+                        }`}
+                      />
+                    </div>
+
+                    <div>
+                      <label htmlFor="m-jml-seharusnya" className={LABEL_CLASS}>
+                        JUMLAH HARI SEHARUSNYA{' '}
+                        <span className="text-slate-400 font-normal">(otomatis)</span>
+                      </label>
+                      <input
+                        id="m-jml-seharusnya"
+                        type="text"
+                        readOnly
+                        value={form['JUMLAH HARI SEHARUSNYA']}
+                        placeholder="Otomatis dari tgl datang & tgl seharusnya"
+                        className={`${INPUT_CLASS} font-mono tabular-nums bg-slate-100 text-slate-700`}
+                      />
+                    </div>
+
+                    <div>
+                      <label htmlFor="m-status-pulang" className={LABEL_CLASS}>
+                        STATUS KEPULANGAN
+                      </label>
+                      <input
+                        id="m-status-pulang"
+                        type="text"
+                        readOnly
+                        value={form['STATUS KEPULANGAN'] || (form['TANGGAL KEPULANGAN'] ? 'PULANG' : 'AKTIF DIRAWAT')}
+                        className={`${INPUT_CLASS} font-semibold bg-slate-100 text-slate-700`}
                       />
                     </div>
                   </div>
@@ -2647,24 +3145,22 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
               </div>
             )}
 
-            {/* TAB 3: IDENTITAS KLIEN & KELUARGA */}
+            {/* TAB 3: IDENTITAS KLIEN, KELUARGA & DOKUMEN KLIEN */}
             {activeTab === 3 && (
+              <div className="space-y-6">
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                {/* 1) Nama Klien (terhubung dengan Registrasi) */}
+                {/* 1) Nama Sesuai KTP */}
                 <div className="sm:col-span-2 lg:col-span-3">
-                  <div className="flex items-center justify-between gap-2 mb-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
                     <label htmlFor="m-nama" className="text-xs font-semibold text-slate-700">
-                      1. NAMA KLIEN <span className="text-rose-600">*</span>{' '}
+                      1. NAMA SESUAI KTP (NAMA RESMI) <span className="text-rose-600">*</span>{' '}
                       <span className="text-slate-400 font-normal">
-                        ({isNamaLockedInIdentitas
-                          ? 'terisi otomatis dari Registrasi Master Admin'
-                          : 'terhubung 2 arah dengan Registrasi'})
+                        (jika sama dengan Nama Sementara Admin, biarkan saja; Nama Sementara tetap tersimpan sebagai riwayat awal)
                       </span>
                     </label>
-                    {isNamaLockedInIdentitas && (
-                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700">
-                        <Lock className="w-3 h-3" />
-                        <span>Dari Registrasi Master Admin</span>
+                    {form['NAMA SEMENTARA'] && (
+                      <span className="text-[11px] font-medium text-slate-500">
+                        Nama Sementara Admin: <strong>{form['NAMA SEMENTARA']}</strong>
                       </span>
                     )}
                   </div>
@@ -2672,15 +3168,10 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                     id="m-nama"
                     type="text"
                     required
-                    readOnly={isNamaLockedInIdentitas}
                     value={form['NAMA LENGKAP']}
                     onChange={(e) => updateField('NAMA LENGKAP', e.target.value, e.target)}
                     placeholder="Nama lengkap sesuai KTP"
                     className={`${INPUT_CLASS} ${
-                      isNamaLockedInIdentitas
-                        ? 'bg-slate-100 text-slate-700 font-semibold cursor-not-allowed'
-                        : ''
-                    } ${
                       fieldErrors['NAMA LENGKAP'] ? 'border-rose-500 ring-2 ring-rose-500/20' : ''
                     }`}
                   />
@@ -3147,6 +3638,277 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                     </div>
                   )}
                 </div>
+              </div>
+
+              {/* 17) Dokumen Klien (Foto KTP / SIM / PASPOR & Foto KK) ditempatkan di bagian Identitas */}
+              <div className="p-4 bg-sky-50/60 border border-sky-200/80 rounded-xl space-y-4">
+                <div>
+                  <h4 className="text-xs font-bold text-sky-900">
+                    17. Dokumen Identitas Klien (Foto KTP / SIM / PASPOR &amp; Foto KK)
+                  </h4>
+                  <p className="text-[11px] text-slate-600 mt-0.5">
+                    Unggah <strong>Foto KTP / SIM / PASPOR</strong> dan <strong>Foto KK (Kartu Keluarga)</strong>. Setiap foto otomatis dikompres terlebih dahulu (lebar maks. <strong>1200px</strong>, kualitas JPEG <strong>70%</strong>) agar ukuran ringan namun tulisan tetap jelas terbaca saat dibuka di Detail Klien.
+                  </p>
+                </div>
+
+                <div className="space-y-3">
+                  {docPhotoSlots.map((slot, slotIdx) => {
+                    const meta = getPhotoCategoryMeta(slot.category);
+                    const labelText = meta.label;
+                    const inputId = `m-doc-${slot.id}`;
+                    const urlInputId = `m-doc-url-${slot.id}`;
+                    return (
+                      <div
+                        key={slot.id}
+                        className="rounded-xl border border-sky-200 bg-white p-3.5 space-y-3"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="text-[11px] font-mono font-bold text-sky-800 bg-sky-100 px-2 py-0.5 rounded-md tabular-nums">
+                              {slotIdx + 1}/2
+                            </span>
+                            <span className="text-xs font-bold text-slate-900">
+                              {labelText}
+                            </span>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2.5">
+                            <button
+                              type="button"
+                              onClick={() => handleToggleDrivePicker(slot.id)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-nawasena-50 border border-nawasena-200 text-[11px] font-semibold text-nawasena-800 hover:bg-nawasena-100 transition whitespace-nowrap"
+                            >
+                              <FolderOpen className="w-3.5 h-3.5" />
+                              <span>
+                                {openDrivePickerSlotId === slot.id
+                                  ? 'Tutup Daftar Drive'
+                                  : 'Pilih dari Drive'}
+                              </span>
+                            </button>
+                            <a
+                              href={`https://drive.google.com/drive/folders/${meta.folderId}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-nawasena-700 hover:underline whitespace-nowrap"
+                            >
+                              <span>Folder Drive</span>
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                            {(slot.photoData || slot.existingUrl) && (
+                              <button
+                                type="button"
+                                onClick={() => handleClearSlotPhoto(slot.id)}
+                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 hover:text-rose-800"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>Kosongkan</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {openDrivePickerSlotId === slot.id && (
+                          <div className="rounded-xl border border-nawasena-200 bg-nawasena-50/40 p-3 space-y-2.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[11px] font-bold text-nawasena-900">
+                                Dokumen di Folder Drive ({meta.columnKey})
+                              </span>
+                              <button
+                                type="button"
+                                disabled={isLoadingDrivePhotos}
+                                onClick={() => void loadDrivePhotosList()}
+                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-nawasena-700 hover:underline disabled:opacity-50"
+                              >
+                                <RefreshCw
+                                  className={`w-3 h-3 ${isLoadingDrivePhotos ? 'animate-spin' : ''}`}
+                                />
+                                <span>Muat Ulang Drive</span>
+                              </button>
+                            </div>
+
+                            {isLoadingDrivePhotos ? (
+                              <div className="flex items-center gap-2 py-3 text-xs text-slate-600">
+                                <Loader2 className="w-4 h-4 animate-spin text-nawasena-600" />
+                                <span>Mengambil daftar dokumen dari Google Drive...</span>
+                              </div>
+                            ) : drivePhotosError ? (
+                              <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-2">
+                                {drivePhotosError}
+                              </p>
+                            ) : (
+                              (() => {
+                                const matchingFiles = drivePhotos.filter(
+                                  (f) => f.category === slot.category
+                                );
+                                if (matchingFiles.length === 0) {
+                                  return (
+                                    <p className="text-[11px] text-slate-500 py-1">
+                                      Belum ada file di folder Drive {meta.columnKey}.
+                                    </p>
+                                  );
+                                }
+                                return (
+                                  <div className="max-h-48 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                    {matchingFiles.map((item) => (
+                                      <button
+                                        key={item.id}
+                                        type="button"
+                                        onClick={() => handlePickDrivePhoto(slot.id, item)}
+                                        className="flex items-center gap-2.5 p-2 rounded-lg border border-slate-200 bg-white hover:border-nawasena-500 hover:bg-nawasena-50/40 text-left transition"
+                                      >
+                                        <ClientAvatar foto={item.url} name={item.name} size="sm" />
+                                        <div className="min-w-0 flex-1">
+                                          <p className="text-[11px] font-semibold text-slate-900 truncate">
+                                            {item.name}
+                                          </p>
+                                          <p className="text-[10px] font-mono text-nawasena-700 truncate">
+                                            {item.url}
+                                          </p>
+                                        </div>
+                                      </button>
+                                    ))}
+                                  </div>
+                                );
+                              })()
+                            )}
+                          </div>
+                        )}
+
+                        {slot.error && (
+                          <div
+                            role="alert"
+                            className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800"
+                          >
+                            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                            <span>{slot.error}</span>
+                          </div>
+                        )}
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+                          <div>
+                            <input
+                              id={inputId}
+                              type="file"
+                              accept="image/*"
+                              onChange={(e) => void handleSlotPhotoChange(slot.id, e)}
+                              className="sr-only"
+                            />
+                            <label
+                              htmlFor={inputId}
+                              className="flex flex-col items-center justify-center rounded-xl border border-dashed border-sky-300 bg-sky-50/30 px-4 py-4 text-center cursor-pointer hover:border-nawasena-600 transition"
+                            >
+                              {slot.isCompressing ? (
+                                <>
+                                  <Loader2 className="w-5 h-5 text-nawasena-600 animate-spin mb-1" />
+                                  <span className="text-xs font-medium text-slate-700">
+                                    Mengompres dokumen...
+                                  </span>
+                                </>
+                              ) : (
+                                <>
+                                  <Upload className="w-5 h-5 text-sky-600 mb-1" />
+                                  <span className="text-xs font-semibold text-slate-800">
+                                    Upload {labelText}
+                                  </span>
+                                  <span className="text-[11px] text-slate-500 mt-0.5">
+                                    Kompresi maks. 1200px · Kualitas 70%
+                                  </span>
+                                </>
+                              )}
+                            </label>
+                          </div>
+
+                          <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-2.5">
+                            {slot.photoData ? (
+                              <div className="flex items-center gap-3">
+                                <img
+                                  src={slot.photoData.dataUrl}
+                                  alt={labelText}
+                                  className="w-16 h-16 rounded-xl object-cover border border-slate-200 shrink-0"
+                                />
+                                <div className="min-w-0 flex-1 space-y-0.5">
+                                  <p className="text-xs font-semibold text-slate-900 truncate">
+                                    {slot.photoData.fileName}
+                                  </p>
+                                  <p className="text-[11px] text-slate-500 font-mono tabular-nums">
+                                    {slot.photoData.width}×{slot.photoData.height}px ·{' '}
+                                    {slot.photoData.compressedSizeKB} KB
+                                  </p>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleClearSlotPhoto(slot.id)}
+                                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 hover:underline"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                    <span>Hapus Foto</span>
+                                  </button>
+                                </div>
+                              </div>
+                            ) : slot.existingUrl ? (
+                              <div className="flex items-center gap-3">
+                                <ClientAvatar
+                                  foto={slot.existingUrl}
+                                  name={labelText}
+                                  size="md"
+                                />
+                                <div className="min-w-0 flex-1 space-y-0.5">
+                                  <p className="text-xs font-semibold text-slate-900 truncate">
+                                    {labelText} tersimpan
+                                  </p>
+                                  {slot.existingUrl.startsWith('http') && (
+                                    <a
+                                      href={slot.existingUrl}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="inline-flex items-center gap-1 text-[11px] font-mono text-nawasena-700 hover:underline max-w-full truncate"
+                                      title={slot.existingUrl}
+                                    >
+                                      <span className="truncate">{slot.existingUrl}</span>
+                                      <ExternalLink className="w-3 h-3 shrink-0" />
+                                    </a>
+                                  )}
+                                  <div>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleClearSlotPhoto(slot.id)}
+                                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 hover:underline"
+                                    >
+                                      <Trash2 className="w-3 h-3" />
+                                      <span>Hapus Tautan</span>
+                                    </button>
+                                  </div>
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="flex items-center justify-center gap-2 py-4 text-xs text-slate-400">
+                                <ImageIcon className="w-4 h-4" />
+                                <span>Belum ada {labelText}</span>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        <div>
+                          <label htmlFor={urlInputId} className={LABEL_CLASS}>
+                            Link Google Drive ({meta.columnKey}){' '}
+                            <span className="text-slate-400 font-normal">(otomatis terisi saat upload)</span>
+                          </label>
+                          <input
+                            id={urlInputId}
+                            type="url"
+                            value={slot.existingUrl}
+                            onChange={(e) =>
+                              handleSlotExistingUrlChange(slot.id, e.target.value)
+                            }
+                            placeholder="https://drive.google.com/file/d/.../view"
+                            className={`${INPUT_CLASS} font-mono text-xs`}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
               </div>
             )}
 
@@ -3857,8 +4619,16 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 bg-white rounded-xl border border-nawasena-200 p-4 text-xs">
                   <div>
-                    <span className="block text-[11px] font-medium text-slate-500">Nama Lengkap</span>
-                    <span className="font-bold text-slate-900">{form['NAMA LENGKAP'] || '-'}</span>
+                    <span className="block text-[11px] font-medium text-slate-500">Nama Sesuai KTP</span>
+                    <span className="font-bold text-slate-900">
+                      {form['NAMA LENGKAP'] || form['NAMA SEMENTARA'] || '-'}
+                    </span>
+                    {form['NAMA SEMENTARA'] &&
+                      form['NAMA SEMENTARA'] !== form['NAMA LENGKAP'] && (
+                        <span className="block text-[11px] text-slate-500 mt-0.5">
+                          Nama Sementara Admin: {form['NAMA SEMENTARA']}
+                        </span>
+                      )}
                   </div>
                   <div>
                     <span className="block text-[11px] font-medium text-slate-500">No. Rekam Medis</span>
@@ -3896,19 +4666,20 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                   <div>
                     <span className="block text-[11px] font-medium text-slate-500">Kepulangan & Riwayat Zat</span>
                     <span className="font-medium text-slate-800">
+                      {form['STATUS KEPULANGAN'] ? `${form['STATUS KEPULANGAN']} · ` : ''}
                       {form['TANGGAL KEPULANGAN'] || 'Belum pulang'} ·{' '}
                       {SUBSTANCE_KEYS.filter((k) => form[k] === 'Ya').join(', ') || 'Tidak ada zat dicentang'}
                     </span>
                   </div>
                   <div>
-                    <span className="block text-[11px] font-medium text-slate-500">Foto Klien</span>
+                    <span className="block text-[11px] font-medium text-slate-500">Foto & Dokumen Klien</span>
                     <span className="font-medium text-slate-800">
                       {(() => {
-                        const attached = photoSlots.filter(
-                          (s) => Boolean(s.photoData || s.existingUrl.trim())
+                        const attached = [...photoSlots, ...docPhotoSlots].filter((s) =>
+                          Boolean(s.photoData || s.existingUrl.trim())
                         );
-                        if (attached.length === 0) return 'Belum ada foto';
-                        return `${attached.length} foto (${attached
+                        if (attached.length === 0) return 'Belum ada foto / dokumen';
+                        return `${attached.length} berkas (${attached
                           .map((s) => getPhotoCategoryLabel(s.category).replace(/^Foto\s+/i, ''))
                           .join(', ')})`;
                       })()}
@@ -3952,14 +4723,14 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
             )}
 
             {/* Modal Footer Controls */}
-            {!isConfirmingSubmit && !isConfirmingDischarge && (
+            {!isConfirmingSubmit && !isConfirmingDischarge && !isConfirmingUndoDischarge && (
               <div className="pt-4 border-t border-slate-200 flex flex-wrap justify-between items-center gap-3">
                 <div className="flex flex-wrap items-center gap-2">
                   {activeTab > 1 && (
                     <button
                       type="button"
                       disabled={isSubmitting || isStepSyncing}
-                      onClick={() => void handleNavigateToStep((activeTab - 1) as 1 | 2 | 3 | 4 | 5)}
+                      onClick={() => void handleNavigateToStep((activeTab - 1) as FormTabId)}
                       className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl transition disabled:opacity-60"
                     >
                       <ArrowLeft className="w-4 h-4" />
@@ -3985,7 +4756,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                     Tutup
                   </button>
 
-                  {isEditMode && !form['TANGGAL KEPULANGAN'] && (
+                  {isEditMode && !isDischargedLocked && (
                     <button
                       type="button"
                       disabled={isSubmitting || isStepSyncing || isCompressing}
@@ -4013,7 +4784,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                       <button
                         type="button"
                         disabled={isSubmitting || isStepSyncing}
-                        onClick={() => void handleNavigateToStep((activeTab + 1) as 1 | 2 | 3 | 4 | 5)}
+                        onClick={() => void handleNavigateToStep((activeTab + 1) as FormTabId)}
                         className="inline-flex items-center gap-1.5 px-5 py-2.5 text-sm font-semibold text-white bg-nawasena-600 hover:bg-nawasena-700 rounded-xl shadow-sm transition disabled:opacity-60"
                       >
                         {isStepSyncing ? (

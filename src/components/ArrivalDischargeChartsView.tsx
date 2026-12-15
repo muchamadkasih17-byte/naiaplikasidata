@@ -1,0 +1,956 @@
+import React, { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  BarChart3,
+  Calendar,
+  CheckCircle2,
+  Clock,
+  HeartPulse,
+  PieChart,
+  TrendingUp,
+  Users,
+  X,
+} from 'lucide-react';
+import { ClientRecord, TAT_OPTIONS } from '../types/client';
+import {
+  calculateDaysBetween,
+  formatCellValue,
+  getClient23HariDisplay,
+  getClientDisplayName,
+  getTanggalKedatanganRaw,
+  isClientDischarged,
+  toDateInputValue,
+} from '../utils/helpers';
+
+interface ArrivalDischargeChartsViewProps {
+  clients: ClientRecord[];
+  isLoading: boolean;
+  isSuperAdmin: boolean;
+  canEditClient: (client: ClientRecord) => boolean;
+  onSelectClient: (client: ClientRecord) => void;
+}
+
+const SHORT_MONTHS = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'Mei',
+  'Jun',
+  'Jul',
+  'Agu',
+  'Sep',
+  'Okt',
+  'Nov',
+  'Des',
+];
+
+const FULL_MONTHS = [
+  'Januari',
+  'Februari',
+  'Maret',
+  'April',
+  'Mei',
+  'Juni',
+  'Juli',
+  'Agustus',
+  'September',
+  'Oktober',
+  'November',
+  'Desember',
+];
+
+function parseDaysInt(val: unknown): number | null {
+  if (typeof val === 'number' && Number.isFinite(val)) return val;
+  const match = String(val ?? '').match(/-?\d+/);
+  return match ? parseInt(match[0], 10) : null;
+}
+
+export const ArrivalDischargeChartsView: React.FC<ArrivalDischargeChartsViewProps> = ({
+  clients,
+  isLoading,
+  isSuperAdmin,
+  canEditClient,
+  onSelectClient,
+}) => {
+  const [selectedYear, setSelectedYear] = useState<string>('ALL');
+  const [selectedTat, setSelectedTat] = useState<string>('ALL');
+  const [selectedStatus, setSelectedStatus] = useState<
+    'ALL' | 'AKTIF' | 'PULANG' | 'UNDER23'
+  >('ALL');
+  const [hoveredMonthIdx, setHoveredMonthIdx] = useState<number | null>(null);
+
+  const availableYears = useMemo(() => {
+    const set = new Set<string>();
+    clients.forEach((c) => {
+      const inIso = toDateInputValue(getTanggalKedatanganRaw(c));
+      const outIso = toDateInputValue(c['TANGGAL KEPULANGAN']);
+      if (inIso && /^\d{4}/.test(inIso)) set.add(inIso.slice(0, 4));
+      if (outIso && /^\d{4}/.test(outIso)) set.add(outIso.slice(0, 4));
+    });
+    return Array.from(set).sort().reverse();
+  }, [clients]);
+
+  const filteredByTat = useMemo(() => {
+    if (selectedTat === 'ALL') return clients;
+    return clients.filter(
+      (c) => String(c['TAT / TAT MEDIS'] || '').trim().toUpperCase() === selectedTat.toUpperCase()
+    );
+  }, [clients, selectedTat]);
+
+  // Untuk diagram bulanan (Jan - Des): kedatangan dihitung dari Tgl Kedatangan pada tahun terpilih,
+  // kepulangan dihitung dari Tgl Kepulangan pada tahun terpilih.
+  const monthlyStats = useMemo(() => {
+    const rows = SHORT_MONTHS.map((shortName, idx) => ({
+      idx,
+      shortName,
+      fullName: FULL_MONTHS[idx],
+      datang: 0,
+      pulang: 0,
+      under23: 0,
+    }));
+
+    filteredByTat.forEach((c) => {
+      const inIso = toDateInputValue(getTanggalKedatanganRaw(c));
+      if (inIso && /^\d{4}-\d{2}/.test(inIso)) {
+        const yIn = inIso.slice(0, 4);
+        const mIn = parseInt(inIso.slice(5, 7), 10) - 1;
+        if ((selectedYear === 'ALL' || yIn === selectedYear) && mIn >= 0 && mIn < 12) {
+          rows[mIn].datang++;
+        }
+      }
+
+      const outIso = toDateInputValue(c['TANGGAL KEPULANGAN']);
+      if (outIso && /^\d{4}-\d{2}/.test(outIso)) {
+        const yOut = outIso.slice(0, 4);
+        const mOut = parseInt(outIso.slice(5, 7), 10) - 1;
+        if ((selectedYear === 'ALL' || yOut === selectedYear) && mOut >= 0 && mOut < 12) {
+          rows[mOut].pulang++;
+          if (getClient23HariDisplay(c).includes('/23')) {
+            rows[mOut].under23++;
+          }
+        }
+      }
+    });
+
+    return rows;
+  }, [filteredByTat, selectedYear]);
+
+  // Daftar klien yang cocok dengan tahun (berdasarkan datang atau pulang) & TAT untuk KPI, Donut & Tabel Durasi
+  const scopedClients = useMemo(() => {
+    return filteredByTat.filter((c) => {
+      if (selectedYear !== 'ALL') {
+        const inIso = toDateInputValue(getTanggalKedatanganRaw(c));
+        const outIso = toDateInputValue(c['TANGGAL KEPULANGAN']);
+        const matchYear =
+          (inIso && inIso.startsWith(selectedYear)) ||
+          (outIso && outIso.startsWith(selectedYear));
+        if (!matchYear) return false;
+      }
+
+      const discharged =
+        Boolean(formatCellValue(c['TANGGAL KEPULANGAN'])) || isClientDischarged(c);
+      const isUnder23 = getClient23HariDisplay(c).includes('/23');
+
+      if (selectedStatus === 'AKTIF' && discharged) return false;
+      if (selectedStatus === 'PULANG' && !discharged) return false;
+      if (selectedStatus === 'UNDER23' && !isUnder23) return false;
+      return true;
+    });
+  }, [filteredByTat, selectedYear, selectedStatus]);
+
+  const kpi = useMemo(() => {
+    const totalDatang = monthlyStats.reduce((sum, r) => sum + r.datang, 0);
+    const totalPulang = monthlyStats.reduce((sum, r) => sum + r.pulang, 0);
+
+    let aktif = 0;
+    let pulangCount = 0;
+    let under23Count = 0;
+    let sumEfektif = 0;
+    let countEfektif = 0;
+    let sumRekom = 0;
+    let countRekom = 0;
+
+    const asalMap = new Map<string, number>();
+    const tatMap = new Map<string, number>();
+
+    scopedClients.forEach((c) => {
+      const inIso = toDateInputValue(getTanggalKedatanganRaw(c));
+      const outIso = toDateInputValue(c['TANGGAL KEPULANGAN']);
+      const rekomIso = toDateInputValue(c['TANGGAL SEHARUSNYA PULANG']);
+      const discharged = Boolean(outIso) || isClientDischarged(c);
+      const val23 = getClient23HariDisplay(c);
+      const isUnder23 = val23.includes('/23');
+
+      if (discharged) {
+        pulangCount++;
+        if (isUnder23) under23Count++;
+      } else {
+        aktif++;
+      }
+
+      const effDays =
+        inIso && outIso
+          ? calculateDaysBetween(inIso, outIso)
+          : parseDaysInt(c['LAMA PERAWATAN']);
+      if (effDays !== null && discharged) {
+        sumEfektif += effDays;
+        countEfektif++;
+      }
+
+      const rekomDays =
+        inIso && rekomIso
+          ? calculateDaysBetween(inIso, rekomIso)
+          : parseDaysInt(c['JUMLAH HARI SEHARUSNYA']);
+      if (rekomDays !== null) {
+        sumRekom += rekomDays;
+        countRekom++;
+      }
+
+      const asal = formatCellValue(c['SUMBER PASIEN']) || 'Belum Diisi';
+      asalMap.set(asal, (asalMap.get(asal) || 0) + 1);
+
+      const tat = formatCellValue(c['TAT / TAT MEDIS']) || 'Belum Diisi';
+      tatMap.set(tat, (tatMap.get(tat) || 0) + 1);
+    });
+
+    const pulangNormal = Math.max(0, pulangCount - under23Count);
+    const avgEfektif = countEfektif > 0 ? Math.round(sumEfektif / countEfektif) : null;
+    const avgRekom = countRekom > 0 ? Math.round(sumRekom / countRekom) : null;
+
+    const topAsal = Array.from(asalMap.entries())
+      .map(([label, count]) => ({ label, count }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 6);
+
+    const tatBreakdown = Array.from(tatMap.entries())
+      .map(([label, count]) => ({ label, count }))
+      .sort((a, b) => b.count - a.count);
+
+    return {
+      totalDatang,
+      totalPulang,
+      aktif,
+      pulangCount,
+      pulangNormal,
+      under23Count,
+      avgEfektif,
+      avgRekom,
+      topAsal,
+      tatBreakdown,
+    };
+  }, [monthlyStats, scopedClients]);
+
+  const durationRows = useMemo(() => {
+    const todayIso = new Date().toISOString().slice(0, 10);
+    return scopedClients.map((client) => {
+      const inIso = toDateInputValue(getTanggalKedatanganRaw(client));
+      const outIso = toDateInputValue(client['TANGGAL KEPULANGAN']);
+      const rekomIso = toDateInputValue(client['TANGGAL SEHARUSNYA PULANG']);
+      const discharged = Boolean(outIso) || isClientDischarged(client);
+
+      const rekomDays =
+        inIso && rekomIso
+          ? calculateDaysBetween(inIso, rekomIso)
+          : parseDaysInt(client['JUMLAH HARI SEHARUSNYA']);
+
+      const effDays =
+        inIso && outIso
+          ? calculateDaysBetween(inIso, outIso)
+          : parseDaysInt(client['LAMA PERAWATAN']);
+
+      const runningDays =
+        !discharged && inIso ? calculateDaysBetween(inIso, todayIso) : null;
+
+      const val23 = getClient23HariDisplay(client);
+      const isUnder23 = val23.includes('/23');
+
+      let statusText = discharged ? 'DIPULANGKAN' : 'AKTIF DIRAWAT';
+      let statusTone: 'green' | 'red' | 'amber' | 'sky' = discharged ? 'green' : 'sky';
+
+      if (isUnder23) {
+        statusTone = 'red';
+      }
+
+      if (discharged && rekomDays !== null && effDays !== null) {
+        const diff = effDays - rekomDays;
+        if (diff === 0) statusText = 'DIPULANGKAN · Tepat Rekomendasi';
+        else if (diff < 0)
+          statusText = `DIPULANGKAN · Lebih Cepat ${Math.abs(diff)} Hari`;
+        else statusText = `DIPULANGKAN · Lewat ${diff} Hari`;
+      } else if (!discharged && rekomIso) {
+        if (todayIso > rekomIso) {
+          const late = calculateDaysBetween(rekomIso, todayIso);
+          statusText = `AKTIF · Lewat Rekomendasi ${late !== null ? `${late} Hari` : ''}`;
+          statusTone = 'amber';
+        } else {
+          const rem = calculateDaysBetween(todayIso, rekomIso);
+          statusText = `AKTIF · Sisa ${rem !== null ? `${rem} Hari` : '0 Hari'}`;
+        }
+      }
+
+      return {
+        client,
+        rm: formatCellValue(client['NO REKAM MEDIS']) || '-',
+        nama: getClientDisplayName(client) || '-',
+        namaSementara: formatCellValue(client['NAMA SEMENTARA']),
+        konselor: formatCellValue(client['NAMA KONSELOR']) || '-',
+        tglDatang: formatCellValue(getTanggalKedatanganRaw(client), true) || '-',
+        tglRekom: formatCellValue(client['TANGGAL SEHARUSNYA PULANG'], true) || '-',
+        jmlRekom: rekomDays !== null ? `${rekomDays} Hari` : '-',
+        tglPulang: formatCellValue(client['TANGGAL KEPULANGAN'], true) || '-',
+        jmlEfektif:
+          effDays !== null
+            ? `${effDays} Hari`
+            : runningDays !== null
+              ? `${runningDays} Hari (berjalan)`
+              : '-',
+        hari23: val23 || (discharged && effDays !== null && effDays >= 23 ? 'Aman (≥23 Hr)' : '-'),
+        isUnder23,
+        statusText,
+        statusTone,
+      };
+    });
+  }, [scopedClients]);
+
+  const maxMonthlyVal = useMemo(
+    () =>
+      Math.max(
+        1,
+        ...monthlyStats.map((r) => Math.max(r.datang, r.pulang, r.under23))
+      ),
+    [monthlyStats]
+  );
+
+  const hasFilter = selectedYear !== 'ALL' || selectedTat !== 'ALL' || selectedStatus !== 'ALL';
+
+  if (isLoading) {
+    return (
+      <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-500">
+        Memuat diagram kedatangan &amp; kepulangan klien...
+      </div>
+    );
+  }
+
+  // Donut Chart geometry
+  const donutTotal = Math.max(1, kpi.aktif + kpi.pulangNormal + kpi.under23Count);
+  const circumference = 2 * Math.PI * 44;
+  const segAktif = (kpi.aktif / donutTotal) * circumference;
+  const segNormal = (kpi.pulangNormal / donutTotal) * circumference;
+  const segUnder23 = (kpi.under23Count / donutTotal) * circumference;
+
+  const activeMonth =
+    hoveredMonthIdx !== null ? monthlyStats[hoveredMonthIdx] : null;
+
+  return (
+    <div className="space-y-6">
+      {/* Header & Filter Bar */}
+      <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
+        <div className="flex items-start gap-3">
+          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-teal-600 to-emerald-700 text-white flex items-center justify-center shadow-sm shrink-0">
+            <TrendingUp className="w-5 h-5" />
+          </div>
+          <div>
+            <h2 className="text-base sm:text-lg font-bold text-slate-900">
+              Diagram Kedatangan, Kepulangan &amp; Durasi Klien
+            </h2>
+            <p className="text-xs text-slate-500">
+              Visualisasi lengkap arus kedatangan, kepulangan, indikator &lt; 23 hari, serta perbandingan durasi efektif dan rekomendasi (sinkron dengan tab Spreadsheet).
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
+          <select
+            value={selectedYear}
+            onChange={(e) => setSelectedYear(e.target.value)}
+            aria-label="Filter Tahun Diagram"
+            className="text-sm border border-slate-300 rounded-xl px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-nawasena-500"
+          >
+            <option value="ALL">Semua Tahun</option>
+            {availableYears.map((y) => (
+              <option key={y} value={y}>
+                Tahun {y}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={selectedTat}
+            onChange={(e) => setSelectedTat(e.target.value)}
+            aria-label="Filter Jenis TAT Diagram"
+            className="text-sm border border-slate-300 rounded-xl px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-nawasena-500"
+          >
+            <option value="ALL">Semua Jenis TAT</option>
+            {TAT_OPTIONS.map((t) => (
+              <option key={t} value={t}>
+                {t}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={selectedStatus}
+            onChange={(e) =>
+              setSelectedStatus(
+                e.target.value as 'ALL' | 'AKTIF' | 'PULANG' | 'UNDER23'
+              )
+            }
+            aria-label="Filter Status Klien"
+            className="text-sm border border-slate-300 rounded-xl px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-nawasena-500"
+          >
+            <option value="ALL">Semua Status</option>
+            <option value="AKTIF">Aktif Dirawat</option>
+            <option value="PULANG">Sudah Dipulangkan</option>
+            <option value="UNDER23">Pulang &lt; 23 Hari</option>
+          </select>
+
+          {hasFilter && (
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedYear('ALL');
+                setSelectedTat('ALL');
+                setSelectedStatus('ALL');
+              }}
+              className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 rounded-xl transition"
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>Reset</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* 4 Kartu Ringkasan KPI (Warna & Ikon Berbeda) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <div className="p-5 rounded-2xl bg-gradient-to-br from-emerald-600 to-teal-700 text-white shadow-sm flex items-center justify-between">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wider text-emerald-100">
+              Total Kedatangan
+            </p>
+            <p className="text-3xl font-extrabold mt-1 font-mono tabular-nums">
+              {kpi.totalDatang}
+            </p>
+            <p className="mt-1.5 text-xs text-emerald-100">
+              {selectedYear === 'ALL' ? 'Sepanjang pencatatan' : `Tahun ${selectedYear}`}
+            </p>
+          </div>
+          <div className="w-12 h-12 rounded-2xl bg-white/20 flex items-center justify-center shrink-0">
+            <Calendar className="w-6 h-6" />
+          </div>
+        </div>
+
+        <div className="p-5 rounded-2xl bg-gradient-to-br from-sky-50 via-white to-blue-50 border border-sky-200 shadow-sm flex items-center justify-between">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wider text-sky-800">
+              Total Kepulangan
+            </p>
+            <p className="text-3xl font-extrabold text-sky-700 mt-1 font-mono tabular-nums">
+              {kpi.totalPulang}
+            </p>
+            <p className="mt-1.5 text-xs font-medium text-sky-700">
+              Rata-rata efektif:{' '}
+              <span className="font-bold">
+                {kpi.avgEfektif !== null ? `${kpi.avgEfektif} Hari` : '-'}
+              </span>
+            </p>
+          </div>
+          <div className="w-12 h-12 rounded-2xl bg-sky-600 text-white flex items-center justify-center shadow-sm shrink-0">
+            <CheckCircle2 className="w-6 h-6" />
+          </div>
+        </div>
+
+        <div className="p-5 rounded-2xl bg-gradient-to-br from-amber-50 via-white to-orange-50 border border-amber-200 shadow-sm flex items-center justify-between">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wider text-amber-800">
+              Aktif Dirawat
+            </p>
+            <p className="text-3xl font-extrabold text-amber-700 mt-1 font-mono tabular-nums">
+              {kpi.aktif}
+            </p>
+            <p className="mt-1.5 text-xs font-medium text-amber-700">
+              Rata-rata rekom:{' '}
+              <span className="font-bold">
+                {kpi.avgRekom !== null ? `${kpi.avgRekom} Hari` : '-'}
+              </span>
+            </p>
+          </div>
+          <div className="w-12 h-12 rounded-2xl bg-amber-500 text-white flex items-center justify-center shadow-sm shrink-0">
+            <HeartPulse className="w-6 h-6" />
+          </div>
+        </div>
+
+        <div className="p-5 rounded-2xl bg-gradient-to-br from-rose-50 via-white to-pink-50 border border-rose-200 shadow-sm flex items-center justify-between">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wider text-rose-800">
+              Pulang &lt; 23 Hari
+            </p>
+            <p className="text-3xl font-extrabold text-rose-700 mt-1 font-mono tabular-nums">
+              {kpi.under23Count}
+            </p>
+            <p className="mt-1.5 text-xs font-medium text-rose-700">
+              {kpi.pulangCount > 0
+                ? `${Math.round((kpi.under23Count / kpi.pulangCount) * 100)}% dari klien pulang`
+                : 'Belum ada data pulang'}
+            </p>
+          </div>
+          <div className="w-12 h-12 rounded-2xl bg-rose-600 text-white flex items-center justify-center shadow-sm shrink-0">
+            <AlertTriangle className="w-6 h-6" />
+          </div>
+        </div>
+      </div>
+
+      {/* Bar Chart Kedatangan vs Kepulangan + Donut Chart */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        {/* Grouped Bar Chart 12 Bulan */}
+        <div className="lg:col-span-2 bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <div className="w-8 h-8 rounded-xl bg-teal-50 text-teal-700 flex items-center justify-center">
+                <BarChart3 className="w-4 h-4" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  Grafik Bulanan Kedatangan vs Kepulangan ({selectedYear === 'ALL' ? 'Semua Tahun' : selectedYear})
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Arahkan kursor atau ketuk kolom bulan untuk melihat detail angka per bulan
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 text-[11px] font-semibold">
+              <span className="inline-flex items-center gap-1.5 text-emerald-700">
+                <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500" />
+                Kedatangan
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-sky-700">
+                <span className="w-2.5 h-2.5 rounded-sm bg-sky-500" />
+                Kepulangan
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-rose-700">
+                <span className="w-2.5 h-2.5 rounded-sm bg-rose-500" />
+                Pulang &lt; 23 Hr
+              </span>
+            </div>
+          </div>
+
+          {activeMonth && (
+            <div className="px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-bold text-slate-800">{activeMonth.fullName}</span>
+              <div className="flex flex-wrap items-center gap-4 font-mono tabular-nums">
+                <span className="text-emerald-700 font-bold">
+                  Datang: {activeMonth.datang}
+                </span>
+                <span className="text-sky-700 font-bold">
+                  Pulang: {activeMonth.pulang}
+                </span>
+                <span className="text-rose-700 font-bold">
+                  &lt; 23 Hr: {activeMonth.under23}
+                </span>
+                <span className="text-slate-600 font-semibold">
+                  Selisih: {activeMonth.datang - activeMonth.pulang >= 0 ? '+' : ''}
+                  {activeMonth.datang - activeMonth.pulang}
+                </span>
+              </div>
+            </div>
+          )}
+
+          <div className="overflow-x-auto">
+            <div className="min-w-[600px] pt-4">
+              <div className="relative h-56 flex items-end gap-2 border-b border-l border-slate-200 pl-8 pb-1 pr-2">
+                {/* Y-Axis gridlines */}
+                {[1, 0.75, 0.5, 0.25, 0].map((ratio) => {
+                  const tickVal = Math.round(maxMonthlyVal * ratio);
+                  return (
+                    <div
+                      key={ratio}
+                      style={{ bottom: `${ratio * 100}%` }}
+                      className="absolute left-0 right-0 border-t border-dashed border-slate-100 pointer-events-none flex items-center"
+                    >
+                      <span className="text-[10px] font-mono text-slate-400 -translate-y-1/2 bg-white pr-1 w-7 text-right">
+                        {tickVal}
+                      </span>
+                    </div>
+                  );
+                })}
+
+                {monthlyStats.map((m) => {
+                  const hDatang = m.datang > 0 ? Math.max(6, Math.round((m.datang / maxMonthlyVal) * 100)) : 0;
+                  const hPulang = m.pulang > 0 ? Math.max(6, Math.round((m.pulang / maxMonthlyVal) * 100)) : 0;
+                  const hUnder23 = m.under23 > 0 ? Math.max(6, Math.round((m.under23 / maxMonthlyVal) * 100)) : 0;
+                  const isHovered = hoveredMonthIdx === m.idx;
+
+                  return (
+                    <button
+                      key={m.shortName}
+                      type="button"
+                      onMouseEnter={() => setHoveredMonthIdx(m.idx)}
+                      onFocus={() => setHoveredMonthIdx(m.idx)}
+                      onClick={() => setHoveredMonthIdx(isHovered ? null : m.idx)}
+                      className={`flex-1 h-full flex items-end justify-center gap-1 px-0.5 rounded-t-lg transition ${
+                        isHovered ? 'bg-slate-100/80' : 'hover:bg-slate-50/80'
+                      }`}
+                    >
+                      <div className="flex flex-col items-center justify-end h-full w-3.5">
+                        {m.datang > 0 && (
+                          <span className="text-[9px] font-bold text-emerald-700 font-mono mb-0.5">
+                            {m.datang}
+                          </span>
+                        )}
+                        <div
+                          style={{ height: `${hDatang || 2}%` }}
+                          className={`w-full rounded-t-sm transition-all ${
+                            m.datang > 0 ? 'bg-emerald-500' : 'bg-slate-200/70'
+                          }`}
+                        />
+                      </div>
+                      <div className="flex flex-col items-center justify-end h-full w-3.5">
+                        {m.pulang > 0 && (
+                          <span className="text-[9px] font-bold text-sky-700 font-mono mb-0.5">
+                            {m.pulang}
+                          </span>
+                        )}
+                        <div
+                          style={{ height: `${hPulang || 2}%` }}
+                          className={`w-full rounded-t-sm transition-all ${
+                            m.pulang > 0 ? 'bg-sky-500' : 'bg-slate-200/70'
+                          }`}
+                        />
+                      </div>
+                      <div className="flex flex-col items-center justify-end h-full w-2.5">
+                        {m.under23 > 0 && (
+                          <span className="text-[9px] font-bold text-rose-700 font-mono mb-0.5">
+                            {m.under23}
+                          </span>
+                        )}
+                        <div
+                          style={{ height: `${hUnder23 || 2}%` }}
+                          className={`w-full rounded-t-sm transition-all ${
+                            m.under23 > 0 ? 'bg-rose-500' : 'bg-transparent'
+                          }`}
+                        />
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex gap-2 pl-8 pr-2 pt-2">
+                {monthlyStats.map((m) => (
+                  <div
+                    key={m.shortName}
+                    className={`flex-1 text-center text-[11px] font-semibold ${
+                      hoveredMonthIdx === m.idx ? 'text-nawasena-700 font-bold' : 'text-slate-600'
+                    }`}
+                  >
+                    {m.shortName}
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Donut Chart Status Kepulangan & 23 Hari */}
+        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between gap-4">
+          <div className="flex items-center gap-2">
+            <div className="w-8 h-8 rounded-xl bg-violet-50 text-violet-700 flex items-center justify-center">
+              <PieChart className="w-4 h-4" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">
+                Diagram Status &amp; Indikator 23 Hari
+              </h3>
+              <p className="text-[11px] text-slate-500">
+                Total {scopedClients.length} klien pada filter saat ini
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-center py-2">
+            <div className="relative w-40 h-40">
+              <svg viewBox="0 0 120 120" className="w-full h-full -rotate-90">
+                <circle
+                  cx="60"
+                  cy="60"
+                  r="44"
+                  fill="none"
+                  stroke="#f1f5f9"
+                  strokeWidth="16"
+                />
+                {scopedClients.length > 0 && (
+                  <>
+                    <circle
+                      cx="60"
+                      cy="60"
+                      r="44"
+                      fill="none"
+                      stroke="#f59e0b"
+                      strokeWidth="16"
+                      strokeDasharray={`${segAktif} ${circumference}`}
+                      strokeDashoffset={0}
+                    />
+                    <circle
+                      cx="60"
+                      cy="60"
+                      r="44"
+                      fill="none"
+                      stroke="#0284c7"
+                      strokeWidth="16"
+                      strokeDasharray={`${segNormal} ${circumference}`}
+                      strokeDashoffset={-segAktif}
+                    />
+                    <circle
+                      cx="60"
+                      cy="60"
+                      r="44"
+                      fill="none"
+                      stroke="#e11d48"
+                      strokeWidth="16"
+                      strokeDasharray={`${segUnder23} ${circumference}`}
+                      strokeDashoffset={-(segAktif + segNormal)}
+                    />
+                  </>
+                )}
+              </svg>
+              <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
+                <span className="text-2xl font-extrabold text-slate-900 font-mono tabular-nums">
+                  {scopedClients.length}
+                </span>
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                  Klien
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-2 text-xs">
+            <div className="flex items-center justify-between p-2 rounded-xl bg-amber-50/70">
+              <span className="inline-flex items-center gap-2 font-medium text-amber-900">
+                <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
+                Aktif Dirawat
+              </span>
+              <span className="font-mono font-bold text-amber-900 tabular-nums">
+                {kpi.aktif} ({Math.round((kpi.aktif / donutTotal) * 100)}%)
+              </span>
+            </div>
+            <div className="flex items-center justify-between p-2 rounded-xl bg-sky-50/70">
+              <span className="inline-flex items-center gap-2 font-medium text-sky-900">
+                <span className="w-2.5 h-2.5 rounded-full bg-sky-600" />
+                Pulang &ge; 23 Hari
+              </span>
+              <span className="font-mono font-bold text-sky-900 tabular-nums">
+                {kpi.pulangNormal} ({Math.round((kpi.pulangNormal / donutTotal) * 100)}%)
+              </span>
+            </div>
+            <div className="flex items-center justify-between p-2 rounded-xl bg-rose-50/70">
+              <span className="inline-flex items-center gap-2 font-medium text-rose-900">
+                <span className="w-2.5 h-2.5 rounded-full bg-rose-600" />
+                Pulang &lt; 23 Hari
+              </span>
+              <span className="font-mono font-bold text-rose-900 tabular-nums">
+                {kpi.under23Count} ({Math.round((kpi.under23Count / donutTotal) * 100)}%)
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Distribusi Asal Kedatangan & Jenis TAT */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
+          <div className="flex items-center gap-2">
+            <Users className="w-4 h-4 text-teal-600" />
+            <h3 className="text-sm font-bold text-slate-900">
+              Top Asal Kedatangan Klien
+            </h3>
+          </div>
+          {kpi.topAsal.length === 0 ? (
+            <p className="text-xs text-slate-400 py-4 text-center">Belum ada data asal kedatangan.</p>
+          ) : (
+            <div className="space-y-2.5">
+              {kpi.topAsal.map((item) => {
+                const maxC = Math.max(1, kpi.topAsal[0].count);
+                const pct = Math.round((item.count / Math.max(1, scopedClients.length)) * 100);
+                return (
+                  <div key={item.label} className="space-y-1">
+                    <div className="flex justify-between text-xs">
+                      <span className="font-medium text-slate-700 truncate">{item.label}</span>
+                      <span className="font-mono font-bold text-slate-900 tabular-nums">
+                        {item.count} ({pct}%)
+                      </span>
+                    </div>
+                    <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
+                      <div
+                        style={{ width: `${Math.max(4, Math.round((item.count / maxC) * 100))}%` }}
+                        className="h-full rounded-full bg-gradient-to-r from-teal-500 to-emerald-600"
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
+          <div className="flex items-center gap-2">
+            <Clock className="w-4 h-4 text-indigo-600" />
+            <h3 className="text-sm font-bold text-slate-900">
+              Distribusi Jenis TAT &amp; Durasi Rata-Rata
+            </h3>
+          </div>
+          {kpi.tatBreakdown.length === 0 ? (
+            <p className="text-xs text-slate-400 py-4 text-center">Belum ada data TAT.</p>
+          ) : (
+            <div className="space-y-2.5">
+              {kpi.tatBreakdown.map((item) => {
+                const maxT = Math.max(1, kpi.tatBreakdown[0].count);
+                const pct = Math.round((item.count / Math.max(1, scopedClients.length)) * 100);
+                return (
+                  <div key={item.label} className="space-y-1">
+                    <div className="flex justify-between text-xs">
+                      <span className="font-medium text-slate-700 truncate">{item.label}</span>
+                      <span className="font-mono font-bold text-slate-900 tabular-nums">
+                        {item.count} ({pct}%)
+                      </span>
+                    </div>
+                    <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
+                      <div
+                        style={{ width: `${Math.max(4, Math.round((item.count / maxT) * 100))}%` }}
+                        className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-violet-600"
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Tabel Ringkasan Durasi Kedatangan, Rekomendasi & Kepulangan */}
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+        <div className="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm sm:text-base font-bold text-slate-900">
+              Ringkasan Durasi Kedatangan, Rekomendasi &amp; Kepulangan
+            </h3>
+            <p className="text-xs text-slate-500">
+              Data ini disinkronkan langsung dengan tab &ldquo;Ringkasan Durasi &amp; Pulang&rdquo; pada Google Spreadsheet.
+            </p>
+          </div>
+          <span className="text-xs font-semibold text-slate-600 tabular-nums">
+            {durationRows.length} klien
+          </span>
+        </div>
+
+        <div className="overflow-x-auto max-h-[55vh] overflow-y-auto">
+          <table className="w-full text-left border-collapse whitespace-nowrap text-xs">
+            <thead className="sticky top-0 z-10 bg-slate-800 text-white">
+              <tr>
+                <th className="py-3 px-3 text-center">No</th>
+                <th className="py-3 px-3">No. RM</th>
+                <th className="py-3 px-3">Nama Klien</th>
+                <th className="py-3 px-3">Konselor</th>
+                <th className="py-3 px-3 text-center bg-emerald-800">Tgl Kedatangan</th>
+                <th className="py-3 px-3 text-center bg-violet-800">Tgl Rekomendasi</th>
+                <th className="py-3 px-3 text-center bg-violet-800">Jml Rekomendasi</th>
+                <th className="py-3 px-3 text-center bg-blue-800">Tgl Kepulangan</th>
+                <th className="py-3 px-3 text-center bg-cyan-800">Jml Hari Efektif</th>
+                <th className="py-3 px-3 text-center bg-amber-800">23 Hari</th>
+                <th className="py-3 px-3">Status Durasi</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {durationRows.length === 0 ? (
+                <tr>
+                  <td colSpan={11} className="py-8 text-center text-slate-400">
+                    Tidak ada data klien pada filter yang dipilih.
+                  </td>
+                </tr>
+              ) : (
+                durationRows.map((r, idx) => {
+                  const canViewDetail = isSuperAdmin || canEditClient(r.client);
+                  const badgeTone =
+                    r.statusTone === 'red'
+                      ? 'bg-rose-100 text-rose-800'
+                      : r.statusTone === 'amber'
+                        ? 'bg-amber-100 text-amber-900'
+                        : r.statusTone === 'green'
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-sky-100 text-sky-800';
+                  return (
+                    <tr
+                      key={`${r.rm}-${r.nama}-${idx}`}
+                      className="hover:bg-slate-50 transition-colors"
+                    >
+                      <td className="py-2.5 px-3 text-center font-mono text-slate-500 tabular-nums">
+                        {idx + 1}
+                      </td>
+                      <td className="py-2.5 px-3 font-mono font-semibold text-slate-800">
+                        {r.rm}
+                      </td>
+                      <td className="py-2.5 px-3">
+                        {canViewDetail ? (
+                          <button
+                            type="button"
+                            onClick={() => onSelectClient(r.client)}
+                            className="font-semibold text-nawasena-700 hover:underline text-left"
+                          >
+                            {r.nama}
+                          </button>
+                        ) : (
+                          <span className="font-semibold text-slate-700">{r.nama}</span>
+                        )}
+                        {r.namaSementara && r.namaSementara !== r.nama && (
+                          <span className="block text-[10px] text-slate-400">
+                            Awal: {r.namaSementara}
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-3 text-slate-600">{r.konselor}</td>
+                      <td className="py-2.5 px-3 text-center font-mono font-semibold text-emerald-800 bg-emerald-50/40 tabular-nums">
+                        {r.tglDatang}
+                      </td>
+                      <td className="py-2.5 px-3 text-center font-mono text-violet-800 bg-violet-50/40 tabular-nums">
+                        {r.tglRekom}
+                      </td>
+                      <td className="py-2.5 px-3 text-center font-mono font-bold text-violet-800 bg-violet-50/40 tabular-nums">
+                        {r.jmlRekom}
+                      </td>
+                      <td className="py-2.5 px-3 text-center font-mono font-semibold text-blue-800 bg-blue-50/40 tabular-nums">
+                        {r.tglPulang}
+                      </td>
+                      <td className="py-2.5 px-3 text-center font-mono font-bold text-cyan-800 bg-cyan-50/40 tabular-nums">
+                        {r.jmlEfektif}
+                      </td>
+                      <td
+                        className={`py-2.5 px-3 text-center font-mono font-bold tabular-nums ${
+                          r.isUnder23
+                            ? 'bg-rose-100 text-rose-800'
+                            : 'text-slate-600'
+                        }`}
+                      >
+                        {r.hari23}
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <span
+                          className={`inline-flex px-2 py-0.5 rounded-md text-[11px] font-bold ${badgeTone}`}
+                        >
+                          {r.statusText}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+};

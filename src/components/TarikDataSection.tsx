@@ -229,6 +229,7 @@ export const TarikDataSection: React.FC<TarikDataSectionProps> = ({
       if (q) {
         const haystack = [
           getClientColumnValue(client, 'NAMA LENGKAP'),
+          getClientColumnValue(client, 'NAMA SEMENTARA'),
           getClientColumnValue(client, 'NO REKAM MEDIS'),
           getClientColumnValue(client, 'SUMBER PASIEN'),
           getClientColumnValue(client, 'TAT / TAT MEDIS'),
@@ -236,7 +237,12 @@ export const TarikDataSection: React.FC<TarikDataSectionProps> = ({
           getClientColumnValue(client, 'PJ PENJEMPUTAN'),
           getClientColumnValue(client, 'NAMA KONSELOR'),
           getClientColumnValue(client, 'ASST. KONSELOR'),
+          getClientColumnValue(client, 'ALAMAT RUMAH'),
           getClientColumnValue(client, 'KABUPATEN'),
+          toDateInputValue(getTanggalKedatanganRaw(client)),
+          formatCellValue(getTanggalKedatanganRaw(client), true),
+          toDateInputValue(client['TANGGAL KEPULANGAN']),
+          formatCellValue(client['TANGGAL KEPULANGAN'], true),
         ]
           .join(' ')
           .toLowerCase();

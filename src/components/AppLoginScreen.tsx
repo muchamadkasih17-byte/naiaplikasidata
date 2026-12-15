@@ -4,12 +4,12 @@ import {
   Clock,
   Eye,
   EyeOff,
-  HeartHandshake,
   Lock,
   LogIn,
   ShieldCheck,
 } from 'lucide-react';
 import { DEFAULT_STAFF_PASSWORD, StaffMember } from './StaffSettingsView';
+import { BrandLogoImage } from './BrandLogoImage';
 import { StaffAvatar } from './StaffAvatar';
 
 interface AppLoginScreenProps {
@@ -85,19 +85,12 @@ export const AppLoginScreen: React.FC<AppLoginScreenProps> = ({
         {/* Header Brand */}
         <div className="px-6 py-6 bg-gradient-to-r from-nawasena-700 to-emerald-700 text-white">
           <div className="flex items-center gap-3.5">
-            {brandLogo ? (
-              <div className="w-12 h-12 rounded-xl bg-white p-1 flex items-center justify-center shrink-0 shadow-inner overflow-hidden">
-                <img
-                  src={brandLogo}
-                  alt="Logo Yayasan Rehabilitasi Nawasena Arsa Indonesia"
-                  className="w-full h-full object-contain"
-                />
-              </div>
-            ) : (
-              <div className="w-12 h-12 rounded-xl bg-white/15 flex items-center justify-center shrink-0 shadow-inner">
-                <HeartHandshake className="w-6 h-6 text-white" />
-              </div>
-            )}
+            <BrandLogoImage
+              logo={brandLogo}
+              wrapperClassName="w-12 h-12 rounded-xl bg-white p-1 flex items-center justify-center shrink-0 shadow-inner overflow-hidden"
+              fallbackWrapperClassName="w-12 h-12 rounded-xl bg-white/15 flex items-center justify-center shrink-0 shadow-inner"
+              iconClassName="w-6 h-6 text-white"
+            />
             <div className="min-w-0">
               <h1 className="text-base font-bold leading-snug">
                 Yayasan Rehabilitasi Nawasena Arsa Indonesia

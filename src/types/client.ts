@@ -72,6 +72,16 @@ export interface ClientRecord {
   'FOTO KONSELING': string;
   'FOTO KEPULANGAN': string;
   'FOTO'?: string;
+
+  // Kolom Tambahan (Appended di akhir agar kolom 1-61 tidak bergeser)
+  'NAMA SEMENTARA'?: string;
+  'PENJELASAN DARI GRUP'?: string;
+  'FOTO KTP / SIM / PASPOR'?: string;
+  'FOTO KK'?: string;
+  'STATUS KEPULANGAN'?: string;
+  'TANGGAL SEHARUSNYA PULANG'?: string;
+  'JUMLAH HARI SEHARUSNYA'?: string;
+
   _rowNumber?: number;
   _createdById?: string;
   _createdByName?: string;
@@ -81,10 +91,15 @@ export interface ClientRecord {
 
 export type ClientColumnKey = keyof ClientRecord & string;
 
-export type PhotoCategory = 'datang' | 'konseling' | 'pulang';
+export type PhotoCategory = 'datang' | 'konseling' | 'pulang' | 'ktp' | 'kk';
+
+export type DocPhotoCategory = 'ktp' | 'kk';
+
+export const KTP_DRIVE_FOLDER_ID = '1JZwYtfxTFCJymgf79Vg8Z54MK5USb9yK';
+export const KK_DRIVE_FOLDER_ID = '1SsrFewXusY6aFFXj0ZvDFjMAcnEz1gsB';
 
 export const PHOTO_CATEGORY_OPTIONS: ReadonlyArray<{
-  id: PhotoCategory;
+  id: 'datang' | 'konseling' | 'pulang';
   label: string;
   columnKey: 'FOTO KEDATANGAN' | 'FOTO KONSELING' | 'FOTO KEPULANGAN';
   folderId: string;
@@ -109,12 +124,37 @@ export const PHOTO_CATEGORY_OPTIONS: ReadonlyArray<{
   },
 ];
 
+export const DOCUMENT_PHOTO_OPTIONS: ReadonlyArray<{
+  id: DocPhotoCategory;
+  label: string;
+  columnKey: 'FOTO KTP / SIM / PASPOR' | 'FOTO KK';
+  folderId: string;
+}> = [
+  {
+    id: 'ktp',
+    label: 'Foto KTP / SIM / PASPOR',
+    columnKey: 'FOTO KTP / SIM / PASPOR',
+    folderId: KTP_DRIVE_FOLDER_ID,
+  },
+  {
+    id: 'kk',
+    label: 'Foto KK (Kartu Keluarga)',
+    columnKey: 'FOTO KK',
+    folderId: KK_DRIVE_FOLDER_ID,
+  },
+];
+
 export const REPORT_DRIVE_FOLDER_ID = '1_5iGGZvpeX2oy5ej5JS8DGLCuL3n8rWg';
 
 export interface PhotoUploadItem {
   category: PhotoCategory;
   label: string;
-  columnKey?: 'FOTO KEDATANGAN' | 'FOTO KONSELING' | 'FOTO KEPULANGAN';
+  columnKey?:
+    | 'FOTO KEDATANGAN'
+    | 'FOTO KONSELING'
+    | 'FOTO KEPULANGAN'
+    | 'FOTO KTP / SIM / PASPOR'
+    | 'FOTO KK';
   folderId?: string;
   fileName?: string;
   mimeType?: string;
@@ -124,6 +164,7 @@ export interface PhotoUploadItem {
 
 export interface ClientPostPayload extends ClientRecord {
   action?: 'create' | 'update' | 'delete' | 'buatLaporan';
+  cancelDischarge?: boolean;
   rowNumber?: number;
   originalNoRekamMedis?: string;
   originalNamaLengkap?: string;
@@ -156,19 +197,22 @@ export const SECTION_METADATA: Array<{
     id: 1,
     title: 'Registrasi Klien',
     shortTitle: 'Registrasi',
-    description: 'Diisi oleh Master Admin: nama klien, tanggal kedatangan, asal kedatangan, konselor, sumber biaya, dan No. RM.',
+    description:
+      'Diisi oleh Master Admin: nama sementara, penjelasan dari grup WA, tanggal kedatangan, asal kedatangan, konselor, sumber biaya, dan No. RM.',
   },
   {
     id: 2,
     title: 'Konselor, Penjemputan & Kepulangan',
     shortTitle: 'Konselor',
-    description: 'Konselor utama, asisten konselor, PJ penjemputan 1 & 2, koneksi PJ, dan kepulangan.',
+    description:
+      'Info nama sementara dari Admin, konselor (dikunci sesuai pilihan Admin), asisten konselor, PJ penjemputan 1 & 2, koneksi PJ, status kepulangan, dan tgl seharusnya pulang.',
   },
   {
     id: 3,
-    title: 'Identitas Klien & Keluarga',
+    title: 'Identitas, Keluarga & Dokumen Klien',
     shortTitle: 'Identitas',
-    description: 'Data pribadi klien, jenis perawatan, TAT, NIK, orang tua, tanggal lahir, dan kontak keluarga.',
+    description:
+      'Nama sesuai KTP, jenis perawatan, TAT, NIK, orang tua, tanggal lahir, kontak keluarga, serta upload foto KTP / SIM / Paspor dan Foto KK.',
   },
   {
     id: 4,
@@ -180,7 +224,8 @@ export const SECTION_METADATA: Array<{
     id: 5,
     title: 'Riwayat Klien & Foto',
     shortTitle: 'Riwayat & Foto',
-    description: 'Riwayat penggunaan zat, kesehatan, perawatan sebelumnya, serta foto dokumentasi klien.',
+    description:
+      'Riwayat penggunaan zat, kesehatan, perawatan sebelumnya, serta foto dokumentasi klien.',
   },
 ];
 
@@ -251,6 +296,15 @@ export const ALL_55_COLUMNS: ColumnDefinition[] = [
   { key: 'FOTO KEDATANGAN', label: 'FOTO KEDATANGAN', section: 5, isPhoto: true },
   { key: 'FOTO KONSELING', label: 'FOTO KONSELING', section: 5, isPhoto: true },
   { key: 'FOTO KEPULANGAN', label: 'FOTO KEPULANGAN', section: 5, isPhoto: true },
+
+  // Kolom Tambahan (Appended)
+  { key: 'NAMA SEMENTARA', label: 'NAMA SEMENTARA', section: 1 },
+  { key: 'PENJELASAN DARI GRUP', label: 'PENJELASAN DARI GRUP', section: 1 },
+  { key: 'FOTO KTP / SIM / PASPOR', label: 'FOTO KTP / SIM / PASPOR', section: 3, isPhoto: true },
+  { key: 'FOTO KK', label: 'FOTO KK', section: 3, isPhoto: true },
+  { key: 'STATUS KEPULANGAN', label: 'STATUS KEPULANGAN', section: 2 },
+  { key: 'TANGGAL SEHARUSNYA PULANG', label: 'TANGGAL SEHARUSNYA PULANG', section: 2, isDate: true },
+  { key: 'JUMLAH HARI SEHARUSNYA', label: 'JUMLAH HARI SEHARUSNYA', section: 2 },
 ];
 
 export const TEMPLATE_SINGKAT_HEADERS: readonly string[] = [
@@ -379,5 +433,13 @@ export function createEmptyClientForm(): ClientRecord {
     'FOTO KONSELING': '',
     'FOTO KEPULANGAN': '',
     'FOTO': '',
+
+    'NAMA SEMENTARA': '',
+    'PENJELASAN DARI GRUP': '',
+    'FOTO KTP / SIM / PASPOR': '',
+    'FOTO KK': '',
+    'STATUS KEPULANGAN': '',
+    'TANGGAL SEHARUSNYA PULANG': '',
+    'JUMLAH HARI SEHARUSNYA': '',
   };
 }

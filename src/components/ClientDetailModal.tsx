@@ -6,7 +6,9 @@ import { ALL_55_COLUMNS, ClientRecord, SECTION_METADATA } from '../types/client'
 import {
   formatCellValue,
   getClientColumnValue,
+  getClientDisplayName,
   getClientNoRaw,
+  isClientDischarged,
   parseClientPhotos,
 } from '../utils/helpers';
 import { ClientAvatar } from './ClientAvatar';
@@ -29,6 +31,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
 
   useEffect(() => {
     if (!client) return;
+    setActiveFilterSection('all');
     setPdfSavedToast(false);
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
@@ -39,7 +42,13 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
 
   if (!client) return null;
 
-  const clientName = formatCellValue(client['NAMA LENGKAP']) || 'Nama Klien';
+  const clientName = getClientDisplayName(client) || 'Nama Klien';
+  const namaLengkap = formatCellValue(client['NAMA LENGKAP']);
+  const namaSementara = formatCellValue(client['NAMA SEMENTARA']);
+  const hasDistinctNamaSementara =
+    Boolean(namaSementara) &&
+    namaSementara.toLowerCase() !== namaLengkap.toLowerCase();
+  const isDischarged = isClientDischarged(client);
   const rmNumber = formatCellValue(client['NO REKAM MEDIS']) || '-';
   const no = formatCellValue(getClientNoRaw(client)) || '-';
   const no2 = formatCellValue(client['NO. 2']) || '-';
@@ -195,9 +204,21 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                 <FileText className="w-5 h-5" />
               </div>
               <div className="min-w-0">
-                <h3 id="modal-client-title" className="text-lg font-bold truncate">
-                  {clientName}
-                </h3>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 id="modal-client-title" className="text-lg font-bold truncate">
+                    {clientName}
+                  </h3>
+                  {isDischarged && (
+                    <span className="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider bg-emerald-500 text-white rounded-md shrink-0">
+                      DIPULANGKAN
+                    </span>
+                  )}
+                </div>
+                {hasDistinctNamaSementara && (
+                  <p className="text-[11px] text-emerald-100 truncate">
+                    Nama Sementara dari Admin: <strong>{namaSementara}</strong>
+                  </p>
+                )}
                 <p className="text-xs text-nawasena-100 truncate">
                   No. {no} · No.2 {no2} · RM: {rmNumber} · {tat} · {jenisPerawatan}
                 </p>

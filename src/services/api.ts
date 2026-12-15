@@ -73,6 +73,8 @@ export interface PostClientResponse {
   fotoKedatanganUrl?: string;
   fotoKonselingUrl?: string;
   fotoKepulanganUrl?: string;
+  fotoKtpUrl?: string;
+  fotoKkUrl?: string;
   resequencedCount?: number;
   renamedPhotosCount?: number;
 }
@@ -105,6 +107,7 @@ export interface StaffMemberRecord {
 function hasSubstantiveClientData(row: ClientRecord): boolean {
   const fieldsToCheck: Array<keyof ClientRecord> = [
     'NAMA LENGKAP',
+    'NAMA SEMENTARA',
     'NO REKAM MEDIS',
     'NIK',
     'TANGGAL KEDATANGAN',
@@ -113,6 +116,8 @@ function hasSubstantiveClientData(row: ClientRecord): boolean {
     'FOTO KEDATANGAN',
     'FOTO KONSELING',
     'FOTO KEPULANGAN',
+    'FOTO KTP / SIM / PASPOR',
+    'FOTO KK',
     'FOTO',
   ];
   return fieldsToCheck.some((key) => String(row[key] ?? '').trim() !== '');
@@ -363,6 +368,7 @@ export async function deleteClientsBulk(
 export async function fetchStaffFromGas(): Promise<{
   supported: boolean;
   staff: StaffMemberRecord[];
+  brandLogoUrl?: string;
 }> {
   try {
     const baseUrl = getGasApiUrl();
@@ -378,6 +384,7 @@ export async function fetchStaffFromGas(): Promise<{
       status?: string;
       staffSupported?: boolean;
       staff?: StaffMemberRecord[];
+      brandLogoUrl?: string;
     };
     if (
       parsed &&
@@ -385,7 +392,11 @@ export async function fetchStaffFromGas(): Promise<{
       parsed.staffSupported === true &&
       Array.isArray(parsed.staff)
     ) {
-      return { supported: true, staff: parsed.staff };
+      return {
+        supported: true,
+        staff: parsed.staff,
+        brandLogoUrl: String(parsed.brandLogoUrl || '').trim() || undefined,
+      };
     }
     return { supported: false, staff: [] };
   } catch {
@@ -444,8 +455,13 @@ export interface DrivePhotoItem {
   id: string;
   name: string;
   url: string;
-  category: 'datang' | 'konseling' | 'pulang';
-  columnKey: 'FOTO KEDATANGAN' | 'FOTO KONSELING' | 'FOTO KEPULANGAN';
+  category: 'datang' | 'konseling' | 'pulang' | 'ktp' | 'kk';
+  columnKey:
+    | 'FOTO KEDATANGAN'
+    | 'FOTO KONSELING'
+    | 'FOTO KEPULANGAN'
+    | 'FOTO KTP / SIM / PASPOR'
+    | 'FOTO KK';
   updatedAt?: string;
 }
 
@@ -690,4 +706,83 @@ export async function uploadStaffAvatarToGas(params: {
   };
 }
 
+export interface UploadBrandLogoResponse {
+  supported: boolean;
+  logoUrl: string;
+  message: string;
+}
 
+/**
+ * Mengunggah foto Logo Yayasan (khusus Master Admin) ke Google Drive folder foto profil karyawan
+ * (19eVWiEwkHavcXaVfRyp0bK9EBRiZf4ID) dan menyimpannya agar langsung tampil di semua sesi.
+ */
+export async function uploadBrandLogoToGas(params: {
+  uploadedByName: string;
+  fileName?: string;
+  mimeType?: string;
+  fotoBase64?: string;
+  remove?: boolean;
+}): Promise<UploadBrandLogoResponse> {
+  const response = await fetch(getGasApiUrl(), {
+    method: 'POST',
+    redirect: 'follow',
+    headers: {
+      'Content-Type': 'text/plain;charset=utf-8',
+    },
+    body: JSON.stringify({
+      action: 'uploadBrandLogo',
+      uploadedByName: params.uploadedByName,
+      folderId: STAFF_PROFILE_DRIVE_FOLDER_ID,
+      fileName: params.fileName || '',
+      mimeType: params.mimeType || 'image/png',
+      fotoBase64: params.fotoBase64 || '',
+      remove: Boolean(params.remove),
+    }),
+  });
+
+  if (!response.ok) {
+    throw new Error(`Gagal mengunggah logo yayasan ke server (HTTP ${response.status}).`);
+  }
+
+  const text = (await response.text()).trim();
+  if (text.startsWith('<')) {
+    throw new Error('Server Google Apps Script mengembalikan HTML saat mengunggah logo yayasan.');
+  }
+
+  const json = JSON.parse(text) as {
+    status?: string;
+    action?: string;
+    logoSupported?: boolean;
+    logoUrl?: string;
+    message?: string;
+  };
+
+  if (json.status && json.status !== 'success' && json.status !== 'ok') {
+    throw new Error(json.message || 'Server gagal menyimpan logo yayasan ke Google Drive.');
+  }
+
+  const supported =
+    json.logoSupported === true ||
+    json.action === 'brandLogoUploaded' ||
+    json.action === 'brandLogoRemoved' ||
+    Boolean(json.logoUrl);
+
+  if (!supported) {
+    return {
+      supported: false,
+      logoUrl: '',
+      message:
+        'Logo tersimpan di perangkat ini. Perbarui Code.gs & Deploy Versi Baru agar Logo Yayasan ikut masuk ke folder Google Drive karyawan.',
+    };
+  }
+
+  return {
+    supported: true,
+    logoUrl: String(json.logoUrl || '').trim(),
+    message:
+      json.message ||
+      (params.remove
+        ? 'Logo yayasan dikembalikan ke ikon bawaan aplikasi.'
+        : 'Logo yayasan berhasil diunggah ke folder Google Drive karyawan & langsung aktif.'),
+  };
+}

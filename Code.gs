@@ -1,0 +1,2362 @@
+/**
+ * Google Apps Script (Code.gs) - Yayasan Rehabilitasi Nawasena Arsa Indonesia
+ * Satu Spreadsheet untuk seluruh Data Klien, Data Karyawan, & Dashboard Ringkasan Durasi.
+ *
+ * Fitur lengkap:
+ * 1. Kop Resmi Yayasan Nawasena Arsa Indonesia pada tab "Data Klien" & "Data Karyawan" (Baris 1-2)
+ *    serta header tabel berwarna per kategori pada Baris 3 (migrasi otomatis tanpa menghapus data lama)
+ * 2. Auto-seed Data Karyawan (12 staf default termasuk HAKI, IRMA, SAMSUL) bila tab Data Karyawan masih kosong
+ *    + baca/tulis fleksibel untuk sinkronisasi akun, peran, password, & foto profil karyawan
+ * 3. Logo Yayasan & Foto Profil Karyawan (Folder Drive: 19eVWiEwkHavcXaVfRyp0bK9EBRiZf4ID)
+ * 4. Data Klien 61 kolom lama + 7 kolom baru (Nama Sementara, Penjelasan dari Grup,
+ *    Foto KTP/SIM/Paspor, Foto KK, Status Kepulangan, Tgl Seharusnya Pulang,
+ *    Jumlah Hari Seharusnya)
+ * 5. Tab khusus "Ringkasan Durasi & Pulang" lengkap dengan Kartu KPI, 2 Diagram Otomatis
+ *    (Diagram Batang Kedatangan vs Kepulangan per Bulan & Diagram Donat Status 23 Hari), serta
+ *    tabel perbandingan Tanggal Kedatangan, Kepulangan, 23 Hari, Rekomendasi & Efektif
+ * 6. Fitur Pulangkan & Batalkan Kepulangan (Undo bila salah pencet pulangkan)
+ * 7. Folder Foto KTP/SIM/Paspor (1JZwYtfxTFCJymgf79Vg8Z54MK5USb9yK) & Foto KK (1SsrFewXusY6aFFXj0ZvDFjMAcnEz1gsB)
+ * 8. Folder Foto Kedatangan (1EbYJRwwGjdD192zcR5VS8kCepIEL2BIZ), Konseling (1tmGIxSAMLViUnDaLFap1MKDNyFo23nq3),
+ *    Kepulangan (11BehL1N8tXqYSu1sZHMUiP4E18yk4Q9K)
+ * 9. Penomoran kronologis otomatis (NO, NO. 2, NO REKAM MEDIS) & rename foto Drive
+ * 10. Laporan bulanan PDF & Excel ke Drive (1_5iGGZvpeX2oy5ej5JS8DGLCuL3n8rWg)
+ */
+
+var SHEET_CLIENTS = 'Data Klien';
+var SHEET_STAFF = 'Data Karyawan';
+var SHEET_SUMMARY = 'Ringkasan Durasi & Pulang';
+
+var CLIENT_HEADER_ROW = 3;
+var CLIENT_DATA_START_ROW = 4;
+var STAFF_HEADER_ROW = 3;
+var STAFF_DATA_START_ROW = 4;
+
+var DRIVE_FOLDERS = {
+  datang: '1EbYJRwwGjdD192zcR5VS8kCepIEL2BIZ',
+  konseling: '1tmGIxSAMLViUnDaLFap1MKDNyFo23nq3',
+  pulang: '11BehL1N8tXqYSu1sZHMUiP4E18yk4Q9K',
+  ktp: '1JZwYtfxTFCJymgf79Vg8Z54MK5USb9yK',
+  kk: '1SsrFewXusY6aFFXj0ZvDFjMAcnEz1gsB',
+  staffProfile: '19eVWiEwkHavcXaVfRyp0bK9EBRiZf4ID',
+  reports: '1_5iGGZvpeX2oy5ej5JS8DGLCuL3n8rWg',
+};
+
+var BRAND_LOGO_PROP_KEY = 'NAWASENA_BRAND_LOGO_URL';
+
+var STAFF_HEADERS = [
+  'ID', 'NAMA', 'PASSWORD', 'KONSELOR', 'PJ', 'ASST', 'MASTER_ADMIN', 'FOTO_PROFIL'
+];
+
+var DEFAULT_STAFF_ROWS = [
+  { id: 'stf-ma-1', name: 'HAKI', password: '123456', roles: { konselor: true, pj: true, asst: false, masterAdmin: true }, fotoProfil: '' },
+  { id: 'stf-ma-2', name: 'IRMA', password: '123456', roles: { konselor: true, pj: false, asst: true, masterAdmin: true }, fotoProfil: '' },
+  { id: 'stf-ma-3', name: 'SAMSUL', password: '123456', roles: { konselor: false, pj: true, asst: true, masterAdmin: true }, fotoProfil: '' },
+  { id: 'stf-1', name: 'Ach. Zamrony', password: '123456', roles: { konselor: true, pj: true, asst: true, masterAdmin: false }, fotoProfil: '' },
+  { id: 'stf-2', name: 'Al Fajrin', password: '123456', roles: { konselor: true, pj: true, asst: true, masterAdmin: false }, fotoProfil: '' },
+  { id: 'stf-3', name: 'Jakfar Sodik', password: '123456', roles: { konselor: true, pj: true, asst: true, masterAdmin: false }, fotoProfil: '' },
+  { id: 'stf-4', name: 'Mizi Hasibuan', password: '123456', roles: { konselor: true, pj: true, asst: true, masterAdmin: false }, fotoProfil: '' },
+  { id: 'stf-5', name: 'Reihan', password: '123456', roles: { konselor: true, pj: true, asst: true, masterAdmin: false }, fotoProfil: '' },
+  { id: 'stf-6', name: 'Fikri', password: '123456', roles: { konselor: true, pj: true, asst: true, masterAdmin: false }, fotoProfil: '' },
+  { id: 'stf-7', name: 'Eko Prasetyo', password: '123456', roles: { konselor: true, pj: true, asst: true, masterAdmin: false }, fotoProfil: '' },
+  { id: 'stf-8', name: 'Ricki Amos', password: '123456', roles: { konselor: true, pj: true, asst: true, masterAdmin: false }, fotoProfil: '' },
+  { id: 'stf-9', name: 'Liansyah', password: '123456', roles: { konselor: true, pj: true, asst: true, masterAdmin: false }, fotoProfil: '' },
+];
+
+var BASE_HEADERS = [
+  'NO', 'NO.', 'NO. 2', 'NO REKAM MEDIS', 'NOMOR REKOM', 'TAT / TAT MEDIS',
+  'JENIS PERAWATAN', 'TANGGAL', 'TANGGAL KEDATANGAN', 'BULAN', 'SUMBER PASIEN',
+  'SUMBER BIAYA', 'NAMA LENGKAP', 'NIK', 'NAMA IBU', 'NAMA AYAH', 'TEMPAT LAHIR',
+  'TANGGAL LAHIR', 'UMUR', 'STATUS MENIKAH', 'PENDIDIKAN TERAKHIR', 'PEKERJAAN',
+  'GOL. DARAH', 'AGAMA', 'SUKU', 'ALAMAT RUMAH', 'JL/DESA - RT/RW',
+  'DESA/KELURAHAN', 'KECAMATAN', 'KABUPATEN', 'PROVINSI', 'NO TELEPON/ HP',
+  'NAMA KELUARGA (BS DIHUB)', 'PJ PENJEMPUTAN', 'NAMA KONSELOR', 'ASST. KONSELOR',
+  'KONEKSI DENGAN PJ', 'TANGGAL KEPULANGAN', '23 HARI', 'LAMA PERAWATAN',
+  'JML PULANG', 'USIA PERTAMA KALI MENGGUNAKAN', 'RIWAYAT KESEHATAN PENYAKIT',
+  'SABU', 'GANJA', 'EXTASI', 'BENZO', 'TRAMADOL', 'TRIKHEX',
+  'KETERANGAN ZAT LAIN-LAIN', 'RAWAT INAP', 'TEMPAT REHABILITASI (INAP)',
+  'RAWAT JALAN', 'TEMPAT REHABILITASI (JALAN)', 'BARU', 'RAWAT ULANG',
+  'LAMA PERAWATAN SEBELUMNYA', 'KETERANGAN PERAWATAN',
+  'NAMA TEMPAT PERAWATAN SEBELUMNYA', 'FOTO KEDATANGAN', 'FOTO KONSELING',
+  'FOTO KEPULANGAN', 'FOTO'
+];
+
+var EXTRA_HEADERS = [
+  'NAMA SEMENTARA',
+  'PENJELASAN DARI GRUP',
+  'FOTO KTP / SIM / PASPOR',
+  'FOTO KK',
+  'STATUS KEPULANGAN',
+  'TANGGAL SEHARUSNYA PULANG',
+  'JUMLAH HARI SEHARUSNYA'
+];
+
+var BULAN_NAMES = [
+  'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+  'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
+];
+
+function jsonOut(obj) {
+  return ContentService
+    .createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+function findSheetByNameInsensitive(ss, targetName) {
+  var exact = ss.getSheetByName(targetName);
+  if (exact) return exact;
+  var lower = String(targetName || '').trim().toLowerCase();
+  var sheets = ss.getSheets();
+  for (var i = 0; i < sheets.length; i++) {
+    if (String(sheets[i].getName() || '').trim().toLowerCase() === lower) {
+      return sheets[i];
+    }
+  }
+  return null;
+}
+
+/**
+ * Mencari baris header tabel Data Klien (mendukung migrasi dari Baris 1/2 ke Baris 3).
+ */
+function findClientHeaderRow(sheet) {
+  if (!sheet) return CLIENT_HEADER_ROW;
+  var lastRow = sheet.getLastRow();
+  var lastCol = sheet.getLastColumn();
+  if (lastRow === 0 || lastCol === 0) return 0;
+  var scanRows = Math.min(6, lastRow);
+  var grid = sheet.getRange(1, 1, scanRows, lastCol).getValues();
+  for (var r = 0; r < grid.length; r++) {
+    var upper = grid[r].map(function (h) {
+      return String(h || '').replace(/\s+/g, ' ').trim().toUpperCase();
+    });
+    if (
+      upper.indexOf('NO REKAM MEDIS') !== -1 ||
+      upper.indexOf('NAMA LENGKAP') !== -1 ||
+      upper.indexOf('TANGGAL KEDATANGAN') !== -1
+    ) {
+      return r + 1;
+    }
+  }
+  return 1;
+}
+
+/**
+ * Mencari baris header tabel Data Karyawan (mendukung alias & migrasi Baris 1/2 -> Baris 3).
+ */
+function findStaffHeaderRow(sheet) {
+  if (!sheet) return STAFF_HEADER_ROW;
+  var lastRow = sheet.getLastRow();
+  var lastCol = sheet.getLastColumn();
+  if (lastRow === 0 || lastCol === 0) return 0;
+  var scanRows = Math.min(6, lastRow);
+  var grid = sheet.getRange(1, 1, scanRows, lastCol).getValues();
+  for (var r = 0; r < grid.length; r++) {
+    var upper = grid[r].map(function (h) {
+      return String(h || '').replace(/\s+/g, ' ').trim().toUpperCase();
+    });
+    var hasName = upper.indexOf('NAMA') !== -1 || upper.indexOf('NAMA LENGKAP') !== -1 || upper.indexOf('NAMA KARYAWAN') !== -1;
+    var hasRole = upper.indexOf('KONSELOR') !== -1 || upper.indexOf('MASTER_ADMIN') !== -1 || upper.indexOf('MASTER ADMIN') !== -1 || upper.indexOf('PASSWORD') !== -1;
+    if (hasName && hasRole) {
+      return r + 1;
+    }
+  }
+  return 1;
+}
+
+/**
+ * Menggambar Kop Resmi Yayasan Nawasena Arsa Indonesia pada Baris 1-2 sheet apa pun.
+ */
+function renderSheetKop(sheet, totalCols, titleText, subtitleText, primaryHex, subtitleBgHex, subtitleFgHex, accentBorderHex) {
+  if (!sheet || totalCols < 1) return;
+  try {
+    sheet.getRange(1, 1, 2, Math.max(sheet.getMaxColumns(), totalCols)).breakApart();
+  } catch (e) {}
+
+  var r1 = sheet.getRange(1, 1, 1, totalCols);
+  r1.merge();
+  r1.setValue(titleText);
+  r1.setBackground(primaryHex);
+  r1.setFontColor('#ffffff');
+  r1.setFontWeight('bold');
+  r1.setFontSize(13);
+  r1.setHorizontalAlignment('center');
+  r1.setVerticalAlignment('middle');
+  r1.setBorder(true, true, false, true, false, false, primaryHex, SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
+  sheet.setRowHeight(1, 42);
+
+  var r2 = sheet.getRange(2, 1, 1, totalCols);
+  r2.merge();
+  r2.setValue(subtitleText);
+  r2.setBackground(subtitleBgHex);
+  r2.setFontColor(subtitleFgHex);
+  r2.setFontWeight('bold');
+  r2.setFontSize(9);
+  r2.setHorizontalAlignment('center');
+  r2.setVerticalAlignment('middle');
+  r2.setBorder(false, true, true, true, false, false, accentBorderHex || '#f59e0b', SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
+  sheet.setRowHeight(2, 26);
+}
+
+function getClientsSheet() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = findSheetByNameInsensitive(ss, SHEET_CLIENTS);
+  if (!sheet) {
+    var sheets = ss.getSheets();
+    var staffLower = SHEET_STAFF.toLowerCase();
+    var summaryLower = SHEET_SUMMARY.toLowerCase();
+    for (var i = 0; i < sheets.length; i++) {
+      var sName = String(sheets[i].getName() || '').trim().toLowerCase();
+      if (sName === staffLower || sName === summaryLower) continue;
+      var lr = sheets[i].getLastRow();
+      var lc = sheets[i].getLastColumn();
+      if (lr > 0 && lc > 0) {
+        var scan = Math.min(5, lr);
+        var grid = sheets[i].getRange(1, 1, scan, lc).getValues();
+        var matched = false;
+        for (var r = 0; r < grid.length; r++) {
+          var rowUpper = grid[r].map(function (h) {
+            return String(h || '').replace(/\s+/g, ' ').trim().toUpperCase();
+          });
+          if (rowUpper.indexOf('NO REKAM MEDIS') !== -1 || rowUpper.indexOf('NAMA LENGKAP') !== -1) {
+            matched = true;
+            break;
+          }
+        }
+        if (matched) {
+          sheet = sheets[i];
+          break;
+        }
+      }
+    }
+    if (!sheet) {
+      for (var j = 0; j < sheets.length; j++) {
+        var nm = String(sheets[j].getName() || '').trim().toLowerCase();
+        if (nm !== staffLower && nm !== summaryLower) {
+          sheet = sheets[j];
+          break;
+        }
+      }
+    }
+  }
+  if (!sheet) {
+    sheet = ss.insertSheet(SHEET_CLIENTS);
+  }
+  ensureClientHeaders(sheet);
+  return sheet;
+}
+
+function isColumnEmptyBelowHeader(sheet, colIndex1Based, headerRow) {
+  var hRow = headerRow || CLIENT_HEADER_ROW;
+  var dataStart = hRow + 1;
+  var lastRow = sheet.getLastRow();
+  if (lastRow < dataStart) return true;
+  var vals = sheet.getRange(dataStart, colIndex1Based, lastRow - hRow, 1).getValues();
+  for (var r = 0; r < vals.length; r++) {
+    if (String(vals[r][0] === null || vals[r][0] === undefined ? '' : vals[r][0]).trim() !== '') {
+      return false;
+    }
+  }
+  return true;
+}
+
+function ensureClientHeaders(sheet) {
+  var needed = BASE_HEADERS.concat(EXTRA_HEADERS);
+  var canonicalByUpper = {};
+  for (var n = 0; n < needed.length; n++) {
+    canonicalByUpper[needed[n].toUpperCase()] = needed[n];
+  }
+
+  var lastCol = sheet.getLastColumn();
+  var lastRow = sheet.getLastRow();
+  if (lastCol === 0 || lastRow === 0) {
+    sheet.getRange(CLIENT_HEADER_ROW, 1, 1, needed.length).setValues([needed]);
+    formatClientSheetAppearance(sheet, needed, CLIENT_HEADER_ROW);
+    return needed;
+  }
+
+  var headerRow = findClientHeaderRow(sheet);
+  var migratedKop = false;
+  if (headerRow === 1) {
+    sheet.insertRowsBefore(1, 2);
+    headerRow = CLIENT_HEADER_ROW;
+    migratedKop = true;
+  } else if (headerRow === 2) {
+    sheet.insertRowsBefore(1, 1);
+    headerRow = CLIENT_HEADER_ROW;
+    migratedKop = true;
+  } else if (headerRow === 0) {
+    headerRow = CLIENT_HEADER_ROW;
+    sheet.getRange(headerRow, 1, 1, needed.length).setValues([needed]);
+    migratedKop = true;
+  }
+
+  // Hapus kolom lama 'JENIS DOKUMEN IDENTITAS' bila kosong agar tabel bersih sesuai versi terbaru
+  lastCol = sheet.getLastColumn();
+  var rawHeaderRow = sheet.getRange(headerRow, 1, 1, lastCol).getValues()[0];
+  for (var d = rawHeaderRow.length - 1; d >= 0; d--) {
+    var hUpper = String(rawHeaderRow[d] || '').replace(/\s+/g, ' ').trim().toUpperCase();
+    if (hUpper === 'JENIS DOKUMEN IDENTITAS' && isColumnEmptyBelowHeader(sheet, d + 1, headerRow)) {
+      sheet.deleteColumn(d + 1);
+      migratedKop = true;
+    }
+  }
+
+  lastCol = sheet.getLastColumn();
+  rawHeaderRow = lastCol > 0 ? sheet.getRange(headerRow, 1, 1, lastCol).getValues()[0] : [];
+
+  var existing = [];
+  var lastNonEmptyHeaderIdx = -1;
+  for (var i = 0; i < rawHeaderRow.length; i++) {
+    var cleaned = String(rawHeaderRow[i] || '').replace(/\s+/g, ' ').trim();
+    existing.push(cleaned);
+    if (cleaned) lastNonEmptyHeaderIdx = i;
+  }
+
+  var headerUpdated = migratedKop;
+  var existingSet = {};
+  for (var eIdx = 0; eIdx <= lastNonEmptyHeaderIdx; eIdx++) {
+    if (existing[eIdx]) {
+      existingSet[existing[eIdx]] = true;
+      existingSet[existing[eIdx].toUpperCase()] = true;
+    }
+  }
+
+  // Rapikan ejaan/kapitalisasi header & konversi alias keterangan grup lama
+  var groupAliases = {
+    'KETERANGAN DARI GRUP': true,
+    'KETERANGAN GRUP': true,
+    'KETERANGAN GRUP WA': true,
+    'PENJELASAN GRUP': true,
+    'PENJELASAN GRUP WA': true,
+  };
+
+  for (var u = 0; u <= lastNonEmptyHeaderIdx; u++) {
+    var cur = existing[u];
+    if (!cur) continue;
+    var curUpper = cur.toUpperCase();
+    if (canonicalByUpper[curUpper] && cur !== canonicalByUpper[curUpper]) {
+      existing[u] = canonicalByUpper[curUpper];
+      sheet.getRange(headerRow, u + 1).setValue(existing[u]);
+      headerUpdated = true;
+    } else if (
+      (groupAliases[curUpper] || (curUpper === 'KETERANGAN' && (u >= 59 || isColumnEmptyBelowHeader(sheet, u + 1, headerRow)))) &&
+      !existingSet['PENJELASAN DARI GRUP']
+    ) {
+      existing[u] = 'PENJELASAN DARI GRUP';
+      existingSet['PENJELASAN DARI GRUP'] = true;
+      sheet.getRange(headerRow, u + 1).setValue('PENJELASAN DARI GRUP');
+      headerUpdated = true;
+    }
+  }
+
+  // Bangun ulang set berdasarkan header yang sudah dirapikan
+  existingSet = {};
+  var trimmedExisting = existing.slice(0, lastNonEmptyHeaderIdx + 1);
+  for (var s = 0; s < trimmedExisting.length; s++) {
+    if (trimmedExisting[s]) existingSet[trimmedExisting[s]] = true;
+  }
+
+  var toAppend = [];
+  for (var j = 0; j < needed.length; j++) {
+    if (!existingSet[needed[j]]) {
+      toAppend.push(needed[j]);
+      existingSet[needed[j]] = true;
+    }
+  }
+
+  if (toAppend.length > 0) {
+    var startCol = lastNonEmptyHeaderIdx + 2;
+    sheet.getRange(headerRow, startCol, 1, toAppend.length).setValues([toAppend]);
+    trimmedExisting = trimmedExisting.concat(toAppend);
+    headerUpdated = true;
+  }
+
+  // Pastikan Kop Yayasan pada Baris 1 selalu tampil jika belum ada
+  var r1Val = String(sheet.getRange(1, 1).getValue() || '').toUpperCase();
+  if (r1Val.indexOf('NAWASENA') === -1) {
+    headerUpdated = true;
+  }
+
+  if (headerUpdated) {
+    formatClientSheetAppearance(sheet, trimmedExisting, headerRow);
+    SpreadsheetApp.flush();
+  }
+  return trimmedExisting;
+}
+
+/**
+ * Pewarnaan lengkap, Kop Yayasan Nawasena Arsa Indonesia, tooltip keterangan, lebar kolom,
+ * badge status/TAT/YA-TIDAK, & conditional formatting pada tab 'Data Klien'.
+ */
+function formatClientSheetAppearance(sheet, headers, explicitHeaderRow) {
+  if (!sheet || !headers || headers.length === 0) return;
+
+  var headerRow = explicitHeaderRow || findClientHeaderRow(sheet) || CLIENT_HEADER_ROW;
+  var dataStartRow = headerRow + 1;
+
+  try {
+    sheet.setTabColor('#059669');
+  } catch (e) {}
+
+  if (headerRow >= 3) {
+    var nowStr = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'dd MMM yyyy HH:mm');
+    renderSheetKop(
+      sheet,
+      headers.length,
+      'YAYASAN REHABILITASI NAWASENA ARSA INDONESIA — DATA KLIEN REHABILITASI',
+      'Rekapitulasi Resmi Registrasi, Konseling, Identitas, Alamat, Riwayat, Kepulangan & Dokumen Klien   |   Diperbarui: ' + nowStr,
+      '#065f46',
+      '#d1fae5',
+      '#064e3b',
+      '#f59e0b'
+    );
+  }
+
+  sheet.setFrozenRows(headerRow);
+  sheet.setRowHeight(headerRow, 48);
+
+  var headerMeta = {
+    'TANGGAL KEDATANGAN': {
+      bg: '#047857',
+      colBg: '#d1fae5',
+      colBgAlt: '#ecfdf5',
+      width: 145,
+      align: 'center',
+      note: 'Tanggal klien datang / mulai masuk rehabilitasi.',
+    },
+    'TANGGAL': {
+      bg: '#047857',
+      colBg: '#d1fae5',
+      colBgAlt: '#ecfdf5',
+      width: 120,
+      align: 'center',
+      note: 'Tanggal kedatangan (alias bawaan).',
+    },
+    'TANGGAL KEPULANGAN': {
+      bg: '#1d4ed8',
+      colBg: '#dbeafe',
+      colBgAlt: '#eff6ff',
+      width: 150,
+      align: 'center',
+      note: 'Tanggal klien benar-benar pulang. Dapat dibatalkan via tombol Batalkan Kepulangan di aplikasi bila salah pencet.',
+    },
+    'STATUS KEPULANGAN': {
+      bg: '#1d4ed8',
+      colBg: '#eff6ff',
+      colBgAlt: '#e0e7ff',
+      width: 155,
+      align: 'center',
+      note: 'Status kepulangan klien (DIPULANGKAN atau kosong jika masih aktif dirawat).',
+    },
+    '23 HARI': {
+      bg: '#d97706',
+      colBg: '#fef3c7',
+      colBgAlt: '#fffbeb',
+      width: 105,
+      align: 'center',
+      note: 'Indikator pulang cepat (< 23 hari). Terisi otomatis "X/23" jika < 23 hari, kosong jika >= 23 hari.',
+    },
+    'LAMA PERAWATAN': {
+      bg: '#0891b2',
+      colBg: '#cffafe',
+      colBgAlt: '#ecfeff',
+      width: 145,
+      align: 'center',
+      note: 'Jumlah Hari Efektif perawatan (selisih Tanggal Kepulangan - Tanggal Kedatangan).',
+    },
+    'JML PULANG': {
+      bg: '#0891b2',
+      colBg: '#cffafe',
+      colBgAlt: '#ecfeff',
+      width: 120,
+      align: 'center',
+      note: 'Jumlah Hari Efektif kepulangan (sinkron otomatis dengan Lama Perawatan).',
+    },
+    'TANGGAL SEHARUSNYA PULANG': {
+      bg: '#7c3aed',
+      colBg: '#ede9fe',
+      colBgAlt: '#f5f3ff',
+      width: 175,
+      align: 'center',
+      note: 'Tanggal Rekomendasi Pulang yang ditetapkan Master Admin.',
+    },
+    'JUMLAH HARI SEHARUSNYA': {
+      bg: '#7c3aed',
+      colBg: '#ede9fe',
+      colBgAlt: '#f5f3ff',
+      width: 165,
+      align: 'center',
+      note: 'Jumlah Hari Rekomendasi (dihitung otomatis dari Tanggal Kedatangan s.d. Tanggal Rekomendasi Pulang).',
+    },
+  };
+
+  var customWidths = {
+    'NO': 60,
+    'NO.': 60,
+    'NO. 2': 65,
+    'NO REKAM MEDIS': 155,
+    'TAT / TAT MEDIS': 125,
+    'JENIS PERAWATAN': 130,
+    'BULAN': 105,
+    'SUMBER PASIEN': 150,
+    'SUMBER BIAYA': 125,
+    'NAMA LENGKAP': 210,
+    'NAMA SEMENTARA': 175,
+    'PENJELASAN DARI GRUP': 250,
+    'NAMA KONSELOR': 155,
+    'ASST. KONSELOR': 150,
+    'PJ PENJEMPUTAN': 155,
+    'KONEKSI DENGAN PJ': 140,
+    'ALAMAT RUMAH': 260,
+    'FOTO KEDATANGAN': 190,
+    'FOTO KONSELING': 190,
+    'FOTO KEPULANGAN': 190,
+    'FOTO KTP / SIM / PASPOR': 190,
+    'FOTO KK': 190,
+  };
+
+  var regEmeraldCols = {
+    'NO': true, 'NO.': true, 'NO. 2': true, 'NO REKAM MEDIS': true, 'NOMOR REKOM': true,
+    'BULAN': true, 'SUMBER PASIEN': true, 'SUMBER BIAYA': true,
+    'NAMA SEMENTARA': true, 'PENJELASAN DARI GRUP': true,
+  };
+
+  var identityBlueCols = {
+    'NAMA LENGKAP': true, 'NIK': true, 'NAMA IBU': true, 'NAMA AYAH': true,
+    'TEMPAT LAHIR': true, 'TANGGAL LAHIR': true, 'UMUR': true, 'STATUS MENIKAH': true,
+    'PENDIDIKAN TERAKHIR': true, 'PEKERJAAN': true, 'GOL. DARAH': true, 'AGAMA': true,
+    'SUKU': true, 'NO TELEPON/ HP': true, 'NAMA KELUARGA (BS DIHUB)': true,
+    'TAT / TAT MEDIS': true, 'JENIS PERAWATAN': true,
+  };
+
+  var addressIndigoCols = {
+    'ALAMAT RUMAH': true, 'JL/DESA - RT/RW': true, 'DESA/KELURAHAN': true,
+    'KECAMATAN': true, 'KABUPATEN': true, 'PROVINSI': true,
+  };
+
+  var counselorTealCols = {
+    'PJ PENJEMPUTAN': true, 'NAMA KONSELOR': true, 'ASST. KONSELOR': true, 'KONEKSI DENGAN PJ': true,
+  };
+
+  var docPhotoCols = {
+    'FOTO KEDATANGAN': true, 'FOTO KONSELING': true, 'FOTO KEPULANGAN': true, 'FOTO': true,
+    'FOTO KTP / SIM / PASPOR': true, 'FOTO KK': true,
+  };
+
+  var substancePurpleCols = {
+    'USIA PERTAMA KALI MENGGUNAKAN': true,
+    'RIWAYAT KESEHATAN PENYAKIT': true,
+    'SABU': true, 'GANJA': true, 'EXTASI': true, 'BENZO': true, 'TRAMADOL': true, 'TRIKHEX': true,
+    'SHABU': true, 'EKSTASI': true, 'HEROIN': true, 'KOKAIN': true, 'LAIN-LAIN': true,
+    'KETERANGAN ZAT LAIN-LAIN': true,
+  };
+
+  var rehabOrchidCols = {
+    'RAWAT INAP': true, 'TEMPAT REHABILITASI (INAP)': true,
+    'RAWAT JALAN': true, 'TEMPAT REHABILITASI (JALAN)': true,
+    'BARU': true, 'RAWAT ULANG': true,
+    'LAMA PERAWATAN SEBELUMNYA': true, 'KETERANGAN PERAWATAN': true,
+    'NAMA TEMPAT PERAWATAN SEBELUMNYA': true,
+  };
+
+  var yesNoHighlightCols = {
+    'SABU': true, 'GANJA': true, 'EXTASI': true, 'BENZO': true, 'TRAMADOL': true, 'TRIKHEX': true,
+    'RAWAT INAP': true, 'RAWAT JALAN': true, 'BARU': true, 'RAWAT ULANG': true,
+  };
+
+  var headerBgs = [];
+  var headerFontColors = [];
+  var headerNotes = [];
+  var colAligns = [];
+
+  for (var c = 0; c < headers.length; c++) {
+    var h = headers[c];
+    var meta = headerMeta[h];
+    var bg = '#059669';
+    if (meta) {
+      bg = meta.bg;
+    } else if (h === 'NAMA SEMENTARA' || h === 'PENJELASAN DARI GRUP') {
+      bg = '#0f766e';
+    } else if (regEmeraldCols[h]) {
+      bg = '#059669';
+    } else if (counselorTealCols[h]) {
+      bg = '#0d9488';
+    } else if (identityBlueCols[h]) {
+      bg = '#0284c7';
+    } else if (addressIndigoCols[h]) {
+      bg = '#4f46e5';
+    } else if (docPhotoCols[h]) {
+      bg = '#be185d';
+    } else if (substancePurpleCols[h]) {
+      bg = '#7e22ce';
+    } else if (rehabOrchidCols[h]) {
+      bg = '#9333ea';
+    }
+    headerBgs.push(bg);
+    headerFontColors.push('#ffffff');
+    headerNotes.push(meta ? meta.note : '');
+    colAligns.push(
+      meta && meta.align
+        ? meta.align
+        : (h === 'NO' || h === 'NO.' || h === 'NO. 2' || h === 'NO REKAM MEDIS' || h === 'BULAN' || h === 'UMUR' || yesNoHighlightCols[h] || h === 'TAT / TAT MEDIS' || h === 'JENIS PERAWATAN'
+            ? 'center'
+            : 'left')
+    );
+
+    if (customWidths[h] || (meta && meta.width)) {
+      sheet.setColumnWidth(c + 1, (meta && meta.width) || customWidths[h]);
+    }
+  }
+
+  var headerRange = sheet.getRange(headerRow, 1, 1, headers.length);
+  headerRange.setBackgrounds([headerBgs]);
+  headerRange.setFontColors([headerFontColors]);
+  headerRange.setFontWeight('bold');
+  headerRange.setFontSize(10);
+  headerRange.setHorizontalAlignment('center');
+  headerRange.setVerticalAlignment('middle');
+  headerRange.setWrap(true);
+  headerRange.setNotes([headerNotes]);
+  headerRange.setBorder(true, true, false, true, true, true, '#0f172a', SpreadsheetApp.BorderStyle.SOLID);
+  headerRange.setBorder(null, null, true, null, null, null, '#0f172a', SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
+
+  var lastRow = sheet.getLastRow();
+  if (lastRow >= dataStartRow) {
+    var numRows = lastRow - headerRow;
+    var map = getHeaderMap(headers);
+    var values = sheet.getRange(dataStartRow, 1, numRows, headers.length).getValues();
+    var rowBgs = [];
+    var rowFontColors = [];
+    var rowWeights = [];
+    var rowAligns = [];
+
+    for (var r = 0; r < numRows; r++) {
+      var isEven = r % 2 === 0;
+      var bgRow = [];
+      var fcRow = [];
+      var fwRow = [];
+      for (var c2 = 0; c2 < headers.length; c2++) {
+        var colKey = headers[c2];
+        var cellMeta = headerMeta[colKey];
+        var cellBg = isEven ? '#ffffff' : '#f8fafc';
+        if (cellMeta) {
+          cellBg = isEven ? cellMeta.colBg : cellMeta.colBgAlt;
+        } else if (regEmeraldCols[colKey]) {
+          cellBg = isEven ? '#f0fdf4' : '#ecfdf5';
+        } else if (counselorTealCols[colKey]) {
+          cellBg = isEven ? '#f0fdfa' : '#ccfbf1';
+        } else if (identityBlueCols[colKey]) {
+          cellBg = isEven ? '#f0f9ff' : '#e0f2fe';
+        } else if (addressIndigoCols[colKey]) {
+          cellBg = isEven ? '#eef2ff' : '#e0e7ff';
+        } else if (docPhotoCols[colKey]) {
+          cellBg = isEven ? '#fdf2f8' : '#fce7f3';
+        } else if (substancePurpleCols[colKey] || rehabOrchidCols[colKey]) {
+          cellBg = isEven ? '#faf5ff' : '#f3e8ff';
+        }
+
+        var cellFc = '#0f172a';
+        var cellFw = (colKey === 'NAMA LENGKAP' || colKey === 'NO REKAM MEDIS') ? 'bold' : 'normal';
+        var rawVal = String(values[r][c2] === null || values[r][c2] === undefined ? '' : values[r][c2]).trim();
+        var rawUpper = rawVal.toUpperCase();
+
+        if (colKey === '23 HARI' && rawVal.indexOf('/23') !== -1) {
+          cellBg = '#fecaca';
+          cellFc = '#991b1b';
+          cellFw = 'bold';
+        } else if (colKey === 'STATUS KEPULANGAN' && rawUpper === 'DIPULANGKAN') {
+          cellBg = '#bbf7d0';
+          cellFc = '#166534';
+          cellFw = 'bold';
+        } else if ((colKey === 'LAMA PERAWATAN' || colKey === 'JML PULANG') && rawVal) {
+          cellFc = '#155e75';
+          cellFw = 'bold';
+        } else if ((colKey === 'TANGGAL SEHARUSNYA PULANG' || colKey === 'JUMLAH HARI SEHARUSNYA') && rawVal) {
+          cellFc = '#5b21b6';
+          cellFw = colKey === 'JUMLAH HARI SEHARUSNYA' ? 'bold' : 'normal';
+        } else if (colKey === 'TANGGAL KEDATANGAN' && rawVal) {
+          cellFc = '#065f46';
+          cellFw = 'bold';
+        } else if (colKey === 'TANGGAL KEPULANGAN' && rawVal) {
+          cellFc = '#1e40af';
+          cellFw = 'bold';
+        } else if (colKey === 'TAT / TAT MEDIS' && rawUpper) {
+          if (rawUpper === 'TAT') {
+            cellBg = '#fef3c7';
+            cellFc = '#92400e';
+            cellFw = 'bold';
+          } else if (rawUpper === 'TAT MEDIS') {
+            cellBg = '#ede9fe';
+            cellFc = '#5b21b6';
+            cellFw = 'bold';
+          } else if (rawUpper === 'MEDIS') {
+            cellBg = '#dbeafe';
+            cellFc = '#1e40af';
+            cellFw = 'bold';
+          }
+        } else if (colKey === 'JENIS PERAWATAN' && rawUpper) {
+          if (rawUpper.indexOf('INAP') !== -1) {
+            cellBg = '#dbeafe';
+            cellFc = '#1e40af';
+            cellFw = 'bold';
+          } else if (rawUpper.indexOf('JALAN') !== -1) {
+            cellBg = '#fef3c7';
+            cellFc = '#92400e';
+            cellFw = 'bold';
+          }
+        } else if (yesNoHighlightCols[colKey] && rawUpper) {
+          if (rawUpper === 'YA' || rawUpper === 'YES' || rawUpper === 'TRUE') {
+            cellBg = '#dcfce7';
+            cellFc = '#166534';
+            cellFw = 'bold';
+          } else if (rawUpper === 'TIDAK' || rawUpper === 'NO') {
+            cellFc = '#94a3b8';
+          }
+        } else if (docPhotoCols[colKey] && rawVal.indexOf('http') === 0) {
+          cellFc = '#9d174d';
+          cellFw = 'bold';
+        } else if (colKey === 'NAMA LENGKAP' && rawVal) {
+          cellFc = '#0c4a6e';
+        }
+
+        bgRow.push(cellBg);
+        fcRow.push(cellFc);
+        fwRow.push(cellFw);
+      }
+      rowBgs.push(bgRow);
+      rowFontColors.push(fcRow);
+      rowWeights.push(fwRow);
+      rowAligns.push(colAligns);
+    }
+
+    var bodyRange = sheet.getRange(dataStartRow, 1, numRows, headers.length);
+    bodyRange.setBackgrounds(rowBgs);
+    bodyRange.setFontColors(rowFontColors);
+    bodyRange.setFontWeights(rowWeights);
+    bodyRange.setHorizontalAlignments(rowAligns);
+    bodyRange.setVerticalAlignment('middle');
+    bodyRange.setFontSize(10);
+    bodyRange.setBorder(true, true, true, true, true, true, '#cbd5e1', SpreadsheetApp.BorderStyle.SOLID);
+    sheet.setRowHeights(dataStartRow, numRows, 28);
+
+    // Format tampilan tanggal rapi tanpa mengubah nilai Date
+    var dateCols = ['TANGGAL KEDATANGAN', 'TANGGAL', 'TANGGAL KEPULANGAN', 'TANGGAL SEHARUSNYA PULANG'];
+    for (var dc = 0; dc < dateCols.length; dc++) {
+      if (map[dateCols[dc]] !== undefined) {
+        sheet.getRange(dataStartRow, map[dateCols[dc]] + 1, numRows, 1).setNumberFormat('dd mmm yyyy');
+      }
+    }
+
+    // Conditional formatting otomatis bila diedit langsung dari Google Sheets
+    try {
+      var rules = [];
+      if (map['23 HARI'] !== undefined) {
+        var r23 = sheet.getRange(dataStartRow, map['23 HARI'] + 1, Math.max(numRows + 150, 250), 1);
+        rules.push(
+          SpreadsheetApp.newConditionalFormatRule()
+            .whenTextContains('/23')
+            .setBackground('#fecaca')
+            .setFontColor('#991b1b')
+            .setBold(true)
+            .setRanges([r23])
+            .build()
+        );
+      }
+      if (map['STATUS KEPULANGAN'] !== undefined) {
+        var rStat = sheet.getRange(dataStartRow, map['STATUS KEPULANGAN'] + 1, Math.max(numRows + 150, 250), 1);
+        rules.push(
+          SpreadsheetApp.newConditionalFormatRule()
+            .whenTextEqualTo('DIPULANGKAN')
+            .setBackground('#bbf7d0')
+            .setFontColor('#166534')
+            .setBold(true)
+            .setRanges([rStat])
+            .build()
+        );
+      }
+      sheet.setConditionalFormatRules(rules);
+    } catch (errCf) {}
+  }
+}
+
+function parseYmdToDate(ymd) {
+  if (!ymd || !/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return null;
+  var p = ymd.split('-');
+  return new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]));
+}
+
+function parseDaysNumber(val) {
+  if (typeof val === 'number' && !isNaN(val)) return val;
+  var m = String(val || '').match(/-?\d+/);
+  return m ? Number(m[0]) : null;
+}
+
+/**
+ * Membuat & memperbarui tab khusus 'Ringkasan Durasi & Pulang'
+ * Menampilkan KPI + 2 Diagram (Kedatangan vs Kepulangan per Bulan + Status 23 Hari)
+ * + tabel ringkas side-by-side untuk Tanggal Kedatangan, Kepulangan, 23 Hari,
+ * Tanggal Rekomendasi Pulang, Jumlah Hari Efektif, dan Jumlah Hari Rekomendasi.
+ */
+function refreshDurationSummarySheet() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var clientSheet = getClientsSheet();
+  var headers = ensureClientHeaders(clientSheet);
+  var headerRow = findClientHeaderRow(clientSheet) || CLIENT_HEADER_ROW;
+  var dataStartRow = headerRow + 1;
+  var map = getHeaderMap(headers);
+  var lastRow = clientSheet.getLastRow();
+  var values = lastRow >= dataStartRow
+    ? clientSheet.getRange(dataStartRow, 1, lastRow - headerRow, headers.length).getValues()
+    : [];
+
+  var sumSheet = findSheetByNameInsensitive(ss, SHEET_SUMMARY);
+  if (!sumSheet) {
+    sumSheet = ss.insertSheet(SHEET_SUMMARY);
+  }
+  try {
+    sumSheet.setTabColor('#6d28d9');
+  } catch (e) {}
+
+  // Hapus diagram lama agar tidak menumpuk saat refresh
+  var existingCharts = sumSheet.getCharts();
+  for (var ec = 0; ec < existingCharts.length; ec++) {
+    sumSheet.removeChart(existingCharts[ec]);
+  }
+
+  sumSheet.clear();
+  sumSheet.setFrozenRows(5);
+
+  var todayYmd = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  var totalKlien = 0;
+  var aktifDirawat = 0;
+  var sudahDipulangkan = 0;
+  var pulangKurang23 = 0;
+  var lewatRekomendasi = 0;
+
+  var shortMonths = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+  var monthlyDatang = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+  var monthlyPulang = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+  var monthlyUnder23 = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
+  var summaryRows = [];
+  var rowBgs = [];
+  var rowFcs = [];
+  var rowFws = [];
+  var rowAligns = [];
+
+  var colAlignTemplate = [
+    'center', 'center', 'left', 'left', 'left',
+    'center', 'center', 'center', 'center', 'center', 'center', 'left'
+  ];
+
+  for (var i = 0; i < values.length; i++) {
+    var row = values[i];
+    var namaLengkap = map['NAMA LENGKAP'] !== undefined ? String(row[map['NAMA LENGKAP']] || '').trim() : '';
+    var namaSementara = map['NAMA SEMENTARA'] !== undefined ? String(row[map['NAMA SEMENTARA']] || '').trim() : '';
+    var noRm = map['NO REKAM MEDIS'] !== undefined ? String(row[map['NO REKAM MEDIS']] || '').trim() : '';
+    var tglMasukYmd = formatDateYmd(
+      (map['TANGGAL KEDATANGAN'] !== undefined ? row[map['TANGGAL KEDATANGAN']] : '') ||
+      (map['TANGGAL'] !== undefined ? row[map['TANGGAL']] : '')
+    );
+
+    if (!namaLengkap && !namaSementara && !noRm && !tglMasukYmd) continue;
+    totalKlien++;
+
+    var noVal = map['NO'] !== undefined && String(row[map['NO']] || '').trim()
+      ? String(row[map['NO']]).trim()
+      : String(totalKlien);
+    var konselor = map['NAMA KONSELOR'] !== undefined ? String(row[map['NAMA KONSELOR']] || '').trim() : '';
+    var tglRekomYmd = map['TANGGAL SEHARUSNYA PULANG'] !== undefined
+      ? formatDateYmd(row[map['TANGGAL SEHARUSNYA PULANG']])
+      : '';
+    var tglPulangYmd = map['TANGGAL KEPULANGAN'] !== undefined
+      ? formatDateYmd(row[map['TANGGAL KEPULANGAN']])
+      : '';
+    var statusPulang = map['STATUS KEPULANGAN'] !== undefined
+      ? String(row[map['STATUS KEPULANGAN']] || '').trim().toUpperCase()
+      : '';
+    if (!statusPulang && tglPulangYmd) statusPulang = 'DIPULANGKAN';
+
+    var isDischarged = statusPulang === 'DIPULANGKAN' || Boolean(tglPulangYmd);
+    if (isDischarged) {
+      sudahDipulangkan++;
+    } else {
+      aktifDirawat++;
+    }
+
+    // Hitung Kedatangan per bulan (Jan - Des)
+    if (tglMasukYmd && /^\d{4}-\d{2}/.test(tglMasukYmd)) {
+      var mInIdx = Number(tglMasukYmd.slice(5, 7)) - 1;
+      if (mInIdx >= 0 && mInIdx < 12) monthlyDatang[mInIdx]++;
+    } else if (map['BULAN'] !== undefined) {
+      var bLower = String(row[map['BULAN']] || '').trim().toLowerCase();
+      for (var bn = 0; bn < BULAN_NAMES.length; bn++) {
+        if (BULAN_NAMES[bn].toLowerCase() === bLower) {
+          monthlyDatang[bn]++;
+          break;
+        }
+      }
+    }
+
+    // Jumlah Hari Rekomendasi
+    var rekomDays = tglMasukYmd && tglRekomYmd ? calcDaysBetweenYmd(tglMasukYmd, tglRekomYmd) : null;
+    if (rekomDays === null && map['JUMLAH HARI SEHARUSNYA'] !== undefined) {
+      rekomDays = parseDaysNumber(row[map['JUMLAH HARI SEHARUSNYA']]);
+    }
+    var jmlRekomStr = rekomDays !== null ? (rekomDays + ' Hari') : '-';
+
+    // Jumlah Hari Efektif
+    var efektifDays = null;
+    var jmlEfektifStr = '-';
+    if (tglMasukYmd && tglPulangYmd) {
+      efektifDays = calcDaysBetweenYmd(tglMasukYmd, tglPulangYmd);
+      if (efektifDays !== null) {
+        jmlEfektifStr = efektifDays + ' Hari';
+      }
+    } else if (map['LAMA PERAWATAN'] !== undefined && String(row[map['LAMA PERAWATAN']] || '').trim()) {
+      efektifDays = parseDaysNumber(row[map['LAMA PERAWATAN']]);
+      jmlEfektifStr = String(row[map['LAMA PERAWATAN']]).trim();
+    } else if (tglMasukYmd && !isDischarged) {
+      var runningDays = calcDaysBetweenYmd(tglMasukYmd, todayYmd);
+      if (runningDays !== null) {
+        jmlEfektifStr = runningDays + ' Hari (berjalan)';
+      }
+    }
+
+    // 23 HARI
+    var col23Val = map['23 HARI'] !== undefined ? String(row[map['23 HARI']] || '').trim() : '';
+    if (!col23Val && tglMasukYmd && tglPulangYmd) {
+      col23Val = calc23HariString(tglMasukYmd, tglPulangYmd);
+    }
+    var isUnder23 = col23Val.indexOf('/23') !== -1 || (isDischarged && efektifDays !== null && efektifDays < 23);
+    if (isUnder23) {
+      pulangKurang23++;
+      if (!col23Val && efektifDays !== null) col23Val = efektifDays + '/23';
+    }
+    var display23 = isUnder23
+      ? col23Val
+      : (isDischarged && efektifDays !== null && efektifDays >= 23 ? 'Aman (>= 23 Hr)' : '-');
+
+    // Hitung Kepulangan & Pulang < 23 Hari per bulan
+    if (tglPulangYmd && /^\d{4}-\d{2}/.test(tglPulangYmd)) {
+      var mOutIdx = Number(tglPulangYmd.slice(5, 7)) - 1;
+      if (mOutIdx >= 0 && mOutIdx < 12) {
+        monthlyPulang[mOutIdx]++;
+        if (isUnder23) monthlyUnder23[mOutIdx]++;
+      }
+    }
+
+    // Status & Selisih terhadap Rekomendasi
+    var statusLabel = isDischarged ? 'DIPULANGKAN' : 'AKTIF DIRAWAT';
+    var isOverdue = false;
+    if (isDischarged) {
+      if (rekomDays !== null && efektifDays !== null) {
+        var diffDischarged = efektifDays - rekomDays;
+        if (diffDischarged === 0) {
+          statusLabel = 'DIPULANGKAN · Tepat Rekomendasi';
+        } else if (diffDischarged < 0) {
+          statusLabel = 'DIPULANGKAN · Lebih Cepat ' + Math.abs(diffDischarged) + ' Hari';
+        } else {
+          statusLabel = 'DIPULANGKAN · Lewat ' + diffDischarged + ' Hari';
+        }
+      }
+    } else if (tglRekomYmd) {
+      if (todayYmd > tglRekomYmd) {
+        var lateDays = calcDaysBetweenYmd(tglRekomYmd, todayYmd);
+        statusLabel = 'AKTIF · Lewat Rekomendasi ' + (lateDays !== null ? lateDays + ' Hari' : '');
+        isOverdue = true;
+        lewatRekomendasi++;
+      } else {
+        var remDays = calcDaysBetweenYmd(todayYmd, tglRekomYmd);
+        statusLabel = 'AKTIF · Sisa ' + (remDays !== null ? remDays + ' Hari' : '0 Hari');
+      }
+    }
+
+    var dMasuk = parseYmdToDate(tglMasukYmd);
+    var dRekom = parseYmdToDate(tglRekomYmd);
+    var dPulang = parseYmdToDate(tglPulangYmd);
+
+    summaryRows.push([
+      noVal,
+      noRm || '-',
+      namaSementara || '-',
+      namaLengkap || namaSementara || '-',
+      konselor || '-',
+      dMasuk || (tglMasukYmd || '-'),
+      dRekom || (tglRekomYmd || '-'),
+      jmlRekomStr,
+      dPulang || (tglPulangYmd || '-'),
+      jmlEfektifStr,
+      display23,
+      statusLabel,
+    ]);
+
+    var zebra = (summaryRows.length - 1) % 2 === 0 ? '#ffffff' : '#f8fafc';
+    var rBg = [
+      zebra, zebra, zebra, zebra, zebra,
+      '#d1fae5',
+      '#ede9fe',
+      '#f5f3ff',
+      '#dbeafe',
+      '#cffafe',
+      isUnder23 ? '#fecaca' : (isDischarged ? '#bbf7d0' : zebra),
+      isUnder23
+        ? '#fecaca'
+        : (isOverdue ? '#fef3c7' : (isDischarged ? '#bbf7d0' : '#e0f2fe')),
+    ];
+    var rFc = [
+      '#334155', '#0f172a', '#475569', '#0f172a', '#334155',
+      '#065f46',
+      '#5b21b6',
+      '#5b21b6',
+      '#1e40af',
+      '#155e75',
+      isUnder23 ? '#991b1b' : (isDischarged ? '#166534' : '#64748b'),
+      isUnder23
+        ? '#991b1b'
+        : (isOverdue ? '#92400e' : (isDischarged ? '#166534' : '#0369a1')),
+    ];
+    var rFw = [
+      'normal', 'bold', 'normal', 'bold', 'normal',
+      'bold',
+      'normal',
+      'bold',
+      'bold',
+      'bold',
+      isUnder23 ? 'bold' : 'normal',
+      'bold',
+    ];
+    rowBgs.push(rBg);
+    rowFcs.push(rFc);
+    rowFws.push(rFw);
+    rowAligns.push(colAlignTemplate);
+  }
+
+  var nowFormatted = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'dd MMM yyyy HH:mm');
+  renderSheetKop(
+    sumSheet,
+    12,
+    'YAYASAN REHABILITASI NAWASENA ARSA INDONESIA — RINGKASAN DURASI, KEPULANGAN & DIAGRAM',
+    'Diperbarui: ' + nowFormatted +
+      '   |   Legenda:  [Hijau] Sudah Dipulangkan   •   [Merah] Pulang < 23 Hari (X/23)   •   [Ungu] Jadwal & Hari Rekomendasi   •   [Kuning] Lewat Tgl Rekomendasi',
+    '#4c1d95',
+    '#ede9fe',
+    '#4c1d95',
+    '#f59e0b'
+  );
+
+  // Row 3-4: 5 Kartu KPI Ringkas
+  var kpis = [
+    { startCol: 1, span: 2, label: 'TOTAL KLIEN', val: totalKlien, bg: '#ecfdf5', border: '#10b981', fc: '#065f46' },
+    { startCol: 3, span: 2, label: 'AKTIF DIRAWAT', val: aktifDirawat, bg: '#eff6ff', border: '#3b82f6', fc: '#1e40af' },
+    { startCol: 5, span: 2, label: 'SUDAH DIPULANGKAN', val: sudahDipulangkan, bg: '#dcfce7', border: '#22c55e', fc: '#166534' },
+    { startCol: 7, span: 3, label: 'PULANG < 23 HARI (PERLU PERHATIAN)', val: pulangKurang23, bg: '#fee2e2', border: '#ef4444', fc: '#991b1b' },
+    { startCol: 10, span: 3, label: 'AKTIF LEWAT TGL REKOMENDASI', val: lewatRekomendasi, bg: '#fef3c7', border: '#f59e0b', fc: '#92400e' },
+  ];
+  sumSheet.setRowHeight(3, 22);
+  sumSheet.setRowHeight(4, 32);
+  sumSheet.setRowHeight(5, 10);
+
+  for (var k = 0; k < kpis.length; k++) {
+    var kp = kpis[k];
+    var lblRange = sumSheet.getRange(3, kp.startCol, 1, kp.span);
+    lblRange.merge();
+    lblRange.setValue(kp.label);
+    lblRange.setBackground(kp.bg);
+    lblRange.setFontColor(kp.fc);
+    lblRange.setFontWeight('bold');
+    lblRange.setFontSize(9);
+    lblRange.setHorizontalAlignment('center');
+    lblRange.setVerticalAlignment('middle');
+
+    var valRange = sumSheet.getRange(4, kp.startCol, 1, kp.span);
+    valRange.merge();
+    valRange.setValue(kp.val + ' Klien');
+    valRange.setBackground(kp.bg);
+    valRange.setFontColor(kp.fc);
+    valRange.setFontWeight('bold');
+    valRange.setFontSize(14);
+    valRange.setHorizontalAlignment('center');
+    valRange.setVerticalAlignment('middle');
+
+    var cardBox = sumSheet.getRange(3, kp.startCol, 2, kp.span);
+    cardBox.setBorder(true, true, true, true, false, false, kp.border, SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
+  }
+
+  // Area Grafik (Baris 6 s.d. 22) + Tabel Sumber Grafik di Kolom N:Q
+  sumSheet.setColumnWidth(13, 24);
+  var monthlyChartTable = [['BULAN', 'KEDATANGAN', 'KEPULANGAN', 'PULANG < 23 HR']];
+  for (var mIdx = 0; mIdx < 12; mIdx++) {
+    monthlyChartTable.push([
+      shortMonths[mIdx],
+      monthlyDatang[mIdx],
+      monthlyPulang[mIdx],
+      monthlyUnder23[mIdx],
+    ]);
+  }
+  var mTableHdr = sumSheet.getRange(6, 14, 1, 4);
+  mTableHdr.setValues([monthlyChartTable[0]]);
+  mTableHdr.setBackground('#0f766e');
+  mTableHdr.setFontColor('#ffffff');
+  mTableHdr.setFontWeight('bold');
+  mTableHdr.setFontSize(9);
+  mTableHdr.setHorizontalAlignment('center');
+
+  var mTableBody = sumSheet.getRange(7, 14, 12, 4);
+  mTableBody.setValues(monthlyChartTable.slice(1));
+  mTableBody.setFontSize(9);
+  mTableBody.setHorizontalAlignment('center');
+  mTableBody.setBorder(true, true, true, true, true, true, '#cbd5e1', SpreadsheetApp.BorderStyle.SOLID);
+
+  var pulangNormalCount = Math.max(0, sudahDipulangkan - pulangKurang23);
+  var statusChartTable = [
+    ['STATUS KLIEN', 'JUMLAH'],
+    ['Aktif Dirawat', aktifDirawat],
+    ['Pulang >= 23 Hari', pulangNormalCount],
+    ['Pulang < 23 Hari', pulangKurang23],
+  ];
+  var sTableHdr = sumSheet.getRange(20, 14, 1, 2);
+  sTableHdr.setValues([statusChartTable[0]]);
+  sTableHdr.setBackground('#1e293b');
+  sTableHdr.setFontColor('#ffffff');
+  sTableHdr.setFontWeight('bold');
+  sTableHdr.setFontSize(9);
+  sTableHdr.setHorizontalAlignment('center');
+
+  var sTableBody = sumSheet.getRange(21, 14, 3, 2);
+  sTableBody.setValues(statusChartTable.slice(1));
+  sTableBody.setFontSize(9);
+  sTableBody.setHorizontalAlignment('center');
+  sTableBody.setBorder(true, true, true, true, true, true, '#cbd5e1', SpreadsheetApp.BorderStyle.SOLID);
+
+  sumSheet.setColumnWidths(14, 4, 115);
+
+  for (var srRow = 6; srRow <= 22; srRow++) {
+    sumSheet.setRowHeight(srRow, 21);
+  }
+
+  try {
+    var flowChart = sumSheet.newChart()
+      .setChartType(Charts.ChartType.COLUMN)
+      .addRange(sumSheet.getRange('N6:Q18'))
+      .setPosition(6, 1, 6, 4)
+      .setOption('title', 'Diagram Kedatangan vs Kepulangan Klien per Bulan')
+      .setOption('width', 860)
+      .setOption('height', 330)
+      .setOption('legend', { position: 'top' })
+      .setOption('colors', ['#10b981', '#2563eb', '#e11d48'])
+      .setOption('vAxis', { minValue: 0, format: '#' })
+      .setOption('hAxis', { slantedText: false })
+      .build();
+    sumSheet.insertChart(flowChart);
+
+    var statusChart = sumSheet.newChart()
+      .setChartType(Charts.ChartType.PIE)
+      .addRange(sumSheet.getRange('N20:O23'))
+      .setPosition(6, 7, 10, 4)
+      .setOption('title', 'Proporsi Status Kepulangan & 23 Hari')
+      .setOption('width', 680)
+      .setOption('height', 330)
+      .setOption('pieHole', 0.45)
+      .setOption('legend', { position: 'right' })
+      .setOption('colors', ['#f59e0b', '#0284c7', '#e11d48'])
+      .build();
+    sumSheet.insertChart(statusChart);
+  } catch (errChart) {}
+
+  // Row 23: Header Tabel Ringkasan Detail
+  var sumHeaders = [
+    'NO',
+    'NO REKAM MEDIS',
+    'NAMA SEMENTARA (GRUP)',
+    'NAMA LENGKAP (KTP)',
+    'NAMA KONSELOR',
+    'TANGGAL KEDATANGAN',
+    'TANGGAL REKOMENDASI PULANG',
+    'JUMLAH HARI REKOMENDASI',
+    'TANGGAL KEPULANGAN',
+    'JUMLAH HARI EFEKTIF',
+    '23 HARI',
+    'STATUS & KETERANGAN DURASI',
+  ];
+  var sumHeaderBgs = [
+    '#059669', '#059669', '#0f766e', '#0284c7', '#0d9488',
+    '#047857', // Kedatangan
+    '#7c3aed', // Rekomendasi Pulang
+    '#7c3aed', // Jml Hari Rekomendasi
+    '#1d4ed8', // Kepulangan
+    '#0891b2', // Jml Hari Efektif
+    '#d97706', // 23 Hari
+    '#1e293b', // Status
+  ];
+
+  var hdrRowIdx = 23;
+  var hdrRange = sumSheet.getRange(hdrRowIdx, 1, 1, 12);
+  hdrRange.setValues([sumHeaders]);
+  hdrRange.setBackgrounds([sumHeaderBgs]);
+  hdrRange.setFontColor('#ffffff');
+  hdrRange.setFontWeight('bold');
+  hdrRange.setFontSize(10);
+  hdrRange.setHorizontalAlignment('center');
+  hdrRange.setVerticalAlignment('middle');
+  hdrRange.setWrap(true);
+  hdrRange.setBorder(true, true, true, true, true, true, '#0f172a', SpreadsheetApp.BorderStyle.SOLID);
+  sumSheet.setRowHeight(hdrRowIdx, 40);
+
+  if (summaryRows.length > 0) {
+    var dataRange = sumSheet.getRange(hdrRowIdx + 1, 1, summaryRows.length, 12);
+    dataRange.setValues(summaryRows);
+    dataRange.setBackgrounds(rowBgs);
+    dataRange.setFontColors(rowFcs);
+    dataRange.setFontWeights(rowFws);
+    dataRange.setHorizontalAlignments(rowAligns);
+    dataRange.setVerticalAlignment('middle');
+    dataRange.setFontSize(10);
+    dataRange.setBorder(true, true, true, true, true, true, '#cbd5e1', SpreadsheetApp.BorderStyle.SOLID);
+    sumSheet.setRowHeights(hdrRowIdx + 1, summaryRows.length, 28);
+
+    sumSheet.getRange(hdrRowIdx + 1, 6, summaryRows.length, 1).setNumberFormat('dd mmm yyyy');
+    sumSheet.getRange(hdrRowIdx + 1, 7, summaryRows.length, 1).setNumberFormat('dd mmm yyyy');
+    sumSheet.getRange(hdrRowIdx + 1, 9, summaryRows.length, 1).setNumberFormat('dd mmm yyyy');
+  } else {
+    var emptyRange = sumSheet.getRange(hdrRowIdx + 1, 1, 1, 12);
+    emptyRange.merge();
+    emptyRange.setValue('Belum ada data klien pada tab Data Klien.');
+    emptyRange.setHorizontalAlignment('center');
+    emptyRange.setFontColor('#64748b');
+    sumSheet.setRowHeight(hdrRowIdx + 1, 36);
+  }
+
+  var widths = [55, 145, 165, 200, 150, 145, 175, 155, 145, 155, 115, 260];
+  for (var w = 0; w < widths.length; w++) {
+    sumSheet.setColumnWidth(w + 1, widths[w]);
+  }
+  SpreadsheetApp.flush();
+}
+
+/**
+ * Jalankan fungsi ini dari Editor Apps Script atau lewat menu 'Nawasena Admin' di Google Sheets
+ * untuk memperbarui Kop Yayasan, pewarnaan tabel Data Klien, Data Karyawan (beserta isi default bila kosong),
+ * dan tab Ringkasan Durasi & Pulang.
+ */
+function rapikanTampilanSpreadsheet() {
+  var sheet = getClientsSheet();
+  var headers = ensureClientHeaders(sheet);
+  var headerRow = findClientHeaderRow(sheet) || CLIENT_HEADER_ROW;
+  formatClientSheetAppearance(sheet, headers, headerRow);
+  getStaffSheet();
+  refreshDurationSummarySheet();
+  SpreadsheetApp.flush();
+  try {
+    SpreadsheetApp.getActiveSpreadsheet().toast(
+      'Kop Yayasan & tampilan berwarna "' + sheet.getName() + '", "' + SHEET_STAFF + '", serta "' + SHEET_SUMMARY + '" selesai diperbarui.',
+      'Nawasena Admin',
+      5
+    );
+  } catch (e) {}
+  return {
+    sheetName: sheet.getName(),
+    staffSheetName: SHEET_STAFF,
+    summarySheetName: SHEET_SUMMARY,
+    totalHeaders: headers.length,
+    totalStaff: readAllStaff().length,
+  };
+}
+
+function sinkronkanHeaderTabel() {
+  return rapikanTampilanSpreadsheet();
+}
+
+function onOpen() {
+  try {
+    SpreadsheetApp.getUi()
+      .createMenu('Nawasena Admin')
+      .addItem('Perbarui Kop, Header & Percantik Tampilan', 'rapikanTampilanSpreadsheet')
+      .addItem('Perbarui Ringkasan Durasi & Pulang', 'refreshDurationSummarySheet')
+      .addItem('Rapikan No. RM & Nama Foto Drive', 'resequenceClientSheetAndPhotos')
+      .addToUi();
+  } catch (e) {
+    // Abaikan bila UI tidak tersedia
+  }
+}
+
+function getHeaderMap(headers) {
+  var map = {};
+  for (var i = 0; i < headers.length; i++) {
+    var key = String(headers[i] || '').trim();
+    if (key) map[key] = i;
+  }
+  return map;
+}
+
+function staffRowsToMatrix(staffList) {
+  return (staffList || []).map(function (s, idx) {
+    var roles = s.roles || {};
+    return [
+      String(s.id || ('stf-' + (idx + 1))),
+      String(s.name || '').trim(),
+      String(s.password || '123456').trim() || '123456',
+      roles.konselor ? 'YA' : 'TIDAK',
+      roles.pj ? 'YA' : 'TIDAK',
+      roles.asst ? 'YA' : 'TIDAK',
+      roles.masterAdmin ? 'YA' : 'TIDAK',
+      String(s.fotoProfil || '').trim(),
+    ];
+  });
+}
+
+function formatStaffSheetAppearance(sheet, explicitHeaderRow) {
+  if (!sheet) return;
+  var headerRow = explicitHeaderRow || findStaffHeaderRow(sheet) || STAFF_HEADER_ROW;
+  var dataStartRow = headerRow + 1;
+  var lastCol = Math.max(sheet.getLastColumn(), STAFF_HEADERS.length);
+
+  try {
+    sheet.setTabColor('#0284c7');
+  } catch (e) {}
+
+  if (headerRow >= 3) {
+    var nowStr = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'dd MMM yyyy HH:mm');
+    renderSheetKop(
+      sheet,
+      lastCol,
+      'YAYASAN REHABILITASI NAWASENA ARSA INDONESIA — DATA KARYAWAN & STAF',
+      'Daftar Resmi Akun Login, Peran Master Admin, Konselor, PJ Penjemputan, Asisten Konselor & Foto Profil   |   Diperbarui: ' + nowStr,
+      '#0f4c81',
+      '#e0f2fe',
+      '#0c4a6e',
+      '#f59e0b'
+    );
+  }
+
+  sheet.setFrozenRows(headerRow);
+  var headerPalette = ['#0f766e', '#0369a1', '#475569', '#059669', '#0284c7', '#4f46e5', '#7c3aed', '#be185d'];
+  var headerNotes = [
+    'ID unik pegawai di sistem.',
+    'Nama lengkap pegawai / konselor / admin.',
+    'Kata sandi login ke aplikasi.',
+    'Peran sebagai Konselor (YA / TIDAK).',
+    'Peran sebagai PJ Penjemputan (YA / TIDAK).',
+    'Peran sebagai Asisten Konselor (YA / TIDAK).',
+    'Hak akses penuh Master Admin / Super Admin (YA / TIDAK).',
+    'Tautan foto profil pegawai pada folder Drive Karyawan.',
+  ];
+  var bgRow = [];
+  var noteRow = [];
+  for (var c = 0; c < lastCol; c++) {
+    bgRow.push(headerPalette[c] || '#334155');
+    noteRow.push(headerNotes[c] || '');
+  }
+
+  var hRange = sheet.getRange(headerRow, 1, 1, lastCol);
+  hRange.setBackgrounds([bgRow]);
+  hRange.setFontColor('#ffffff');
+  hRange.setFontWeight('bold');
+  hRange.setFontSize(10);
+  hRange.setHorizontalAlignment('center');
+  hRange.setVerticalAlignment('middle');
+  hRange.setWrap(true);
+  hRange.setNotes([noteRow]);
+  hRange.setBorder(true, true, false, true, true, true, '#0f172a', SpreadsheetApp.BorderStyle.SOLID);
+  hRange.setBorder(null, null, true, null, null, null, '#0f172a', SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
+  sheet.setRowHeight(headerRow, 42);
+
+  var widths = [110, 200, 125, 110, 110, 110, 140, 290];
+  for (var w = 0; w < widths.length && w < lastCol; w++) {
+    sheet.setColumnWidth(w + 1, widths[w]);
+  }
+
+  var lastRow = sheet.getLastRow();
+  if (lastRow >= dataStartRow) {
+    var numRows = lastRow - headerRow;
+    var vals = sheet.getRange(dataStartRow, 1, numRows, lastCol).getValues();
+    var bgs = [];
+    var fcs = [];
+    var fws = [];
+    var aligns = [];
+
+    for (var r = 0; r < numRows; r++) {
+      var isEven = r % 2 === 0;
+      var rBg = [];
+      var rFc = [];
+      var rFw = [];
+      var rAlign = [];
+      for (var col = 0; col < lastCol; col++) {
+        var cellText = String(vals[r][col] === null || vals[r][col] === undefined ? '' : vals[r][col]).trim().toUpperCase();
+        var cellBg = isEven ? '#ffffff' : '#f8fafc';
+        var cellFc = '#0f172a';
+        var cellFw = col === 1 ? 'bold' : 'normal';
+        var cellAlign = (col === 1 || col === 7) ? 'left' : 'center';
+
+        if (col === 0) {
+          cellBg = isEven ? '#f0fdfa' : '#ccfbf1';
+          cellFc = '#0f766e';
+          cellFw = 'bold';
+        } else if (col === 1) {
+          cellBg = isEven ? '#f0f9ff' : '#e0f2fe';
+          cellFc = '#0c4a6e';
+          cellFw = 'bold';
+        } else if (col === 2) {
+          cellBg = isEven ? '#f8fafc' : '#f1f5f9';
+          cellFc = '#475569';
+        } else if (col >= 3 && col <= 6) {
+          if (cellText === 'YA' || cellText === 'TRUE') {
+            if (col === 3) {
+              cellBg = '#dcfce7';
+              cellFc = '#166534';
+            } else if (col === 4) {
+              cellBg = '#dbeafe';
+              cellFc = '#1e40af';
+            } else if (col === 5) {
+              cellBg = '#e0e7ff';
+              cellFc = '#3730a3';
+            } else {
+              cellBg = '#ede9fe';
+              cellFc = '#5b21b6';
+            }
+            cellFw = 'bold';
+          } else {
+            cellBg = isEven ? '#f8fafc' : '#f1f5f9';
+            cellFc = '#94a3b8';
+          }
+        } else if (col === 7) {
+          cellBg = isEven ? '#fdf2f8' : '#fce7f3';
+          if (String(vals[r][col] || '').trim()) {
+            cellFc = '#9d174d';
+            cellFw = 'bold';
+          } else {
+            cellFc = '#94a3b8';
+          }
+        }
+
+        rBg.push(cellBg);
+        rFc.push(cellFc);
+        rFw.push(cellFw);
+        rAlign.push(cellAlign);
+      }
+      bgs.push(rBg);
+      fcs.push(rFc);
+      fws.push(rFw);
+      aligns.push(rAlign);
+    }
+
+    var bodyRange = sheet.getRange(dataStartRow, 1, numRows, lastCol);
+    bodyRange.setBackgrounds(bgs);
+    bodyRange.setFontColors(fcs);
+    bodyRange.setFontWeights(fws);
+    bodyRange.setHorizontalAlignments(aligns);
+    bodyRange.setVerticalAlignment('middle');
+    bodyRange.setFontSize(10);
+    bodyRange.setBorder(true, true, true, true, true, true, '#cbd5e1', SpreadsheetApp.BorderStyle.SOLID);
+    sheet.setRowHeights(dataStartRow, numRows, 30);
+
+    try {
+      var stRules = [];
+      var roleRanges = [
+        { col: 4, bg: '#dcfce7', fc: '#166534' },
+        { col: 5, bg: '#dbeafe', fc: '#1e40af' },
+        { col: 6, bg: '#e0e7ff', fc: '#3730a3' },
+        { col: 7, bg: '#ede9fe', fc: '#5b21b6' },
+      ];
+      for (var rr = 0; rr < roleRanges.length; rr++) {
+        var rCfg = roleRanges[rr];
+        stRules.push(
+          SpreadsheetApp.newConditionalFormatRule()
+            .whenTextEqualTo('YA')
+            .setBackground(rCfg.bg)
+            .setFontColor(rCfg.fc)
+            .setBold(true)
+            .setRanges([sheet.getRange(dataStartRow, rCfg.col, Math.max(numRows + 50, 80), 1)])
+            .build()
+        );
+      }
+      sheet.setConditionalFormatRules(stRules);
+    } catch (errStCf) {}
+  }
+}
+
+function getNormalizedStaffHeaderMap(rawHeaders) {
+  var map = {};
+  for (var i = 0; i < rawHeaders.length; i++) {
+    var upper = String(rawHeaders[i] || '').replace(/\s+/g, ' ').trim().toUpperCase();
+    if (!upper) continue;
+    map[upper] = i;
+    if (upper === 'NAMA LENGKAP' || upper === 'NAMA KARYAWAN' || upper === 'NAMA PEGAWAI' || upper === 'NAMA STAF') {
+      if (map['NAMA'] === undefined) map['NAMA'] = i;
+    } else if (upper === 'MASTER ADMIN' || upper === 'SUPER ADMIN') {
+      if (map['MASTER_ADMIN'] === undefined) map['MASTER_ADMIN'] = i;
+    } else if (upper === 'ASST. KONSELOR' || upper === 'ASISTEN' || upper === 'ASISTEN KONSELOR') {
+      if (map['ASST'] === undefined) map['ASST'] = i;
+    } else if (upper === 'PJ PENJEMPUTAN') {
+      if (map['PJ'] === undefined) map['PJ'] = i;
+    } else if (upper === 'FOTO PROFIL' || upper === 'FOTO') {
+      if (map['FOTO_PROFIL'] === undefined) map['FOTO_PROFIL'] = i;
+    }
+  }
+  return map;
+}
+
+function getStaffSheet(skipAutoSeed) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = findSheetByNameInsensitive(ss, SHEET_STAFF);
+  if (!sheet) {
+    sheet = ss.insertSheet(SHEET_STAFF);
+    sheet.getRange(STAFF_HEADER_ROW, 1, 1, STAFF_HEADERS.length).setValues([STAFF_HEADERS]);
+  } else {
+    var lastCol = sheet.getLastColumn();
+    var lastRow = sheet.getLastRow();
+    if (lastCol === 0 || lastRow === 0) {
+      sheet.getRange(STAFF_HEADER_ROW, 1, 1, STAFF_HEADERS.length).setValues([STAFF_HEADERS]);
+    } else {
+      var headerRow = findStaffHeaderRow(sheet);
+      if (headerRow === 1) {
+        sheet.insertRowsBefore(1, 2);
+        headerRow = STAFF_HEADER_ROW;
+      } else if (headerRow === 2) {
+        sheet.insertRowsBefore(1, 1);
+        headerRow = STAFF_HEADER_ROW;
+      } else if (headerRow === 0) {
+        headerRow = STAFF_HEADER_ROW;
+        sheet.getRange(headerRow, 1, 1, STAFF_HEADERS.length).setValues([STAFF_HEADERS]);
+      }
+
+      lastCol = sheet.getLastColumn();
+      var existingHeaders = sheet.getRange(headerRow, 1, 1, lastCol).getValues()[0].map(function (h) {
+        return String(h || '').replace(/\s+/g, ' ').trim();
+      });
+      var existingUpper = existingHeaders.map(function (h) { return h.toUpperCase(); });
+      if (existingUpper.indexOf('FOTO_PROFIL') === -1 && existingUpper.indexOf('FOTO PROFIL') === -1) {
+        sheet.getRange(headerRow, existingHeaders.length + 1).setValue('FOTO_PROFIL');
+      }
+    }
+  }
+
+  var finalHeaderRow = findStaffHeaderRow(sheet) || STAFF_HEADER_ROW;
+  var finalDataStart = finalHeaderRow + 1;
+
+  // Isi otomatis 12 karyawan default jika tab Data Karyawan masih kosong di bawah header
+  if (!skipAutoSeed) {
+    var curLastRow = sheet.getLastRow();
+    var hasAnyStaffName = false;
+    if (curLastRow >= finalDataStart) {
+      var curHeaders = sheet.getRange(finalHeaderRow, 1, 1, Math.max(sheet.getLastColumn(), 1)).getValues()[0];
+      var sMap = getNormalizedStaffHeaderMap(curHeaders);
+      var nameColIdx = sMap['NAMA'] !== undefined ? sMap['NAMA'] : 1;
+      var checkVals = sheet.getRange(finalDataStart, 1, curLastRow - finalHeaderRow, Math.max(sheet.getLastColumn(), 2)).getValues();
+      for (var cr = 0; cr < checkVals.length; cr++) {
+        if (String(checkVals[cr][nameColIdx] || '').trim() !== '') {
+          hasAnyStaffName = true;
+          break;
+        }
+      }
+    }
+    if (!hasAnyStaffName) {
+      sheet.getRange(finalHeaderRow, 1, 1, STAFF_HEADERS.length).setValues([STAFF_HEADERS]);
+      var seedMatrix = staffRowsToMatrix(DEFAULT_STAFF_ROWS);
+      sheet.getRange(finalDataStart, 1, seedMatrix.length, STAFF_HEADERS.length).setValues(seedMatrix);
+    }
+  }
+
+  formatStaffSheetAppearance(sheet, finalHeaderRow);
+  return sheet;
+}
+
+function readAllStaff() {
+  var sheet = getStaffSheet(false);
+  var headerRow = findStaffHeaderRow(sheet) || STAFF_HEADER_ROW;
+  var dataStartRow = headerRow + 1;
+  var lastRow = sheet.getLastRow();
+  if (lastRow < dataStartRow) return [];
+  var lastCol = sheet.getLastColumn();
+  var headers = sheet.getRange(headerRow, 1, 1, lastCol).getValues()[0];
+  var map = getNormalizedStaffHeaderMap(headers);
+  var values = sheet.getRange(dataStartRow, 1, lastRow - headerRow, lastCol).getValues();
+
+  var list = [];
+  for (var r = 0; r < values.length; r++) {
+    var row = values[r];
+    var name = map['NAMA'] !== undefined ? String(row[map['NAMA']] || '').trim() : '';
+    if (!name) continue;
+    list.push({
+      id: (map['ID'] !== undefined ? String(row[map['ID']] || '').trim() : '') || ('stf-' + (r + 1)),
+      name: name,
+      password: (map['PASSWORD'] !== undefined ? String(row[map['PASSWORD']] || '').trim() : '') || '123456',
+      fotoProfil: map['FOTO_PROFIL'] !== undefined ? String(row[map['FOTO_PROFIL']] || '').trim() : '',
+      roles: {
+        konselor: map['KONSELOR'] !== undefined ? parseBoolCell(row[map['KONSELOR']]) : false,
+        pj: map['PJ'] !== undefined ? parseBoolCell(row[map['PJ']]) : false,
+        asst: map['ASST'] !== undefined ? parseBoolCell(row[map['ASST']]) : false,
+        masterAdmin: map['MASTER_ADMIN'] !== undefined ? parseBoolCell(row[map['MASTER_ADMIN']]) : false,
+      },
+    });
+  }
+  return list;
+}
+
+function writeAllStaff(staffList) {
+  var sheet = getStaffSheet(true);
+  var headerRow = STAFF_HEADER_ROW;
+  var dataStartRow = STAFF_DATA_START_ROW;
+  var lastRow = sheet.getLastRow();
+  if (lastRow >= dataStartRow) {
+    sheet.getRange(dataStartRow, 1, lastRow - headerRow, Math.max(sheet.getLastColumn(), STAFF_HEADERS.length)).clearContent();
+  }
+  sheet.getRange(headerRow, 1, 1, STAFF_HEADERS.length).setValues([STAFF_HEADERS]);
+
+  var rowsToWrite = (staffList && staffList.length > 0) ? staffList : DEFAULT_STAFF_ROWS;
+  var rows = staffRowsToMatrix(rowsToWrite);
+  if (rows.length > 0) {
+    sheet.getRange(dataStartRow, 1, rows.length, STAFF_HEADERS.length).setValues(rows);
+  }
+  formatStaffSheetAppearance(sheet, headerRow);
+}
+
+function parseBoolCell(val) {
+  var s = String(val || '').trim().toUpperCase();
+  return s === 'TRUE' || s === 'YA' || s === 'YES' || s === '1' || s === 'V';
+}
+
+function saveBase64ToDrive(folderId, fileName, mimeType, base64Data) {
+  var folder = DriveApp.getFolderById(folderId);
+  var cleanBase64 = String(base64Data || '').replace(/^data:[^;]+;base64,/, '');
+  var bytes = Utilities.base64Decode(cleanBase64);
+  var blob = Utilities.newBlob(bytes, mimeType || 'image/jpeg', fileName || ('foto_' + Date.now() + '.jpg'));
+  var file = folder.createFile(blob);
+  try {
+    file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+  } catch (e) {
+    // Abaikan jika domain Workspace membatasi sharing publik
+  }
+  return 'https://drive.google.com/file/d/' + file.getId() + '/view';
+}
+
+function formatDateYmd(val) {
+  if (!val) return '';
+  if (Object.prototype.toString.call(val) === '[object Date]' && !isNaN(val.getTime())) {
+    return Utilities.formatDate(val, Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  }
+  var s = String(val || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+  var d = new Date(s);
+  if (!isNaN(d.getTime())) {
+    return Utilities.formatDate(d, Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  }
+  return '';
+}
+
+function calcDaysBetweenYmd(startYmd, endYmd) {
+  if (!startYmd || !endYmd) return null;
+  var p1 = startYmd.split('-');
+  var p2 = endYmd.split('-');
+  if (p1.length !== 3 || p2.length !== 3) return null;
+  var d1 = new Date(Number(p1[0]), Number(p1[1]) - 1, Number(p1[2]));
+  var d2 = new Date(Number(p2[0]), Number(p2[1]) - 1, Number(p2[2]));
+  var diff = Math.round((d2.getTime() - d1.getTime()) / 86400000);
+  if (isNaN(diff) || diff < 0) return null;
+  return diff;
+}
+
+function calc23HariString(startYmd, endYmd) {
+  var days = calcDaysBetweenYmd(startYmd, endYmd);
+  if (days === null) return '';
+  return days < 23 ? (days + '/23') : '';
+}
+
+function doGet(e) {
+  var action = (e && e.parameter && e.parameter.action) ? String(e.parameter.action).trim() : '';
+
+  if (action === 'getStaff') {
+    var brandLogoUrl = PropertiesService.getScriptProperties().getProperty(BRAND_LOGO_PROP_KEY) || '';
+    return jsonOut({
+      status: 'success',
+      staffSupported: true,
+      staff: readAllStaff(),
+      brandLogoUrl: brandLogoUrl,
+    });
+  }
+
+  if (action === 'listDrivePhotos') {
+    var categories = [
+      { category: 'datang', columnKey: 'FOTO KEDATANGAN', folderId: DRIVE_FOLDERS.datang },
+      { category: 'konseling', columnKey: 'FOTO KONSELING', folderId: DRIVE_FOLDERS.konseling },
+      { category: 'pulang', columnKey: 'FOTO KEPULANGAN', folderId: DRIVE_FOLDERS.pulang },
+      { category: 'ktp', columnKey: 'FOTO KTP / SIM / PASPOR', folderId: DRIVE_FOLDERS.ktp },
+      { category: 'kk', columnKey: 'FOTO KK', folderId: DRIVE_FOLDERS.kk },
+    ];
+    var photos = [];
+    for (var c = 0; c < categories.length; c++) {
+      var cat = categories[c];
+      try {
+        var folder = DriveApp.getFolderById(cat.folderId);
+        var files = folder.getFiles();
+        while (files.hasNext()) {
+          var f = files.next();
+          photos.push({
+            id: f.getId(),
+            name: f.getName(),
+            url: 'https://drive.google.com/file/d/' + f.getId() + '/view',
+            category: cat.category,
+            columnKey: cat.columnKey,
+            updatedAt: f.getLastUpdated() ? f.getLastUpdated().toISOString() : '',
+          });
+        }
+      } catch (err) {
+        // Lewati folder jika tidak dapat diakses
+      }
+    }
+    return jsonOut({
+      status: 'success',
+      driveSupported: true,
+      photos: photos,
+    });
+  }
+
+  // Default: ambil seluruh data klien dari Data Klien
+  var sheet = getClientsSheet();
+  var headerRow = findClientHeaderRow(sheet) || CLIENT_HEADER_ROW;
+  var dataStartRow = headerRow + 1;
+  var lastRow = sheet.getLastRow();
+  if (lastRow < dataStartRow) {
+    return jsonOut({ status: 'success', data: [] });
+  }
+  var lastCol = sheet.getLastColumn();
+  var headers = sheet.getRange(headerRow, 1, 1, lastCol).getValues()[0].map(function (h) {
+    return String(h || '').trim();
+  });
+  var values = sheet.getRange(dataStartRow, 1, lastRow - headerRow, lastCol).getValues();
+  var rows = [];
+
+  for (var r = 0; r < values.length; r++) {
+    var rowArr = values[r];
+    var record = { _rowNumber: dataStartRow + r };
+    var hasValue = false;
+    for (var colIdx = 0; colIdx < headers.length; colIdx++) {
+      var hName = headers[colIdx];
+      if (!hName) continue;
+      var cellVal = rowArr[colIdx];
+      if (Object.prototype.toString.call(cellVal) === '[object Date]' && !isNaN(cellVal.getTime())) {
+        cellVal = Utilities.formatDate(cellVal, Session.getScriptTimeZone(), 'yyyy-MM-dd');
+      }
+      if (cellVal !== '' && cellVal !== null && cellVal !== undefined) {
+        hasValue = true;
+      }
+      record[hName] = cellVal === null || cellVal === undefined ? '' : cellVal;
+    }
+    if (hasValue) rows.push(record);
+  }
+
+  return jsonOut({ status: 'success', data: rows });
+}
+
+function findTargetRowNumber(sheet, headers, map, payload, dataStartRow) {
+  var startRow = dataStartRow || CLIENT_DATA_START_ROW;
+  var rowNum = Number(payload.rowNumber || payload._rowNumber || 0);
+  var lastRow = sheet.getLastRow();
+  if (rowNum >= startRow && rowNum <= lastRow) {
+    return rowNum;
+  }
+
+  var origRm = String(payload.originalNoRekamMedis || payload['NO REKAM MEDIS'] || '').trim().toLowerCase();
+  var origName = String(payload.originalNamaLengkap || payload['NAMA LENGKAP'] || '').trim().toLowerCase();
+  if (lastRow < startRow) return 0;
+
+  var rmCol = map['NO REKAM MEDIS'];
+  var nameCol = map['NAMA LENGKAP'];
+  var data = sheet.getRange(startRow, 1, lastRow - startRow + 1, headers.length).getValues();
+
+  for (var i = 0; i < data.length; i++) {
+    var rowRm = rmCol !== undefined ? String(data[i][rmCol] || '').trim().toLowerCase() : '';
+    var rowName = nameCol !== undefined ? String(data[i][nameCol] || '').trim().toLowerCase() : '';
+    if (origRm && rowRm === origRm) return i + startRow;
+    if (origName && rowName === origName) return i + startRow;
+  }
+  return 0;
+}
+
+function getFolderIdForPhotoCategory(category, explicitFolderId) {
+  if (category === 'ktp') return DRIVE_FOLDERS.ktp;
+  if (category === 'kk') return DRIVE_FOLDERS.kk;
+  if (category === 'konseling') return DRIVE_FOLDERS.konseling;
+  if (category === 'pulang') return DRIVE_FOLDERS.pulang;
+  if (category === 'datang') return DRIVE_FOLDERS.datang;
+  return explicitFolderId || DRIVE_FOLDERS.datang;
+}
+
+function processPhotoUploads(payload) {
+  var photoErrors = [];
+  var uploadedUrls = {
+    datang: String(payload['FOTO KEDATANGAN'] || '').trim(),
+    konseling: String(payload['FOTO KONSELING'] || '').trim(),
+    pulang: String(payload['FOTO KEPULANGAN'] || '').trim(),
+    ktp: String(payload['FOTO KTP / SIM / PASPOR'] || '').trim(),
+    kk: String(payload['FOTO KK'] || '').trim(),
+  };
+
+  if (Array.isArray(payload.photos)) {
+    for (var i = 0; i < payload.photos.length; i++) {
+      var item = payload.photos[i];
+      if (!item) continue;
+      var cat = String(item.category || 'datang').trim();
+      if (item.fotoBase64) {
+        try {
+          var targetFolderId = getFolderIdForPhotoCategory(cat, item.folderId);
+          var url = saveBase64ToDrive(
+            targetFolderId,
+            item.fileName || ('Klien_' + cat + '_' + Date.now() + '.jpg'),
+            item.mimeType || 'image/jpeg',
+            item.fotoBase64
+          );
+          uploadedUrls[cat] = url;
+        } catch (err) {
+          photoErrors.push((item.columnKey || cat) + ': ' + err.message);
+        }
+      } else if (item.existingUrl && !uploadedUrls[cat]) {
+        uploadedUrls[cat] = String(item.existingUrl).trim();
+      }
+    }
+  } else if (payload.fotoBase64) {
+    try {
+      var fallbackUrl = saveBase64ToDrive(
+        payload.folderId || DRIVE_FOLDERS.datang,
+        payload.fileName || ('Klien_' + Date.now() + '.jpg'),
+        payload.mimeType || 'image/jpeg',
+        payload.fotoBase64
+      );
+      if (!uploadedUrls.datang) uploadedUrls.datang = fallbackUrl;
+    } catch (err2) {
+      photoErrors.push('Foto: ' + err2.message);
+    }
+  }
+
+  return {
+    urls: uploadedUrls,
+    photoErrors: photoErrors,
+  };
+}
+
+function resequenceClientSheetAndPhotos() {
+  var sheet = getClientsSheet();
+  var headers = ensureClientHeaders(sheet);
+  var headerRow = findClientHeaderRow(sheet) || CLIENT_HEADER_ROW;
+  var dataStartRow = headerRow + 1;
+  var lastRow = sheet.getLastRow();
+  if (lastRow < dataStartRow) return { updatedRows: 0, renamedPhotos: 0 };
+
+  var map = getHeaderMap(headers);
+  var data = sheet.getRange(dataStartRow, 1, lastRow - headerRow, headers.length).getValues();
+
+  // Sort rows chronologically by TANGGAL KEDATANGAN / TANGGAL
+  var entries = [];
+  for (var i = 0; i < data.length; i++) {
+    var row = data[i];
+    var tgl = formatDateYmd(row[map['TANGGAL KEDATANGAN']] || row[map['TANGGAL']]);
+    entries.push({ row: row, tgl: tgl || '9999-12-31', idx: i });
+  }
+  entries.sort(function (a, b) {
+    if (a.tgl < b.tgl) return -1;
+    if (a.tgl > b.tgl) return 1;
+    return a.idx - b.idx;
+  });
+
+  var monthCounters = {};
+  var updatedRows = 0;
+  var renamedPhotos = 0;
+  var nextMatrix = [];
+
+  for (var j = 0; j < entries.length; j++) {
+    var r = entries[j].row.slice();
+    var ymd = entries[j].tgl === '9999-12-31' ? '' : entries[j].tgl;
+    var parts = ymd ? ymd.split('-') : [];
+    var yyyy = parts[0] || String(new Date().getFullYear());
+    var mmIdx = parts[1] ? Number(parts[1]) - 1 : -1;
+    var monthName = (mmIdx >= 0 && mmIdx < 12) ? BULAN_NAMES[mmIdx] : String(r[map['BULAN']] || '').trim();
+    var monthKey = yyyy + '-' + (monthName || 'Unknown').toLowerCase();
+    monthCounters[monthKey] = (monthCounters[monthKey] || 0) + 1;
+
+    var noVal = String(j + 1);
+    var no2Val = String(monthCounters[monthKey]);
+
+    var gender = map['L/P'] !== undefined ? String(r[map['L/P']] || '').trim().toUpperCase() : '';
+    if (gender !== 'P' && gender !== 'L') {
+      var curRmUpper = map['NO REKAM MEDIS'] !== undefined ? String(r[map['NO REKAM MEDIS']] || '').toUpperCase() : '';
+      gender = curRmUpper.indexOf('/P/') !== -1 ? 'P' : 'L';
+    }
+    var mmStr = parts[1] || '01';
+    var yyStr = yyyy.slice(-2);
+    var padMonthSeq = monthCounters[monthKey] < 10 ? ('0' + monthCounters[monthKey]) : String(monthCounters[monthKey]);
+    var autoRm = 'NAI/' + gender + '/' + mmStr + yyStr + '/' + padMonthSeq;
+
+    if (String(r[map['NO']] || '') !== noVal || String(r[map['NO. 2']] || '') !== no2Val || String(r[map['NO REKAM MEDIS']] || '') !== autoRm) {
+      updatedRows++;
+    }
+
+    if (map['NO'] !== undefined) r[map['NO']] = noVal;
+    if (map['NO.'] !== undefined) r[map['NO.']] = noVal;
+    if (map['NO. 2'] !== undefined) r[map['NO. 2']] = no2Val;
+    if (map['BULAN'] !== undefined && monthName) r[map['BULAN']] = monthName;
+    if (map['NO REKAM MEDIS'] !== undefined) r[map['NO REKAM MEDIS']] = autoRm;
+
+    var clientName = String(r[map['NAMA LENGKAP']] || r[map['NAMA SEMENTARA']] || 'Klien').trim();
+    var photoCols = ['FOTO KEDATANGAN', 'FOTO KONSELING', 'FOTO KEPULANGAN'];
+    for (var p = 0; p < photoCols.length; p++) {
+      var colName = photoCols[p];
+      if (map[colName] === undefined) continue;
+      var url = String(r[map[colName]] || '');
+      var match = url.match(/\/d\/([a-zA-Z0-9_-]+)/);
+      if (match && match[1]) {
+        try {
+          var f = DriveApp.getFileById(match[1]);
+          var expectedPrefix = clientName.replace(/[^a-zA-Z0-9_-]+/g, '_') + '_' + autoRm.replace(/[^a-zA-Z0-9_-]+/g, '_');
+          if (f.getName().indexOf(expectedPrefix) !== 0) {
+            f.setName(expectedPrefix + '_' + colName.replace(/\s+/g, '_') + '.jpg');
+            renamedPhotos++;
+          }
+        } catch (err) {
+          // Lewati jika file tidak dapat di-rename
+        }
+      }
+    }
+
+    nextMatrix.push(r);
+  }
+
+  sheet.getRange(dataStartRow, 1, nextMatrix.length, headers.length).setValues(nextMatrix);
+  formatClientSheetAppearance(sheet, headers, headerRow);
+  refreshDurationSummarySheet();
+  return { updatedRows: updatedRows, renamedPhotos: renamedPhotos };
+}
+
+function handleCreateMonthlyReport(bulan, tahun) {
+  var sheet = getClientsSheet();
+  var headers = ensureClientHeaders(sheet);
+  var headerRow = findClientHeaderRow(sheet) || CLIENT_HEADER_ROW;
+  var dataStartRow = headerRow + 1;
+  var lastRow = sheet.getLastRow();
+  var map = getHeaderMap(headers);
+  var values = lastRow >= dataStartRow
+    ? sheet.getRange(dataStartRow, 1, lastRow - headerRow, headers.length).getValues()
+    : [];
+
+  var filtered = [];
+  for (var i = 0; i < values.length; i++) {
+    var row = values[i];
+    var rowBulan = String(row[map['BULAN']] || '').trim().toLowerCase();
+    var rowTgl = formatDateYmd(row[map['TANGGAL KEDATANGAN']] || row[map['TANGGAL']]);
+    var rowTahun = rowTgl ? rowTgl.slice(0, 4) : '';
+    var matchBulan = !bulan || bulan === 'SEMUA' || rowBulan === String(bulan).trim().toLowerCase();
+    var matchTahun = !tahun || tahun === 'SEMUA' || rowTahun === String(tahun).trim();
+    if (matchBulan && matchTahun) filtered.push(row);
+  }
+
+  var title = 'Laporan_Klien_' + (bulan || 'Semua') + '_' + (tahun || 'Semua');
+  var tempSs = SpreadsheetApp.create(title);
+  var tempSheet = tempSs.getSheets()[0];
+  var reportHeaders = [
+    'NO',
+    'NO REKAM MEDIS',
+    'NAMA SEMENTARA',
+    'NAMA LENGKAP',
+    'TAT / TAT MEDIS',
+    'JENIS PERAWATAN',
+    'TANGGAL KEDATANGAN',
+    'TGL REKOMENDASI PULANG',
+    'JML HARI REKOMENDASI',
+    'TANGGAL KEPULANGAN',
+    'JML HARI EFEKTIF',
+    '23 HARI',
+    'STATUS KEPULANGAN',
+    'NAMA KONSELOR'
+  ];
+  var sourceCols = [
+    'NO',
+    'NO REKAM MEDIS',
+    'NAMA SEMENTARA',
+    'NAMA LENGKAP',
+    'TAT / TAT MEDIS',
+    'JENIS PERAWATAN',
+    'TANGGAL KEDATANGAN',
+    'TANGGAL SEHARUSNYA PULANG',
+    'JUMLAH HARI SEHARUSNYA',
+    'TANGGAL KEPULANGAN',
+    'LAMA PERAWATAN',
+    '23 HARI',
+    'STATUS KEPULANGAN',
+    'NAMA KONSELOR'
+  ];
+
+  renderSheetKop(
+    tempSheet,
+    reportHeaders.length,
+    'YAYASAN REHABILITASI NAWASENA ARSA INDONESIA — LAPORAN KLIEN',
+    'Periode: ' + (bulan || 'Semua Bulan') + ' ' + (tahun || 'Semua Tahun') + '   |   Total: ' + filtered.length + ' Klien',
+    '#065f46',
+    '#d1fae5',
+    '#064e3b',
+    '#f59e0b'
+  );
+
+  var outRows = [reportHeaders];
+  for (var j = 0; j < filtered.length; j++) {
+    outRows.push(sourceCols.map(function (c) {
+      var val = map[c] !== undefined ? filtered[j][map[c]] : '';
+      return Object.prototype.toString.call(val) === '[object Date]' ? formatDateYmd(val) : String(val || '');
+    }));
+  }
+
+  tempSheet.getRange(3, 1, outRows.length, reportHeaders.length).setValues(outRows);
+  var rHdr = tempSheet.getRange(3, 1, 1, reportHeaders.length);
+  rHdr.setBackground('#0f766e');
+  rHdr.setFontColor('#ffffff');
+  rHdr.setFontWeight('bold');
+  rHdr.setHorizontalAlignment('center');
+  rHdr.setVerticalAlignment('middle');
+  rHdr.setWrap(true);
+  tempSheet.setRowHeight(3, 34);
+  if (outRows.length > 1) {
+    var rBody = tempSheet.getRange(4, 1, outRows.length - 1, reportHeaders.length);
+    rBody.setBorder(true, true, true, true, true, true, '#cbd5e1', SpreadsheetApp.BorderStyle.SOLID);
+    rBody.setVerticalAlignment('middle');
+  }
+  tempSheet.autoResizeColumns(1, reportHeaders.length);
+  SpreadsheetApp.flush();
+
+  var folder = DriveApp.getFolderById(DRIVE_FOLDERS.reports);
+  var excelFile = DriveApp.getFileById(tempSs.getId());
+  excelFile.moveTo(folder);
+  try { excelFile.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (e) {}
+
+  var pdfBlob = tempSs.getAs('application/pdf').setName(title + '.pdf');
+  var pdfFile = folder.createFile(pdfBlob);
+  try { pdfFile.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (e) {}
+
+  return jsonOut({
+    status: 'success',
+    pdfUrl: 'https://drive.google.com/file/d/' + pdfFile.getId() + '/view',
+    excelUrl: 'https://docs.google.com/spreadsheets/d/' + excelFile.getId() + '/edit',
+    pdfFileName: pdfFile.getName(),
+    excelFileName: excelFile.getName(),
+    totalRows: filtered.length,
+    message: 'Laporan berhasil dibuat dan disimpan ke Google Drive.',
+  });
+}
+
+function doPost(e) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(25000);
+  try {
+    var rawBody = (e && e.postData && e.postData.contents) ? e.postData.contents : '{}';
+    var payload = JSON.parse(rawBody);
+    var action = String(payload.action || 'create').trim();
+
+    if (action === 'saveStaff') {
+      writeAllStaff(Array.isArray(payload.staff) ? payload.staff : []);
+      return jsonOut({
+        status: 'success',
+        message: 'Data karyawan & password berhasil disinkronkan ke tab Data Karyawan.',
+      });
+    }
+
+    if (action === 'uploadStaffAvatar') {
+      var avatarUrl = saveBase64ToDrive(
+        payload.folderId || DRIVE_FOLDERS.staffProfile,
+        payload.fileName || ('Profil_' + String(payload.staffName || 'Pegawai').replace(/\s+/g, '_') + '.jpg'),
+        payload.mimeType || 'image/jpeg',
+        payload.fotoBase64
+      );
+      var staffList = readAllStaff();
+      var updatedStaff = staffList.map(function (s) {
+        if (s.id === payload.staffId || s.name.toLowerCase() === String(payload.staffName || '').toLowerCase()) {
+          s.fotoProfil = avatarUrl;
+        }
+        return s;
+      });
+      writeAllStaff(updatedStaff);
+      return jsonOut({
+        status: 'success',
+        action: 'staffAvatarUploaded',
+        avatarSupported: true,
+        fotoUrl: avatarUrl,
+        message: 'Foto profil berhasil diunggah ke Google Drive Karyawan & tersimpan di Spreadsheet.',
+      });
+    }
+
+    if (action === 'uploadBrandLogo') {
+      var props = PropertiesService.getScriptProperties();
+      if (payload.remove) {
+        props.deleteProperty(BRAND_LOGO_PROP_KEY);
+        return jsonOut({
+          status: 'success',
+          action: 'brandLogoRemoved',
+          logoSupported: true,
+          logoUrl: '',
+          message: 'Logo yayasan dikembalikan ke ikon bawaan aplikasi.',
+        });
+      }
+      var logoUrl = saveBase64ToDrive(
+        payload.folderId || DRIVE_FOLDERS.staffProfile,
+        payload.fileName || ('Logo_Yayasan_Nawasena_' + Date.now() + '.png'),
+        payload.mimeType || 'image/png',
+        payload.fotoBase64
+      );
+      props.setProperty(BRAND_LOGO_PROP_KEY, logoUrl);
+      return jsonOut({
+        status: 'success',
+        action: 'brandLogoUploaded',
+        logoSupported: true,
+        logoUrl: logoUrl,
+        message: 'Logo yayasan berhasil diunggah ke folder Drive Karyawan & aktif untuk seluruh perangkat.',
+      });
+    }
+
+    if (action === 'buatLaporan') {
+      return handleCreateMonthlyReport(payload.bulan || '', payload.tahun || '');
+    }
+
+    if (action === 'resequenceRecords') {
+      var resSeq = resequenceClientSheetAndPhotos();
+      return jsonOut({
+        status: 'success',
+        action: 'resequenced',
+        resequenceSupported: true,
+        updatedRows: resSeq.updatedRows,
+        renamedPhotos: resSeq.renamedPhotos,
+        message: 'Urutan No., No. 2, No. Rekam Medis & nama file foto Drive selesai dirapikan.',
+      });
+    }
+
+    if (action === 'syncDrivePhotos') {
+      var sSheet = getClientsSheet();
+      var sHeaders = ensureClientHeaders(sSheet);
+      var sHeaderRow = findClientHeaderRow(sSheet) || CLIENT_HEADER_ROW;
+      var sDataStartRow = sHeaderRow + 1;
+      var sMap = getHeaderMap(sHeaders);
+      var sLastRow = sSheet.getLastRow();
+      var updatedPhotoRows = 0;
+      if (sLastRow >= sDataStartRow) {
+        var sData = sSheet.getRange(sDataStartRow, 1, sLastRow - sHeaderRow, sHeaders.length).getValues();
+        var syncCats = [
+          { col: 'FOTO KEDATANGAN', folderId: DRIVE_FOLDERS.datang },
+          { col: 'FOTO KONSELING', folderId: DRIVE_FOLDERS.konseling },
+          { col: 'FOTO KEPULANGAN', folderId: DRIVE_FOLDERS.pulang },
+          { col: 'FOTO KTP / SIM / PASPOR', folderId: DRIVE_FOLDERS.ktp },
+          { col: 'FOTO KK', folderId: DRIVE_FOLDERS.kk },
+        ];
+        var folderFiles = {};
+        for (var sc = 0; sc < syncCats.length; sc++) {
+          folderFiles[syncCats[sc].col] = [];
+          try {
+            var it = DriveApp.getFolderById(syncCats[sc].folderId).getFiles();
+            while (it.hasNext()) {
+              var fObj = it.next();
+              folderFiles[syncCats[sc].col].push({
+                nameLower: fObj.getName().toLowerCase(),
+                url: 'https://drive.google.com/file/d/' + fObj.getId() + '/view',
+              });
+            }
+          } catch (errF) {}
+        }
+        for (var sr = 0; sr < sData.length; sr++) {
+          var rowChanged = false;
+          var rmKey = String(sData[sr][sMap['NO REKAM MEDIS']] || '').trim().replace(/[^a-zA-Z0-9]+/g, '_').toLowerCase();
+          var nmKey = String(sData[sr][sMap['NAMA LENGKAP']] || '').trim().replace(/[^a-zA-Z0-9]+/g, '_').toLowerCase();
+          for (var sc2 = 0; sc2 < syncCats.length; sc2++) {
+            var colKey = syncCats[sc2].col;
+            if (sMap[colKey] === undefined || String(sData[sr][sMap[colKey]] || '').trim()) continue;
+            var candidates = folderFiles[colKey] || [];
+            for (var fi = 0; fi < candidates.length; fi++) {
+              if ((rmKey && candidates[fi].nameLower.indexOf(rmKey) !== -1) || (nmKey && candidates[fi].nameLower.indexOf(nmKey) !== -1)) {
+                sData[sr][sMap[colKey]] = candidates[fi].url;
+                rowChanged = true;
+                break;
+              }
+            }
+          }
+          if (rowChanged) updatedPhotoRows++;
+        }
+        if (updatedPhotoRows > 0) {
+          sSheet.getRange(sDataStartRow, 1, sData.length, sHeaders.length).setValues(sData);
+        }
+      }
+      return jsonOut({
+        status: 'success',
+        updatedCount: updatedPhotoRows,
+        message: 'Sinkronisasi foto Drive selesai (' + updatedPhotoRows + ' baris diperbarui).',
+      });
+    }
+
+    var sheet = getClientsSheet();
+    var headers = ensureClientHeaders(sheet);
+    var headerRow = findClientHeaderRow(sheet) || CLIENT_HEADER_ROW;
+    var dataStartRow = headerRow + 1;
+    var map = getHeaderMap(headers);
+
+    if (action === 'delete') {
+      var delRow = findTargetRowNumber(sheet, headers, map, payload, dataStartRow);
+      if (delRow < dataStartRow) {
+        return jsonOut({ status: 'error', message: 'Baris data klien yang akan dihapus tidak ditemukan.' });
+      }
+      sheet.deleteRow(delRow);
+      formatClientSheetAppearance(sheet, headers, headerRow);
+      refreshDurationSummarySheet();
+      return jsonOut({
+        status: 'success',
+        action: 'deleted',
+        message: 'Data klien pada baris ' + delRow + ' berhasil dihapus.',
+      });
+    }
+
+    // Create atau Update Data Klien
+    var targetRow = action === 'update' ? findTargetRowNumber(sheet, headers, map, payload, dataStartRow) : 0;
+    var existingRowArr = targetRow >= dataStartRow
+      ? sheet.getRange(targetRow, 1, 1, headers.length).getValues()[0]
+      : new Array(headers.length).join('.').split('.').map(function () { return ''; });
+
+    // FITUR 6 + Undo Kepulangan: kunci kepulangan jika sudah berstatus DIPULANGKAN, kecuali ada aksi cancelDischarge
+    var existingStatus = map['STATUS KEPULANGAN'] !== undefined
+      ? String(existingRowArr[map['STATUS KEPULANGAN']] || '').trim().toUpperCase()
+      : '';
+    var cancelDischarge = Boolean(payload.cancelDischarge) && targetRow >= dataStartRow;
+    var alreadyDischarged = existingStatus === 'DIPULANGKAN' && !cancelDischarge;
+
+    var uploadResult = processPhotoUploads(payload);
+    var urls = uploadResult.urls;
+
+    var lockKonselorForStaff = Boolean(payload.lockKonselorForStaff) && targetRow >= dataStartRow;
+    var adminLockedCols = {
+      'NAMA KONSELOR': true,
+      'NAMA SEMENTARA': true,
+      'PENJELASAN DARI GRUP': true,
+      'TANGGAL KEDATANGAN': true,
+      'TANGGAL': true,
+      'BULAN': true,
+      'SUMBER PASIEN': true,
+      'SUMBER BIAYA': true,
+      'NO REKAM MEDIS': true,
+      'L/P': true,
+      'TANGGAL SEHARUSNYA PULANG': true,
+      'JUMLAH HARI SEHARUSNYA': true,
+    };
+
+    var rowOut = existingRowArr.slice();
+    for (var k = 0; k < headers.length; k++) {
+      var hKey = headers[k];
+      if (!hKey) continue;
+      if (alreadyDischarged && (
+        hKey === 'STATUS KEPULANGAN' ||
+        hKey === 'TANGGAL KEPULANGAN' ||
+        hKey === '23 HARI' ||
+        hKey === 'LAMA PERAWATAN' ||
+        hKey === 'JML PULANG'
+      )) {
+        continue; // Pertahankan nilai kepulangan yang sudah dikunci
+      }
+      if (lockKonselorForStaff && adminLockedCols[hKey] && String(existingRowArr[k] || '').trim() !== '') {
+        continue; // Pertahankan kolom pilihan Admin & Konselor saat diubah oleh akun Staf
+      }
+      if (Object.prototype.hasOwnProperty.call(payload, hKey) && payload[hKey] !== undefined) {
+        rowOut[k] = payload[hKey];
+      }
+    }
+
+    if (cancelDischarge) {
+      if (map['STATUS KEPULANGAN'] !== undefined) rowOut[map['STATUS KEPULANGAN']] = '';
+      if (map['TANGGAL KEPULANGAN'] !== undefined) rowOut[map['TANGGAL KEPULANGAN']] = '';
+      if (map['23 HARI'] !== undefined) rowOut[map['23 HARI']] = '';
+      if (map['LAMA PERAWATAN'] !== undefined) rowOut[map['LAMA PERAWATAN']] = '';
+      if (map['JML PULANG'] !== undefined) rowOut[map['JML PULANG']] = '';
+    }
+
+    // Set URL foto hasil upload ke kolom masing-masing
+    if (map['FOTO KEDATANGAN'] !== undefined && urls.datang) rowOut[map['FOTO KEDATANGAN']] = urls.datang;
+    if (map['FOTO KONSELING'] !== undefined && urls.konseling) rowOut[map['FOTO KONSELING']] = urls.konseling;
+    if (map['FOTO KEPULANGAN'] !== undefined && urls.pulang) rowOut[map['FOTO KEPULANGAN']] = urls.pulang;
+    if (map['FOTO KTP / SIM / PASPOR'] !== undefined && urls.ktp) rowOut[map['FOTO KTP / SIM / PASPOR']] = urls.ktp;
+    if (map['FOTO KK'] !== undefined && urls.kk) rowOut[map['FOTO KK']] = urls.kk;
+
+    var legacyFotos = [];
+    if (urls.datang) legacyFotos.push('Foto Kedatangan: ' + urls.datang);
+    if (urls.konseling) legacyFotos.push('Foto Konseling: ' + urls.konseling);
+    if (urls.pulang) legacyFotos.push('Foto Kepulangan: ' + urls.pulang);
+    if (map['FOTO'] !== undefined && legacyFotos.length > 0) {
+      rowOut[map['FOTO']] = legacyFotos.join(' | ');
+    }
+
+    // Hitung otomatis JUMLAH HARI SEHARUSNYA (Jumlah Hari Rekomendasi) bila Tgl Rekomendasi Pulang diisi
+    var arrivalYmd = formatDateYmd(rowOut[map['TANGGAL KEDATANGAN']] || rowOut[map['TANGGAL']]);
+    var expectedEndYmd = map['TANGGAL SEHARUSNYA PULANG'] !== undefined
+      ? formatDateYmd(rowOut[map['TANGGAL SEHARUSNYA PULANG']])
+      : '';
+    if (map['JUMLAH HARI SEHARUSNYA'] !== undefined) {
+      if (arrivalYmd && expectedEndYmd) {
+        var expectedDays = calcDaysBetweenYmd(arrivalYmd, expectedEndYmd);
+        if (expectedDays !== null) {
+          rowOut[map['JUMLAH HARI SEHARUSNYA']] = expectedDays + ' Hari';
+        }
+      } else if (!expectedEndYmd) {
+        rowOut[map['JUMLAH HARI SEHARUSNYA']] = '';
+      }
+    }
+
+    // Sinkronkan LAMA PERAWATAN, JML PULANG (Jumlah Hari Efektif) & 23 HARI
+    var actualPulangYmd = map['TANGGAL KEPULANGAN'] !== undefined
+      ? formatDateYmd(rowOut[map['TANGGAL KEPULANGAN']])
+      : '';
+    if (!cancelDischarge && !alreadyDischarged && arrivalYmd && actualPulangYmd) {
+      var effectiveDays = calcDaysBetweenYmd(arrivalYmd, actualPulangYmd);
+      if (effectiveDays !== null) {
+        if (map['LAMA PERAWATAN'] !== undefined && !String(rowOut[map['LAMA PERAWATAN']] || '').trim()) {
+          rowOut[map['LAMA PERAWATAN']] = effectiveDays + ' Hari';
+        }
+        if (map['JML PULANG'] !== undefined && map['LAMA PERAWATAN'] !== undefined) {
+          rowOut[map['JML PULANG']] = rowOut[map['LAMA PERAWATAN']];
+        }
+      }
+    }
+
+    // Pastikan aturan 23 Hari (<23: X/23, >=23: kosong) & status DIPULANGKAN tetap konsisten
+    if (alreadyDischarged && map['STATUS KEPULANGAN'] !== undefined) {
+      rowOut[map['STATUS KEPULANGAN']] = 'DIPULANGKAN';
+    } else if (!cancelDischarge && map['STATUS KEPULANGAN'] !== undefined && String(rowOut[map['STATUS KEPULANGAN']] || '').trim().toUpperCase() === 'DIPULANGKAN') {
+      if (arrivalYmd && actualPulangYmd && map['23 HARI'] !== undefined) {
+        rowOut[map['23 HARI']] = calc23HariString(arrivalYmd, actualPulangYmd);
+      }
+    }
+
+    if (targetRow >= dataStartRow) {
+      sheet.getRange(targetRow, 1, 1, headers.length).setValues([rowOut]);
+    } else {
+      var insertRow = Math.max(sheet.getLastRow(), headerRow) + 1;
+      sheet.getRange(insertRow, 1, 1, headers.length).setValues([rowOut]);
+      targetRow = insertRow;
+    }
+
+    var seqSummary = { updatedRows: 0, renamedPhotos: 0 };
+    if (!payload.skipResequence) {
+      seqSummary = resequenceClientSheetAndPhotos();
+    } else {
+      formatClientSheetAppearance(sheet, headers, headerRow);
+      refreshDurationSummarySheet();
+    }
+
+    return jsonOut({
+      status: 'success',
+      action: targetRow >= dataStartRow && action === 'update' ? 'updated' : 'created',
+      rowNumber: targetRow,
+      fotoKedatanganUrl: urls.datang || '',
+      fotoKonselingUrl: urls.konseling || '',
+      fotoKepulanganUrl: urls.pulang || '',
+      fotoKtpUrl: urls.ktp || '',
+      fotoKkUrl: urls.kk || '',
+      photoErrors: uploadResult.photoErrors,
+      resequencedCount: seqSummary.updatedRows,
+      renamedPhotosCount: seqSummary.renamedPhotos,
+      message: 'Data klien berhasil disimpan ke Google Spreadsheet.',
+    });
+  } catch (err) {
+    return jsonOut({
+      status: 'error',
+      message: err && err.message ? err.message : String(err),
+    });
+  } finally {
+    lock.releaseLock();
+  }
+}
