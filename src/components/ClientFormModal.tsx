@@ -71,6 +71,7 @@ import {
 } from '../utils/helpers';
 import {
   DEFAULT_DRIVE_FOLDER_ID,
+  deleteDriveFileFromGas,
   DrivePhotoItem,
   fetchDrivePhotosFromGas,
   PostClientResponse,
@@ -128,7 +129,7 @@ interface ClientFormModalProps {
 }
 
 const INPUT_CLASS =
-  'w-full px-3.5 py-2 text-sm border border-slate-300 rounded-xl bg-white text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-nawasena-500 focus:border-nawasena-500';
+  'w-full px-3.5 py-2 text-sm border border-slate-300 rounded-xl bg-white text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#8CC63F] focus:border-[#6AAE1F]';
 
 const LABEL_CLASS = 'block text-xs font-semibold text-slate-700 mb-1';
 
@@ -494,6 +495,14 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
   const [docPhotoSlots, setDocPhotoSlots] = useState<ClientPhotoSlot[]>(() =>
     buildDocumentPhotoSlots(null)
   );
+  // 3 variabel foto & File ID Google Drive terpisah total (tidak saling menimpa)
+  const [fotoKlien, setFotoKlien] = useState<string>('');
+  const [fileIdFotoKlien, setFileIdFotoKlien] = useState<string>('');
+  const [fotoKTP, setFotoKTP] = useState<string>('');
+  const [fileIdFotoKTP, setFileIdFotoKTP] = useState<string>('');
+  const [fotoKK, setFotoKK] = useState<string>('');
+  const [fileIdFotoKK, setFileIdFotoKK] = useState<string>('');
+  const [driveDeleteNoticeBySlot, setDriveDeleteNoticeBySlot] = useState<Record<string, string>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isStepSyncing, setIsStepSyncing] = useState(false);
   const [isConfirmingSubmit, setIsConfirmingSubmit] = useState(false);
@@ -765,6 +774,18 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
       setPhotoSlots(buildFixedPhotoSlots(editingClient));
       setDocPhotoSlots(buildDocumentPhotoSlots(editingClient));
     }
+
+    // Sinkronkan 3 variabel terpisah fotoKlien, fotoKTP, fotoKK + File ID Drive
+    const initKlienUrl = editingClient ? getClientPhotoByCategory(editingClient, 'datang') : '';
+    const initKtpUrl = editingClient ? getClientPhotoByCategory(editingClient, 'ktp') : '';
+    const initKkUrl = editingClient ? getClientPhotoByCategory(editingClient, 'kk') : '';
+    setFotoKlien(initKlienUrl);
+    setFileIdFotoKlien(extractDriveFileIdFromUrl(initKlienUrl));
+    setFotoKTP(initKtpUrl);
+    setFileIdFotoKTP(extractDriveFileIdFromUrl(initKtpUrl));
+    setFotoKK(initKkUrl);
+    setFileIdFotoKK(extractDriveFileIdFromUrl(initKkUrl));
+    setDriveDeleteNoticeBySlot({});
 
     setErrorMsg(null);
     setStepSyncWarning(null);
@@ -1254,12 +1275,51 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     }
   };
 
+  const extractDriveFileIdFromUrl = (rawUrl: string): string => {
+    const text = String(rawUrl || '').trim();
+    if (!text) return '';
+    const matchPath = text.match(/\/file\/d\/([a-zA-Z0-9_-]{10,})/i);
+    if (matchPath?.[1]) return matchPath[1];
+    const matchShort = text.match(/\/d\/([a-zA-Z0-9_-]{10,})/i);
+    if (matchShort?.[1]) return matchShort[1];
+    const matchQuery = text.match(/[?&]id=([a-zA-Z0-9_-]{10,})/i);
+    if (matchQuery?.[1]) return matchQuery[1];
+    return '';
+  };
+
+  // Sinkronkan hanya ke variabel milik kategori tersebut (strictly isolated)
+  const syncIndependentPhotoState = (
+    category: PhotoCategory,
+    valueOrDataUrl: string,
+    explicitDriveUrl?: string
+  ) => {
+    const id = explicitDriveUrl ? extractDriveFileIdFromUrl(explicitDriveUrl) : '';
+    if (category === 'datang') {
+      setFotoKlien(valueOrDataUrl);
+      setFileIdFotoKlien(id);
+    } else if (category === 'ktp') {
+      setFotoKTP(valueOrDataUrl);
+      setFileIdFotoKTP(id);
+    } else if (category === 'kk') {
+      setFotoKK(valueOrDataUrl);
+      setFileIdFotoKK(id);
+    }
+  };
+
+  const getStoredDriveFileIdForCategory = (category: PhotoCategory, fallbackUrl: string): string => {
+    if (category === 'datang' && fileIdFotoKlien) return fileIdFotoKlien;
+    if (category === 'ktp' && fileIdFotoKTP) return fileIdFotoKTP;
+    if (category === 'kk' && fileIdFotoKK) return fileIdFotoKK;
+    return extractDriveFileIdFromUrl(fallbackUrl);
+  };
+
   const handleSlotExistingUrlChange = (slotId: string, url: string) => {
     const targetSlot =
       photoSlots.find((s) => s.id === slotId) || docPhotoSlots.find((s) => s.id === slotId);
     if (targetSlot) {
       const meta = getPhotoCategoryMeta(targetSlot.category);
       setForm((prev) => ({ ...prev, [meta.columnKey]: url }));
+      syncIndependentPhotoState(targetSlot.category, url, url);
     }
     setPhotoSlots((prev) =>
       prev.map((s) => (s.id === slotId ? { ...s, existingUrl: url } : s))
@@ -1267,16 +1327,6 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     setDocPhotoSlots((prev) =>
       prev.map((s) => (s.id === slotId ? { ...s, existingUrl: url } : s))
     );
-  };
-
-  const extractDriveFileIdFromUrl = (rawUrl: string): string => {
-    const text = String(rawUrl || '').trim();
-    if (!text) return '';
-    const matchPath = text.match(/\/file\/d\/([a-zA-Z0-9_-]{10,})/i);
-    if (matchPath?.[1]) return matchPath[1];
-    const matchQuery = text.match(/[?&]id=([a-zA-Z0-9_-]{10,})/i);
-    if (matchQuery?.[1]) return matchQuery[1];
-    return '';
   };
 
   const syncClearedSlotToLocalDraft = (columnKey: keyof ClientRecord, slotId: string) => {
@@ -1316,90 +1366,99 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
 
     const meta = getPhotoCategoryMeta(targetSlot.category);
     const oldUrl = String(targetSlot.existingUrl || form[meta.columnKey] || '').trim();
-    const oldDriveId = extractDriveFileIdFromUrl(oldUrl);
-
-    setForm((prev) => ({ ...prev, [meta.columnKey]: '' }));
-    setPhotoSlots((prev) =>
-      prev.map((s) =>
-        s.id === slotId ? { ...s, photoData: null, existingUrl: '', error: null } : s
-      )
-    );
-    setDocPhotoSlots((prev) =>
-      prev.map((s) =>
-        s.id === slotId ? { ...s, photoData: null, existingUrl: '', error: null } : s
-      )
-    );
-    syncClearedSlotToLocalDraft(meta.columnKey, slotId);
-
-    if (oldUrl) {
-      setDrivePhotos((prev) =>
-        prev.filter((item) => {
-          if (item.url === oldUrl) return false;
-          if (oldDriveId && item.id === oldDriveId) return false;
-          return true;
-        })
-      );
-    }
-
-    if (!oldUrl || !/^https?:\/\//i.test(oldUrl)) {
-      return;
-    }
-
-    if (!deletedPhotoUrlsRef.current.includes(oldUrl)) {
-      deletedPhotoUrlsRef.current.push(oldUrl);
-    }
-
-    const hasServerRow = Boolean(
-      editingClient?._rowNumber || syncedRowNumber || hasCreatedRowInSession || isEditMode
-    );
-    if (!hasServerRow) {
-      return;
-    }
-
-    const trimmedName =
-      String(
-        form['NAMA LENGKAP'] ||
-          form['NAMA SEMENTARA'] ||
-          editingClient?.['NAMA LENGKAP'] ||
-          editingClient?.['NAMA SEMENTARA'] ||
-          ''
-      ).trim() || 'Klien';
+    const oldDriveId = getStoredDriveFileIdForCategory(targetSlot.category, oldUrl);
 
     setClearingSlotId(slotId);
     setStepSyncWarning(null);
+
     try {
-      const clearPayload = buildClientPayload(trimmedName, false, {
-        skipResequence: true,
-        forceUpdate: true,
-        overrideUrls: { [targetSlot.category]: '' },
-      });
-      clearPayload.deletedPhotoUrls = Array.from(
-        new Set([...(clearPayload.deletedPhotoUrls || []), oldUrl])
+      // ATURAN HAPUS FOTO DRIVE: Hapus file lama dari Google Drive terlebih dahulu pakai File ID
+      if (oldDriveId || /^https?:\/\//i.test(oldUrl)) {
+        const activeRow =
+          editingClient?._rowNumber ?? syncedRowNumber ?? undefined;
+        try {
+          const delRes = await deleteDriveFileFromGas({
+            fileId: oldDriveId,
+            fileUrl: oldUrl,
+            rowNumber: activeRow ?? undefined,
+            columnKey: meta.columnKey,
+          });
+          if (delRes.deleted) {
+            setDriveDeleteNoticeBySlot((prev) => ({
+              ...prev,
+              [slotId]: 'Foto lama sudah dihapus dari Drive.',
+            }));
+            setStepSavedTime('Foto lama sudah dihapus dari Drive.');
+          }
+        } catch (errDel) {
+          applySlotUploadError(
+            slotId,
+            errDel instanceof Error ? errDel.message : 'Gagal menghapus file lama di Google Drive.'
+          );
+        }
+      }
+
+      setForm((prev) => ({ ...prev, [meta.columnKey]: '' }));
+      syncIndependentPhotoState(targetSlot.category, '', '');
+      setPhotoSlots((prev) =>
+        prev.map((s) =>
+          s.id === slotId ? { ...s, photoData: null, existingUrl: '', error: null } : s
+        )
       );
-      const res = await saveClient(clearPayload);
+      setDocPhotoSlots((prev) =>
+        prev.map((s) =>
+          s.id === slotId ? { ...s, photoData: null, existingUrl: '', error: null } : s
+        )
+      );
+      syncClearedSlotToLocalDraft(meta.columnKey, slotId);
 
-      deletedPhotoUrlsRef.current = deletedPhotoUrlsRef.current.filter((u) => u !== oldUrl);
-
-      if (res.trashSupported !== true) {
-        setStepSyncWarning(
-          `Tautan ${meta.columnKey} dihapus dari Spreadsheet, namun Code.gs di Google Apps Script belum versi terbaru untuk menghapus file di Google Drive. Perbarui Code.gs & Deploy Versi Baru.`
-        );
-      } else if (Array.isArray(res.driveTrashErrors) && res.driveTrashErrors.length > 0) {
-        applySlotUploadError(
-          slotId,
-          `Tautan dihapus dari Spreadsheet, namun gagal menghapus file di Google Drive: ${res.driveTrashErrors.join('; ')}`
-        );
-      } else {
-        const now = new Date();
-        const hh = String(now.getHours()).padStart(2, '0');
-        const mm = String(now.getMinutes()).padStart(2, '0');
-        const ss = String(now.getSeconds()).padStart(2, '0');
-        const driveSuffix = (res.deletedDriveCount ?? 0) > 0 ? ' & Google Drive' : '';
-        setStepSavedTime(
-          `${meta.columnKey} dihapus dari Spreadsheet${driveSuffix} pukul ${hh}:${mm}:${ss}`
+      if (oldUrl) {
+        setDrivePhotos((prev) =>
+          prev.filter((item) => {
+            if (item.url === oldUrl) return false;
+            if (oldDriveId && item.id === oldDriveId) return false;
+            return true;
+          })
         );
       }
-      onStepSynced?.();
+
+      if (oldUrl && /^https?:\/\//i.test(oldUrl)) {
+        if (!deletedPhotoUrlsRef.current.includes(oldUrl)) {
+          deletedPhotoUrlsRef.current.push(oldUrl);
+        }
+
+        const hasServerRow = Boolean(
+          editingClient?._rowNumber || syncedRowNumber || hasCreatedRowInSession || isEditMode
+        );
+        if (hasServerRow) {
+          const trimmedName =
+            String(
+              form['NAMA LENGKAP'] ||
+                form['NAMA SEMENTARA'] ||
+                editingClient?.['NAMA LENGKAP'] ||
+                editingClient?.['NAMA SEMENTARA'] ||
+                ''
+            ).trim() || 'Klien';
+
+          const clearPayload = buildClientPayload(trimmedName, false, {
+            skipResequence: true,
+            forceUpdate: true,
+            overrideUrls: { [targetSlot.category]: '' },
+          });
+          clearPayload.deletedPhotoUrls = Array.from(
+            new Set([...(clearPayload.deletedPhotoUrls || []), oldUrl])
+          );
+          const res = await saveClient(clearPayload);
+          deletedPhotoUrlsRef.current = deletedPhotoUrlsRef.current.filter((u) => u !== oldUrl);
+          if ((res.deletedDriveCount ?? 0) > 0 || res.trashSupported) {
+            setDriveDeleteNoticeBySlot((prev) => ({
+              ...prev,
+              [slotId]: 'Foto lama sudah dihapus dari Drive.',
+            }));
+          }
+          onStepSynced?.();
+        }
+      }
     } catch (err) {
       applySlotUploadError(
         slotId,
@@ -1446,12 +1505,31 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     }
   };
 
-  const handlePickDrivePhoto = (slotId: string, item: DrivePhotoItem) => {
+  const handlePickDrivePhoto = async (slotId: string, item: DrivePhotoItem) => {
     const targetSlot =
       photoSlots.find((s) => s.id === slotId) || docPhotoSlots.find((s) => s.id === slotId);
     if (targetSlot) {
       const meta = getPhotoCategoryMeta(targetSlot.category);
+      const oldUrl = String(targetSlot.existingUrl || form[meta.columnKey] || '').trim();
+      const oldId = getStoredDriveFileIdForCategory(targetSlot.category, oldUrl);
+      if (oldId && oldId !== item.id) {
+        try {
+          const delRes = await deleteDriveFileFromGas({
+            fileId: oldId,
+            fileUrl: oldUrl,
+          });
+          if (delRes.deleted) {
+            setDriveDeleteNoticeBySlot((prev) => ({
+              ...prev,
+              [slotId]: 'Foto lama sudah dihapus dari Drive.',
+            }));
+          }
+        } catch {
+          // Abaikan jika gagal hapus otomatis saat ganti
+        }
+      }
       setForm((prev) => ({ ...prev, [meta.columnKey]: item.url }));
+      syncIndependentPhotoState(targetSlot.category, item.url, item.url);
     }
     setPhotoSlots((prev) =>
       prev.map((s) =>
@@ -1478,6 +1556,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     if (!file) return;
 
     const isDocSlot = docPhotoSlots.some((s) => s.id === slotId);
+    const targetSlot = (isDocSlot ? docPhotoSlots : photoSlots).find((s) => s.id === slotId);
     const setTargetSlots = isDocSlot ? setDocPhotoSlots : setPhotoSlots;
 
     const isHeic =
@@ -1523,13 +1602,49 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     );
 
     try {
+      // ATURAN GANTI FOTO DRIVE: jika slot ini sudah memiliki file lama di Drive, hapus file lama dulu dari Google Drive
+      if (targetSlot) {
+        const meta = getPhotoCategoryMeta(targetSlot.category);
+        const oldUrl = String(targetSlot.existingUrl || form[meta.columnKey] || '').trim();
+        const oldDriveId = getStoredDriveFileIdForCategory(targetSlot.category, oldUrl);
+        if (oldDriveId || /^https?:\/\//i.test(oldUrl)) {
+          try {
+            const delRes = await deleteDriveFileFromGas({
+              fileId: oldDriveId,
+              fileUrl: oldUrl,
+              rowNumber: (editingClient?._rowNumber ?? syncedRowNumber) || undefined,
+              columnKey: meta.columnKey,
+            });
+            if (delRes.deleted || delRes.supported) {
+              setDriveDeleteNoticeBySlot((prev) => ({
+                ...prev,
+                [slotId]: 'Foto lama sudah dihapus dari Drive.',
+              }));
+              setStepSavedTime('Foto lama sudah dihapus dari Drive.');
+            }
+          } catch {
+            if (!deletedPhotoUrlsRef.current.includes(oldUrl)) {
+              deletedPhotoUrlsRef.current.push(oldUrl);
+            }
+          }
+          setForm((prev) => ({ ...prev, [meta.columnKey]: '' }));
+          syncIndependentPhotoState(targetSlot.category, '', '');
+        }
+      }
+
       // Fitur 4: Dokumen KTP/KK dikompres maks lebar/tinggi 1200px, kualitas JPEG 70% agar tulisan tetap jelas terbaca
       const compressed = isDocSlot
         ? await compressImageOnCanvas(file, 1200, 0.7, 420)
         : await compressImageOnCanvas(file, 800, 0.82, 300);
+
+      if (targetSlot) {
+        syncIndependentPhotoState(targetSlot.category, compressed.dataUrl, '');
+      }
       setTargetSlots((prev) =>
         prev.map((s) =>
-          s.id === slotId ? { ...s, photoData: compressed, isCompressing: false } : s
+          s.id === slotId
+            ? { ...s, photoData: compressed, existingUrl: '', isCompressing: false }
+            : s
         )
       );
     } catch (err) {
@@ -1896,6 +2011,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
   ) => {
     const meta = getPhotoCategoryMeta(category);
     setForm((prev) => ({ ...prev, [meta.columnKey]: uploadedUrl }));
+    syncIndependentPhotoState(category, uploadedUrl, uploadedUrl);
     setPhotoSlots((prev) =>
       prev.map((s) =>
         s.id === slotId ? { ...s, photoData: null, existingUrl: uploadedUrl, error: null } : s
@@ -2319,7 +2435,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     opts: {
       idPrefix: string;
       badgeText?: string;
-      accent?: 'sky' | 'emerald';
+      accent?: 'green' | 'purple';
       title: string;
       subtitle?: string;
       allowUpload?: boolean;
@@ -2332,15 +2448,18 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     const pickerKey = `${opts.idPrefix}-${slot.id}`;
     const inputId = `m-foto-${opts.idPrefix}-${slot.id}`;
     const urlInputId = `m-foto-url-${opts.idPrefix}-${slot.id}`;
-    const isEmerald = opts.accent === 'emerald';
+    const isPurple = opts.accent === 'purple';
     const allowUpload = opts.allowUpload !== false;
     const showUrlInput = opts.showUrlInput !== false;
+    const activeDriveId = getStoredDriveFileIdForCategory(slot.category, slot.existingUrl);
+    const hasPhoto = Boolean(slot.photoData || slot.existingUrl.trim());
+    const driveDeletedNotice = driveDeleteNoticeBySlot[slot.id];
 
     return (
       <div
         key={`${opts.idPrefix}-${slot.id}`}
         className={`rounded-xl border bg-white p-3.5 space-y-3 ${
-          isEmerald ? 'border-emerald-200' : 'border-sky-200'
+          isPurple ? 'border-[#5E217A]/30' : 'border-[#8CC63F]/50'
         }`}
       >
         <div className="flex flex-wrap items-start justify-between gap-2">
@@ -2349,9 +2468,9 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
               {opts.badgeText && (
                 <span
                   className={`text-[11px] font-mono font-bold px-2 py-0.5 rounded-md tabular-nums ${
-                    isEmerald
-                      ? 'text-emerald-800 bg-emerald-100'
-                      : 'text-sky-800 bg-sky-100'
+                    isPurple
+                      ? 'text-[#3E1252] bg-[#5E217A]/10'
+                      : 'text-[#437012] bg-[#8CC63F]/20'
                   }`}
                 >
                   {opts.badgeText}
@@ -2363,17 +2482,22 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
             {opts.subtitle && (
               <p className="text-[11px] text-slate-500 mt-1">{opts.subtitle}</p>
             )}
+            {activeDriveId && (
+              <p className="text-[10px] font-mono text-[#5E217A] mt-1">
+                File ID Drive: <span className="font-bold">{activeDriveId}</span>
+              </p>
+            )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             {opts.quickAction && (
               <button
                 type="button"
                 onClick={opts.quickAction.onClick}
                 className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition whitespace-nowrap ${
-                  isEmerald
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100'
-                    : 'bg-sky-50 border-sky-200 text-sky-800 hover:bg-sky-100'
+                  isPurple
+                    ? 'bg-[#5E217A]/10 border-[#5E217A]/30 text-[#3E1252] hover:bg-[#5E217A]/20'
+                    : 'bg-[#F7F9F2] border-[#8CC63F] text-[#437012] hover:bg-[#eef6df]'
                 }`}
               >
                 <span>{opts.quickAction.label}</span>
@@ -2383,7 +2507,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
               <button
                 type="button"
                 onClick={() => handleToggleDrivePicker(pickerKey)}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-nawasena-50 border border-nawasena-200 text-[11px] font-semibold text-nawasena-800 hover:bg-nawasena-100 transition whitespace-nowrap"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#F7F9F2] border border-[#8CC63F]/60 text-[11px] font-semibold text-[#437012] hover:bg-[#eef6df] transition whitespace-nowrap"
               >
                 <FolderOpen className="w-3.5 h-3.5" />
                 <span>
@@ -2397,45 +2521,32 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
               href={`https://drive.google.com/drive/folders/${meta.folderId}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 text-[11px] font-semibold text-nawasena-700 hover:underline whitespace-nowrap"
+              className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#5E217A] hover:underline whitespace-nowrap"
             >
               <span>Folder Drive</span>
               <ExternalLink className="w-3 h-3" />
             </a>
-            {allowUpload && (slot.photoData || slot.existingUrl) && (
-              <button
-                type="button"
-                disabled={clearingSlotId === slot.id || isSubmitting || isStepSyncing}
-                onClick={() => void handleClearSlotPhoto(slot.id)}
-                className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 hover:text-rose-800 disabled:opacity-50"
-              >
-                {clearingSlotId === slot.id ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    <span>Menghapus...</span>
-                  </>
-                ) : (
-                  <>
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>Kosongkan</span>
-                  </>
-                )}
-              </button>
-            )}
           </div>
         </div>
 
+        {driveDeletedNotice && (
+          <div className="flex items-center gap-2 rounded-lg border border-[#8CC63F]/50 bg-[#F7F9F2] px-3 py-2 text-xs font-semibold text-[#437012]">
+            <CheckCircle2 className="w-4 h-4 text-[#6AAE1F] shrink-0" />
+            <span>{driveDeletedNotice}</span>
+          </div>
+        )}
+
         {allowUpload && openDrivePickerSlotId === pickerKey && (
-          <div className="rounded-xl border border-nawasena-200 bg-nawasena-50/40 p-3 space-y-2.5">
+          <div className="rounded-xl border border-[#8CC63F]/50 bg-[#F7F9F2] p-3 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-bold text-nawasena-900">
+              <span className="text-[11px] font-bold text-[#3E1252]">
                 Foto di Folder Drive ({meta.columnKey})
               </span>
               <button
                 type="button"
                 disabled={isLoadingDrivePhotos}
                 onClick={() => void loadDrivePhotosList()}
-                className="inline-flex items-center gap-1 text-[11px] font-semibold text-nawasena-700 hover:underline disabled:opacity-50"
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#5E217A] hover:underline disabled:opacity-50"
               >
                 <RefreshCw
                   className={`w-3 h-3 ${isLoadingDrivePhotos ? 'animate-spin' : ''}`}
@@ -2446,7 +2557,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
 
             {isLoadingDrivePhotos ? (
               <div className="flex items-center gap-2 py-3 text-xs text-slate-600">
-                <Loader2 className="w-4 h-4 animate-spin text-nawasena-600" />
+                <Loader2 className="w-4 h-4 animate-spin text-[#6AAE1F]" />
                 <span>Mengambil daftar foto dari folder Google Drive...</span>
               </div>
             ) : drivePhotosError ? (
@@ -2481,16 +2592,16 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                       <button
                         key={item.id}
                         type="button"
-                        onClick={() => handlePickDrivePhoto(slot.id, item)}
-                        className="flex items-center gap-2.5 p-2 rounded-lg border border-slate-200 bg-white hover:border-nawasena-500 hover:bg-nawasena-50/40 text-left transition"
+                        onClick={() => void handlePickDrivePhoto(slot.id, item)}
+                        className="flex items-center gap-2.5 p-2 rounded-lg border border-slate-200 bg-white hover:border-[#8CC63F] hover:bg-[#F7F9F2] text-left transition"
                       >
                         <ClientAvatar foto={item.url} name={item.name} size="sm" />
                         <div className="min-w-0 flex-1">
                           <p className="text-[11px] font-semibold text-slate-900 truncate">
                             {item.name}
                           </p>
-                          <p className="text-[10px] font-mono text-nawasena-700 truncate">
-                            {item.url}
+                          <p className="text-[10px] font-mono text-[#5E217A] truncate">
+                            ID: {item.id}
                           </p>
                         </div>
                       </button>
@@ -2529,14 +2640,14 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
               <label
                 htmlFor={inputId}
                 className={`flex flex-col items-center justify-center rounded-xl border border-dashed px-4 py-4 text-center cursor-pointer transition ${
-                  isEmerald
-                    ? 'border-emerald-300 bg-emerald-50/35 hover:border-emerald-600'
-                    : 'border-sky-300 bg-sky-50/30 hover:border-nawasena-600'
+                  isPurple
+                    ? 'border-[#5E217A]/40 bg-[#5E217A]/5 hover:border-[#5E217A]'
+                    : 'border-[#8CC63F] bg-[#F7F9F2] hover:border-[#6AAE1F]'
                 }`}
               >
                 {slot.isCompressing ? (
                   <>
-                    <Loader2 className="w-5 h-5 text-nawasena-600 animate-spin mb-1" />
+                    <Loader2 className="w-5 h-5 text-[#6AAE1F] animate-spin mb-1" />
                     <span className="text-xs font-medium text-slate-700">
                       Mengompres gambar...
                     </span>
@@ -2545,11 +2656,11 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                   <>
                     <Upload
                       className={`w-5 h-5 mb-1 ${
-                        isEmerald ? 'text-emerald-600' : 'text-sky-600'
+                        isPurple ? 'text-[#5E217A]' : 'text-[#6AAE1F]'
                       }`}
                     />
                     <span className="text-xs font-semibold text-slate-800">
-                      Pilih {meta.columnKey}
+                      {hasPhoto ? `Ganti ${meta.columnKey}` : `Pilih ${meta.columnKey}`}
                     </span>
                     <span className="text-[11px] text-slate-500 mt-0.5">
                       {slot.category === 'ktp' || slot.category === 'kk'
@@ -2562,7 +2673,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
             </div>
           )}
 
-          <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-2.5">
+          <div className="rounded-xl border border-slate-200 bg-[#F7F9F2]/60 p-2.5">
             {slot.photoData ? (
               <div className="flex items-center gap-3">
                 <img
@@ -2570,7 +2681,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                   alt={labelText}
                   className="w-16 h-16 rounded-xl object-cover border border-slate-200 shrink-0"
                 />
-                <div className="min-w-0 flex-1 space-y-0.5">
+                <div className="min-w-0 flex-1 space-y-1.5">
                   <p className="text-xs font-semibold text-slate-900 truncate">
                     {slot.photoData.fileName}
                   </p>
@@ -2579,53 +2690,19 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                     {slot.photoData.compressedSizeKB} KB
                   </p>
                   {allowUpload && (
-                    <button
-                      type="button"
-                      disabled={clearingSlotId === slot.id || isSubmitting || isStepSyncing}
-                      onClick={() => void handleClearSlotPhoto(slot.id)}
-                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 hover:underline disabled:opacity-50"
-                    >
-                      {clearingSlotId === slot.id ? (
-                        <>
-                          <Loader2 className="w-3 h-3 animate-spin" />
-                          <span>Menghapus...</span>
-                        </>
-                      ) : (
-                        <>
-                          <Trash2 className="w-3 h-3" />
-                          <span>Hapus Foto</span>
-                        </>
-                      )}
-                    </button>
-                  )}
-                </div>
-              </div>
-            ) : slot.existingUrl ? (
-              <div className="flex items-center gap-3">
-                <ClientAvatar foto={slot.existingUrl} name={labelText} size="md" />
-                <div className="min-w-0 flex-1 space-y-0.5">
-                  <p className="text-xs font-semibold text-slate-900 truncate">
-                    {meta.columnKey} tersimpan
-                  </p>
-                  {slot.existingUrl.startsWith('http') && (
-                    <a
-                      href={slot.existingUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-[11px] font-mono text-nawasena-700 hover:underline max-w-full truncate"
-                      title={slot.existingUrl}
-                    >
-                      <span className="truncate">{slot.existingUrl}</span>
-                      <ExternalLink className="w-3 h-3 shrink-0" />
-                    </a>
-                  )}
-                  {allowUpload && (
-                    <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label
+                        htmlFor={inputId}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#5E217A] hover:bg-[#3E1252] text-white text-[11px] font-semibold cursor-pointer transition"
+                      >
+                        <RefreshCw className="w-3 h-3" />
+                        <span>Ganti</span>
+                      </label>
                       <button
                         type="button"
                         disabled={clearingSlotId === slot.id || isSubmitting || isStepSyncing}
                         onClick={() => void handleClearSlotPhoto(slot.id)}
-                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 hover:underline disabled:opacity-50"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold transition disabled:opacity-50"
                       >
                         {clearingSlotId === slot.id ? (
                           <>
@@ -2635,7 +2712,57 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                         ) : (
                           <>
                             <Trash2 className="w-3 h-3" />
-                            <span>Hapus Tautan</span>
+                            <span>Hapus</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : slot.existingUrl ? (
+              <div className="flex items-center gap-3">
+                <ClientAvatar foto={slot.existingUrl} name={labelText} size="md" />
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <p className="text-xs font-semibold text-slate-900 truncate">
+                    {meta.columnKey} tersimpan
+                  </p>
+                  {slot.existingUrl.startsWith('http') && (
+                    <a
+                      href={slot.existingUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-[11px] font-mono text-[#5E217A] hover:underline max-w-full truncate"
+                      title={slot.existingUrl}
+                    >
+                      <span className="truncate">{slot.existingUrl}</span>
+                      <ExternalLink className="w-3 h-3 shrink-0" />
+                    </a>
+                  )}
+                  {allowUpload && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label
+                        htmlFor={inputId}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#5E217A] hover:bg-[#3E1252] text-white text-[11px] font-semibold cursor-pointer transition"
+                      >
+                        <RefreshCw className="w-3 h-3" />
+                        <span>Ganti</span>
+                      </label>
+                      <button
+                        type="button"
+                        disabled={clearingSlotId === slot.id || isSubmitting || isStepSyncing}
+                        onClick={() => void handleClearSlotPhoto(slot.id)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold transition disabled:opacity-50"
+                      >
+                        {clearingSlotId === slot.id ? (
+                          <>
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                            <span>Menghapus...</span>
+                          </>
+                        ) : (
+                          <>
+                            <Trash2 className="w-3 h-3" />
+                            <span>Hapus</span>
                           </>
                         )}
                       </button>
@@ -2687,10 +2814,10 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
           className="bg-white w-full max-w-5xl rounded-2xl shadow-2xl border border-slate-200 overflow-hidden my-auto"
           onClick={(e) => e.stopPropagation()}
         >
-          {/* Modal Header Nawasena */}
-          <div className="px-4 sm:px-6 py-4 bg-teal-900 text-white flex justify-between items-center gap-3">
+          {/* Modal Header NAI */}
+          <div className="px-4 sm:px-6 py-4 bg-[#6AAE1F] text-white flex justify-between items-center gap-3">
             <div className="flex items-center gap-3 min-w-0">
-              <div className="w-10 h-10 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
+              <div className="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center shrink-0">
                 {isEditMode ? <Edit3 className="w-5 h-5" /> : <UserPlus className="w-5 h-5" />}
               </div>
               <div className="min-w-0">
@@ -2704,7 +2831,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                         ? 'Edit Data Klien - Mode Konselor'
                         : 'Tambah Catatan Kedatangan Klien - Mode Konselor'}
                   </h3>
-                  <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold bg-emerald-500 text-white shrink-0">
+                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-md text-[11px] font-bold bg-[#5E217A] text-white shrink-0">
                     {isSuperAdmin ? '5 Fitur - Bebas Edit Semua' : '4 Fitur'}
                   </span>
                 </div>
@@ -2726,7 +2853,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                 type="button"
                 onClick={() => !isSubmitting && onClose()}
                 aria-label="Tutup form"
-                className="p-2 text-white/80 hover:text-white rounded-lg hover:bg-white/10 transition min-h-[40px] min-w-[40px] flex items-center justify-center"
+                className="p-2 text-white/85 hover:text-white rounded-lg hover:bg-white/15 transition min-h-[40px] min-w-[40px] flex items-center justify-center"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -2738,7 +2865,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
             <div
               role="tablist"
               aria-label="Langkah Formulir Konselor"
-              className="grid grid-cols-2 sm:grid-cols-4 border-b border-slate-200 bg-slate-50 text-xs font-semibold"
+              className="grid grid-cols-2 sm:grid-cols-4 border-b border-slate-200 bg-white text-xs font-semibold"
             >
               {KONSELOR_STEPS.map((step) => {
                 const isActive = activeTab === step.tabId;
@@ -2756,16 +2883,16 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                     onClick={() => void handleNavigateToStep(step.tabId)}
                     className={`py-3 px-3 border-b-2 flex items-center justify-center gap-2 transition min-h-[44px] ${
                       isActive
-                        ? 'border-teal-700 text-teal-900 bg-teal-50/70'
+                        ? 'border-[#5E217A] text-[#3E1252] bg-[#F7F9F2]'
                         : hasErr
                           ? 'border-rose-500 text-rose-700 bg-rose-50/70'
-                          : 'border-transparent text-slate-500 hover:text-slate-800 hover:bg-slate-100/60'
+                          : 'border-transparent text-slate-500 hover:text-slate-800 hover:bg-slate-50'
                     }`}
                   >
                     <span
                       className={`w-5 h-5 rounded-full text-[11px] flex items-center justify-center shrink-0 font-mono tabular-nums ${
                         isActive
-                          ? 'bg-teal-700 text-white'
+                          ? 'bg-[#5E217A] text-white'
                           : hasErr
                             ? 'bg-rose-200 text-rose-800'
                             : 'bg-slate-200 text-slate-600'
@@ -2783,7 +2910,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
           <form
             ref={formScrollRef}
             onSubmit={handleRequestConfirm}
-            className="p-4 sm:p-6 max-h-[78vh] overflow-y-auto space-y-5 bg-slate-50/60"
+            className="p-4 sm:p-6 pb-20 sm:pb-8 max-h-[78vh] overflow-y-auto space-y-5 bg-[#F7F9F2]"
           >
             {/* Mini Header Abu-Abu 2 Baris Khusus Mode Konselor */}
             {!isSuperAdmin && (
@@ -2798,15 +2925,15 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
             )}
 
             {draftNotice && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/90 px-4 py-2.5 text-xs text-emerald-900">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#8CC63F]/60 bg-white px-4 py-2.5 text-xs text-[#437012]">
                 <div className="flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <CheckCircle2 className="w-4 h-4 text-[#6AAE1F] shrink-0" />
                   <span>{draftNotice}</span>
                 </div>
                 <button
                   type="button"
                   onClick={handleResetForm}
-                  className="font-semibold text-emerald-800 hover:text-emerald-950 underline"
+                  className="font-semibold text-[#5E217A] hover:underline"
                 >
                   {isEditMode ? 'Kembalikan Data Asli' : 'Hapus Draf & Mulai Baru'}
                 </button>
@@ -2851,7 +2978,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
             {isSuperAdmin && !isConfirmingSubmit && (
               <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-4 shadow-xs">
                 <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
-                  <h4 className="text-sm font-bold text-teal-900">1. Registrasi</h4>
+                  <h4 className="text-sm font-bold text-[#3E1252]">1. Registrasi</h4>
                   <span className="text-[11px] font-medium text-slate-500">
                     Data awal masuk &amp; pembagian konselor
                   </span>
@@ -3148,13 +3275,13 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                   </div>
                 </div>
 
-                {/* WAJIB: Tombol Hijau Besar Simpan Registrasi & Kirim Notifikasi di bawah Bagian 1 Registrasi */}
+                {/* WAJIB: Tombol Hijau Besar #8CC63F Simpan Registrasi & Kirim Notifikasi di bawah Bagian 1 Registrasi */}
                 <div className="pt-2 space-y-1.5 text-center sm:text-left">
                   <button
                     type="button"
                     disabled={isSubmitting || isStepSyncing}
                     onClick={() => void handleQuickSaveRegistration()}
-                    className="w-full inline-flex items-center justify-center gap-2 px-5 py-3.5 text-sm font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl shadow-sm transition disabled:opacity-60 min-h-[48px]"
+                    className="w-full inline-flex items-center justify-center gap-2 px-5 py-3.5 text-sm font-bold text-white bg-[#8CC63F] hover:bg-[#6AAE1F] rounded-xl shadow-sm transition disabled:opacity-60 min-h-[48px]"
                   >
                     {isSubmitting ? (
                       <>
@@ -3179,7 +3306,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
             {(isSuperAdmin || activeTab === 2) && !isConfirmingSubmit && (
               <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-5 shadow-xs">
                 <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
-                  <h4 className="text-sm font-bold text-teal-900">
+                  <h4 className="text-sm font-bold text-[#3E1252]">
                     {isSuperAdmin ? '2. Konselor' : '1. Konselor'}
                   </h4>
                   <span className="text-[11px] font-medium text-slate-500">
@@ -3334,11 +3461,11 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                 {/* Data Kepulangan & Lama Perawatan */}
                 <div className="pt-4 border-t border-slate-100 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h5 className="text-xs font-bold uppercase tracking-wider text-teal-800">
+                    <h5 className="text-xs font-bold uppercase tracking-wider text-[#5E217A]">
                       Informasi Kepulangan &amp; Lama Perawatan
                     </h5>
                     {isDischargedLocked && (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 text-[11px] font-bold bg-emerald-100 text-emerald-800 rounded-md">
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 text-[11px] font-bold bg-[#8CC63F]/20 text-[#437012] rounded-md">
                         <Lock className="w-3 h-3" />
                         <span>SUDAH PULANG (TERKUNCI)</span>
                       </span>
@@ -3454,7 +3581,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
             {(isSuperAdmin || activeTab === 3) && !isConfirmingSubmit && (
               <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-5 shadow-xs">
                 <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
-                  <h4 className="text-sm font-bold text-teal-900">
+                  <h4 className="text-sm font-bold text-[#3E1252]">
                     {isSuperAdmin ? '3. Identitas' : '2. Identitas'}
                   </h4>
                   <span className="text-[11px] font-medium text-slate-500">
@@ -3773,13 +3900,13 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                 </div>
 
                 {/* 16) Nama Keluarga yang Bisa Dihubungi beserta No HP */}
-                <div className="sm:col-span-2 lg:col-span-3 p-4 bg-nawasena-50/70 border border-teal-200 rounded-xl space-y-3">
+                <div className="sm:col-span-2 lg:col-span-3 p-4 bg-[#F7F9F2] border border-[#8CC63F]/50 rounded-xl space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
-                      <span className="block text-xs font-bold text-nawasena-900">
+                      <span className="block text-xs font-bold text-[#3E1252]">
                         16. NAMA KELUARGA (BS DIHUB) &amp; Nomor Telepon / HP
                       </span>
-                      <p className="text-[11px] text-nawasena-700">
+                      <p className="text-[11px] text-[#558e16]">
                         Nama keluarga dan hubungan disimpan di kolom{' '}
                         <strong>NAMA KELUARGA (BS DIHUB)</strong>, sedangkan nomor HP disimpan di kolom{' '}
                         <strong>NO TELEPON/ HP</strong>.
@@ -3788,7 +3915,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                     <button
                       type="button"
                       onClick={handleAddFamilyContact}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-nawasena-600 hover:bg-nawasena-700 rounded-xl shadow-sm transition whitespace-nowrap shrink-0"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#8CC63F] hover:bg-[#6AAE1F] rounded-xl shadow-sm transition whitespace-nowrap shrink-0"
                     >
                       <Plus className="w-3.5 h-3.5" />
                       <span>Tambah Kontak</span>
@@ -3807,7 +3934,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                       return (
                         <div
                           key={idx}
-                          className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-start bg-white p-3 rounded-xl border border-teal-200/80"
+                          className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-start bg-white p-3 rounded-xl border border-[#8CC63F]/40"
                         >
                           <div className="sm:col-span-4">
                             <label
@@ -3914,8 +4041,8 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                   </div>
 
                   {familyContacts.some((c) => c.nama.trim() || c.hubungan.trim() || c.telp.trim()) && (
-                    <div className="px-3 py-2 rounded-lg bg-white border border-teal-200 text-xs text-nawasena-900 space-y-1">
-                      <div className="text-[11px] font-bold text-nawasena-800">
+                    <div className="px-3 py-2 rounded-lg bg-white border border-[#8CC63F]/40 text-xs text-slate-900 space-y-1">
+                      <div className="text-[11px] font-bold text-[#3E1252]">
                         Ringkasan Kontak Terhubung:
                       </div>
                       {familyContacts
@@ -3932,10 +4059,10 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                             ) : null}
                           </div>
                         ))}
-                      <div className="pt-1 border-t border-teal-100 text-[11px] text-teal-800 space-y-0.5">
+                      <div className="pt-1 border-t border-slate-100 text-[11px] text-[#437012] space-y-0.5">
                         <div>
                           Kolom <strong>NAMA KELUARGA (BS DIHUB)</strong>:{' '}
-                          <span className="font-semibold text-nawasena-900">
+                          <span className="font-semibold text-slate-900">
                             {formatFamilyContactsNamesOnly(familyContacts) || '-'}
                           </span>
                         </div>
@@ -3959,7 +4086,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
             {(isSuperAdmin || activeTab === 4) && !isConfirmingSubmit && (
               <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-4 shadow-xs">
                 <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
-                  <h4 className="text-sm font-bold text-teal-900">
+                  <h4 className="text-sm font-bold text-[#3E1252]">
                     {isSuperAdmin ? '4. Alamat' : '3. Alamat'}
                   </h4>
                   <span className="text-[11px] font-medium text-slate-500">
@@ -4073,7 +4200,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
             {(isSuperAdmin || activeTab === 5) && !isConfirmingSubmit && (
               <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-6 shadow-xs">
                 <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
-                  <h4 className="text-sm font-bold text-teal-900">
+                  <h4 className="text-sm font-bold text-[#3E1252]">
                     {isSuperAdmin ? '5. Riwayat & Foto' : '4. Riwayat & Foto'}
                   </h4>
                   <span className="text-[11px] font-medium text-slate-500">
@@ -4384,18 +4511,18 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                   </div>
                 </div>
 
-                {/* Semua Upload Foto & Dokumen Hanya Di Bagian Riwayat & Foto */}
+                {/* Semua Upload Foto & Dokumen Hanya Di Bagian Riwayat & Foto (3 Variabel Terpisah) */}
                 <div className="pt-4 border-t border-slate-100 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
-                      <h4 className="text-xs font-bold uppercase tracking-wider text-teal-800">
-                        Foto Dokumentasi Klien &amp; Dokumen Identitas
+                      <h4 className="text-xs font-bold uppercase tracking-wider text-[#3E1252]">
+                        Foto Dokumentasi Klien &amp; Dokumen Identitas (3 Field Terpisah)
                       </h4>
                       <p className="text-[11px] text-slate-500 mt-0.5">
-                        Seluruh unggahan <strong>Foto Klien</strong> (Kedatangan, Konseling, Kepulangan), <strong>Foto KTP</strong>, dan <strong>Foto KK</strong> hanya berada di bagian ini.
+                        Seluruh unggahan <strong>Foto Klien</strong> (Kedatangan, Konseling, Kepulangan), <strong>Foto KTP</strong>, dan <strong>Foto KK</strong> dikelola terpisah hanya di bagian ini.
                       </p>
                     </div>
-                    <span className="text-[11px] font-mono font-semibold text-teal-800 bg-teal-50 border border-teal-200 px-2.5 py-0.5 rounded-md tabular-nums">
+                    <span className="text-[11px] font-mono font-semibold text-[#437012] bg-[#F7F9F2] border border-[#8CC63F] px-2.5 py-0.5 rounded-md tabular-nums">
                       {[...photoSlots, ...docPhotoSlots].filter((s) =>
                         Boolean(s.photoData || s.existingUrl.trim())
                       ).length}
@@ -4403,10 +4530,32 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                     </span>
                   </div>
 
+                  {/* Ringkasan Status 3 Variabel Terpisah */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-[11px]">
+                    <div className="rounded-xl border border-[#8CC63F]/50 bg-[#F7F9F2] px-3 py-2">
+                      <span className="block font-bold text-[#437012]">1. fotoKlien</span>
+                      <span className="font-mono text-slate-600 truncate block">
+                        ID: {fileIdFotoKlien || (fotoKlien ? 'Siap Upload' : 'Kosong')}
+                      </span>
+                    </div>
+                    <div className="rounded-xl border border-[#5E217A]/30 bg-white px-3 py-2">
+                      <span className="block font-bold text-[#3E1252]">2. fotoKTP</span>
+                      <span className="font-mono text-slate-600 truncate block">
+                        ID: {fileIdFotoKTP || (fotoKTP ? 'Siap Upload' : 'Kosong')}
+                      </span>
+                    </div>
+                    <div className="rounded-xl border border-[#5E217A]/30 bg-white px-3 py-2">
+                      <span className="block font-bold text-[#3E1252]">3. fotoKK</span>
+                      <span className="font-mono text-slate-600 truncate block">
+                        ID: {fileIdFotoKK || (fotoKK ? 'Siap Upload' : 'Kosong')}
+                      </span>
+                    </div>
+                  </div>
+
                   {/* 1. Foto Klien */}
-                  <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
+                  <div className="p-4 bg-[#F7F9F2] border border-[#8CC63F]/40 rounded-xl space-y-3">
                     <h5 className="text-xs font-bold text-slate-900">
-                      Foto Klien (Kedatangan · Konseling · Kepulangan)
+                      1. Foto Klien (Kedatangan · Konseling · Kepulangan)
                     </h5>
                     <div className="space-y-3">
                       {photoSlots.map((slot) => {
@@ -4423,7 +4572,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                         return renderClientPhotoCard(slot, {
                           idPrefix: 'riwayat',
                           badgeText: 'FOTO KLIEN',
-                          accent: slot.category === 'pulang' ? 'emerald' : 'sky',
+                          accent: 'green',
                           title: titleMap[slot.category] || 'FOTO KLIEN',
                           subtitle: subtitleMap[slot.category],
                           allowUpload:
@@ -4436,16 +4585,16 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                   </div>
 
                   {/* 2. Foto KTP & 3. Foto KK */}
-                  <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
-                    <h5 className="text-xs font-bold text-slate-900">
-                      Foto Dokumen (Foto KTP &amp; Foto KK)
+                  <div className="p-4 bg-[#F7F9F2] border border-[#5E217A]/25 rounded-xl space-y-3">
+                    <h5 className="text-xs font-bold text-[#3E1252]">
+                      2. Foto KTP &amp; 3. Foto KK (Terpisah)
                     </h5>
                     <div className="space-y-3">
                       {docPhotoSlots.map((slot) =>
                         renderClientPhotoCard(slot, {
                           idPrefix: 'riwayat-doc',
                           badgeText: slot.category === 'ktp' ? 'FOTO KTP' : 'FOTO KK',
-                          accent: 'sky',
+                          accent: 'purple',
                           title:
                             slot.category === 'ktp'
                               ? 'Foto KTP / SIM / PASPOR'
@@ -4469,9 +4618,9 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                 const activeStepInfo =
                   KONSELOR_STEPS.find((s) => s.tabId === activeTab) || KONSELOR_STEPS[0];
                 return (
-                  <aside className="hidden lg:block lg:col-span-4 rounded-2xl border border-teal-200 bg-white p-4 space-y-3 sticky top-0 shadow-xs">
-                    <div className="flex items-center gap-2 text-teal-900 border-b border-slate-100 pb-2.5">
-                      <Info className="w-4 h-4 text-teal-700 shrink-0" />
+                  <aside className="hidden lg:block lg:col-span-4 rounded-2xl border border-[#8CC63F]/50 bg-white p-4 space-y-3 sticky top-0 shadow-xs">
+                    <div className="flex items-center gap-2 text-[#3E1252] border-b border-slate-100 pb-2.5">
+                      <Info className="w-4 h-4 text-[#5E217A] shrink-0" />
                       <h4 className="text-xs font-bold uppercase tracking-wider">
                         Tips
                       </h4>
@@ -4482,7 +4631,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                     <ul className="space-y-2 text-xs text-slate-600 leading-relaxed">
                       {activeStepInfo.tips.map((tip, idx) => (
                         <li key={idx} className="flex items-start gap-2">
-                          <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-teal-600 shrink-0" />
+                          <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-[#6AAE1F] shrink-0" />
                           <span>{tip}</span>
                         </li>
                       ))}
@@ -4622,8 +4771,8 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                 {isSuperAdmin ? (
                   <div className="space-y-2">
                     {stepSavedTime && (
-                      <div className="flex items-center gap-1.5 text-[11px] font-medium text-emerald-700 bg-emerald-50 px-3 py-1.5 rounded-lg w-fit">
-                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                      <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#437012] bg-[#eef6df] px-3 py-1.5 rounded-lg w-fit">
+                        <CheckCircle2 className="w-3.5 h-3.5 text-[#6AAE1F] shrink-0" />
                         <span>{stepSavedTime}</span>
                       </div>
                     )}
@@ -4641,7 +4790,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                         type="button"
                         disabled={isSubmitting || isStepSyncing || isCompressing}
                         onClick={openConfirmPanel}
-                        className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-bold text-white bg-teal-900 hover:bg-teal-800 rounded-xl shadow-sm transition disabled:opacity-60"
+                        className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-bold text-white bg-[#8CC63F] hover:bg-[#6AAE1F] rounded-xl shadow-sm transition disabled:opacity-60"
                       >
                         <Save className="w-4 h-4" />
                         <span>Simpan Semua</span>
@@ -4661,7 +4810,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                         type="button"
                         disabled={isSubmitting || isStepSyncing || isCompressing}
                         onClick={openConfirmPanel}
-                        className="min-h-[44px] inline-flex items-center justify-center gap-2 px-6 py-2.5 text-sm font-bold text-white bg-teal-900 hover:bg-teal-800 rounded-xl shadow-sm transition disabled:opacity-60"
+                        className="min-h-[44px] inline-flex items-center justify-center gap-2 px-6 py-2.5 text-sm font-bold text-white bg-[#8CC63F] hover:bg-[#6AAE1F] rounded-xl shadow-sm transition disabled:opacity-60"
                       >
                         <Save className="w-4 h-4" />
                         <span>Simpan Semua</span>
@@ -4681,8 +4830,8 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                         <span>Sebelumnya</span>
                       </button>
                       {stepSavedTime && (
-                        <span className="hidden sm:inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-lg">
-                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                        <span className="hidden sm:inline-flex items-center gap-1 text-[11px] font-medium text-[#437012] bg-[#eef6df] px-2.5 py-1 rounded-lg">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-[#6AAE1F] shrink-0" />
                           <span>{stepSavedTime}</span>
                         </span>
                       )}
@@ -4698,7 +4847,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                           openConfirmPanel();
                         }
                       }}
-                      className="min-h-[44px] inline-flex items-center gap-1.5 px-5 py-2.5 text-sm font-bold text-white bg-teal-900 hover:bg-teal-800 rounded-xl shadow-sm transition disabled:opacity-60"
+                      className="min-h-[44px] inline-flex items-center gap-1.5 px-5 py-2.5 text-sm font-bold text-white bg-[#8CC63F] hover:bg-[#6AAE1F] rounded-xl shadow-sm transition disabled:opacity-60"
                     >
                       {isStepSyncing ? (
                         <>

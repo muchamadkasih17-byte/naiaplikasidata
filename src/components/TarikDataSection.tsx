@@ -414,15 +414,15 @@ export const TarikDataSection: React.FC<TarikDataSectionProps> = ({
         overflow: 'linebreak',
       },
       headStyles: {
-        fillColor: [13, 148, 136],
+        fillColor: [106, 174, 31],
         textColor: [255, 255, 255],
         fontStyle: 'bold',
       },
       didParseCell: (hookData) => {
         if (hookData.section === 'body' && subtotalRowIndices.has(hookData.row.index)) {
-          hookData.cell.styles.fillColor = [240, 253, 250];
+          hookData.cell.styles.fillColor = [247, 249, 242];
           hookData.cell.styles.fontStyle = 'bold';
-          hookData.cell.styles.textColor = [17, 94, 89];
+          hookData.cell.styles.textColor = [62, 18, 82];
         }
       },
     });
@@ -694,7 +694,7 @@ export const TarikDataSection: React.FC<TarikDataSectionProps> = ({
               <button
                 type="button"
                 onClick={() => setCheckedHeaders([...allHeaderKeys])}
-                className="px-2.5 py-1.5 text-[11px] font-semibold text-nawasena-800 bg-nawasena-50 border border-teal-200 hover:bg-nawasena-100 rounded-lg transition whitespace-nowrap shrink-0"
+                className="px-2.5 py-1.5 text-[11px] font-semibold text-[#3E1252] bg-[#8CC63F]/15 border border-[#8CC63F]/40 hover:bg-[#8CC63F]/25 rounded-lg transition whitespace-nowrap shrink-0"
               >
                 Template Lengkap ({allHeaderKeys.length} kolom)
               </button>
@@ -754,7 +754,7 @@ export const TarikDataSection: React.FC<TarikDataSectionProps> = ({
                 type="button"
                 disabled={isLoading || filteredClients.length === 0 || selectedHeaderCols.length === 0}
                 onClick={handleDownloadExcel}
-                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl shadow-xs transition whitespace-nowrap shrink-0 disabled:opacity-50"
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#8CC63F] hover:bg-[#6AAE1F] rounded-xl shadow-xs transition whitespace-nowrap shrink-0 disabled:opacity-50"
               >
                 <FileSpreadsheet className="w-4 h-4" />
                 <span>Download Excel</span>
@@ -772,7 +772,7 @@ export const TarikDataSection: React.FC<TarikDataSectionProps> = ({
           </div>
 
           {/* Panel Laporan Bulanan (Apps Script buatLaporan) */}
-          <div className="p-4 rounded-xl border border-teal-200 bg-nawasena-50/50 space-y-3">
+          <div className="p-4 rounded-xl border border-[#8CC63F]/40 bg-[#8CC63F]/10 space-y-3">
             <div>
               <h3 className="text-xs font-bold text-nawasena-900">
                 Laporan Bulanan Resmi (Simpan ke Drive &amp; Unduh 2 File)
@@ -825,7 +825,7 @@ export const TarikDataSection: React.FC<TarikDataSectionProps> = ({
                 type="button"
                 disabled={isGeneratingReport !== null}
                 onClick={() => void handleMonthlyReportAction('excel')}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl shadow-xs transition whitespace-nowrap shrink-0 disabled:opacity-60"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#8CC63F] hover:bg-[#6AAE1F] rounded-xl shadow-xs transition whitespace-nowrap shrink-0 disabled:opacity-60"
               >
                 {isGeneratingReport === 'excel' ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -847,9 +847,9 @@ export const TarikDataSection: React.FC<TarikDataSectionProps> = ({
             )}
 
             {reportResult && reportResult.key === `${reportBulan}_${reportTahun.trim()}` && (
-              <div className="flex flex-wrap items-center gap-3 rounded-lg border border-emerald-200 bg-white px-3 py-2 text-[11px] text-emerald-900">
+              <div className="flex flex-wrap items-center gap-3 rounded-lg border border-[#8CC63F]/40 bg-white px-3 py-2 text-[11px] text-[#3E1252]">
                 <span className="inline-flex items-center gap-1 font-semibold">
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                  <CheckCircle2 className="w-3.5 h-3.5 text-[#6AAE1F]" />
                   Tersimpan di Drive ({reportResult.data.totalRows ?? '-'} baris):
                 </span>
                 {reportResult.data.pdfUrl && (
@@ -868,7 +868,7 @@ export const TarikDataSection: React.FC<TarikDataSectionProps> = ({
                     href={reportResult.data.excelUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 font-bold text-emerald-700 hover:underline"
+                    className="inline-flex items-center gap-1 font-bold text-[#6AAE1F] hover:underline"
                   >
                     <span>Link Excel</span>
                     <ExternalLink className="w-3 h-3" />
@@ -959,7 +959,7 @@ export const TarikDataSection: React.FC<TarikDataSectionProps> = ({
                           <tr className="bg-nawasena-50/80 font-bold text-nawasena-900">
                             <td
                               colSpan={selectedHeaderCols.length + 1}
-                              className="py-2 px-3 border-t border-b border-teal-200 tabular-nums"
+                              className="py-2 px-3 border-t border-b border-[#8CC63F]/40 tabular-nums"
                             >
                               Subtotal {sec.groupName}: {sec.items.length} klien
                             </td>

@@ -29,6 +29,19 @@ var SPREADSHEET_ID = '';
 var SHEET_CLIENTS = 'Data Klien';
 var SHEET_STAFF = 'Data Karyawan';
 var SHEET_SUMMARY = 'Ringkasan Durasi & Pulang';
+var SHEET_PROBLEM_REPORTS = 'Laporan_Masalah';
+
+var PROBLEM_REPORT_HEADERS = [
+  'Tanggal_Jam',
+  'Nama',
+  'Peran',
+  'Layar',
+  'Perangkat',
+  'Masalah_Yang_Diketik',
+  'Link_Screenshot',
+  'Status',
+  'Balasan_Admin',
+];
 
 var CLIENT_HEADER_ROW = 3;
 var CLIENT_DATA_START_ROW = 4;
@@ -225,9 +238,10 @@ function getClientsSheet() {
     var sheets = ss.getSheets();
     var staffLower = SHEET_STAFF.toLowerCase();
     var summaryLower = SHEET_SUMMARY.toLowerCase();
+    var problemLower = SHEET_PROBLEM_REPORTS.toLowerCase();
     for (var i = 0; i < sheets.length; i++) {
       var sName = String(sheets[i].getName() || '').trim().toLowerCase();
-      if (sName === staffLower || sName === summaryLower) continue;
+      if (sName === staffLower || sName === summaryLower || sName === problemLower) continue;
       var lr = sheets[i].getLastRow();
       var lc = sheets[i].getLastColumn();
       if (lr > 0 && lc > 0) {
@@ -252,7 +266,7 @@ function getClientsSheet() {
     if (!sheet) {
       for (var j = 0; j < sheets.length; j++) {
         var nm = String(sheets[j].getName() || '').trim().toLowerCase();
-        if (nm !== staffLower && nm !== summaryLower) {
+        if (nm !== staffLower && nm !== summaryLower && nm !== problemLower) {
           sheet = sheets[j];
           break;
         }
@@ -1791,6 +1805,96 @@ function trashDriveFilesFromUrls(urlsList) {
   };
 }
 
+function deleteDriveFileByIdOrUrl(rawFileId, rawUrl) {
+  var fid = String(rawFileId || '').trim();
+  if (!fid && rawUrl) {
+    var extracted = extractDriveFileIdsFromText(rawUrl);
+    if (extracted.length > 0) fid = extracted[0];
+  }
+  if (!fid) {
+    return { deleted: false, fileId: '', method: 'none', message: 'File ID Drive kosong.' };
+  }
+  // Coba hapus permanen via Advanced Drive Service jika aktif, fallback ke setTrashed(true)
+  try {
+    if (typeof Drive !== 'undefined' && Drive && Drive.Files && typeof Drive.Files.remove === 'function') {
+      Drive.Files.remove(fid);
+      return { deleted: true, fileId: fid, method: 'drive_files_delete', message: 'Foto lama sudah dihapus dari Drive.' };
+    }
+  } catch (errAdv) {
+    // Fallback ke DriveApp
+  }
+  try {
+    var f = DriveApp.getFileById(fid);
+    if (f && !f.isTrashed()) {
+      f.setTrashed(true);
+    }
+    return { deleted: true, fileId: fid, method: 'drive_app_trash', message: 'Foto lama sudah dihapus dari Drive.' };
+  } catch (errTrash) {
+    return {
+      deleted: false,
+      fileId: fid,
+      method: 'error',
+      message: errTrash && errTrash.message ? errTrash.message : String(errTrash),
+    };
+  }
+}
+
+function getProblemReportsSheet() {
+  var ss = getTargetSpreadsheet();
+  var sheet = findSheetByNameInsensitive(ss, SHEET_PROBLEM_REPORTS);
+  if (!sheet) {
+    sheet = ss.insertSheet(SHEET_PROBLEM_REPORTS);
+  }
+  try {
+    sheet.setTabColor('#5E217A');
+  } catch (e) {}
+  var lastRow = sheet.getLastRow();
+  var lastCol = sheet.getLastColumn();
+  if (lastRow === 0 || lastCol < PROBLEM_REPORT_HEADERS.length) {
+    sheet.getRange(1, 1, 1, PROBLEM_REPORT_HEADERS.length).setValues([PROBLEM_REPORT_HEADERS]);
+    var hdr = sheet.getRange(1, 1, 1, PROBLEM_REPORT_HEADERS.length);
+    hdr.setBackground('#5E217A');
+    hdr.setFontColor('#ffffff');
+    hdr.setFontWeight('bold');
+    hdr.setHorizontalAlignment('center');
+    hdr.setVerticalAlignment('middle');
+    sheet.setRowHeight(1, 32);
+    var widths = [165, 160, 110, 180, 95, 360, 220, 110, 320];
+    for (var w = 0; w < widths.length; w++) {
+      sheet.setColumnWidth(w + 1, widths[w]);
+    }
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
+}
+
+function readProblemReports() {
+  var sheet = getProblemReportsSheet();
+  var lastRow = sheet.getLastRow();
+  if (lastRow < 2) return [];
+  var values = sheet.getRange(2, 1, lastRow - 1, PROBLEM_REPORT_HEADERS.length).getValues();
+  var list = [];
+  for (var r = 0; r < values.length; r++) {
+    var row = values[r];
+    var issueText = String(row[5] || '').trim();
+    var reporterName = String(row[1] || '').trim();
+    if (!issueText && !reporterName) continue;
+    list.push({
+      rowNumber: r + 2,
+      Tanggal_Jam: String(row[0] || ''),
+      Nama: reporterName,
+      Peran: String(row[2] || ''),
+      Layar: String(row[3] || ''),
+      Perangkat: String(row[4] || ''),
+      Masalah_Yang_Diketik: issueText,
+      Link_Screenshot: String(row[6] || ''),
+      Status: String(row[7] || 'Baru'),
+      Balasan_Admin: String(row[8] || ''),
+    });
+  }
+  return list.reverse();
+}
+
 function formatDateYmd(val) {
   if (!val) return '';
   if (Object.prototype.toString.call(val) === '[object Date]' && !isNaN(val.getTime())) {
@@ -1833,6 +1937,14 @@ function doGet(e) {
       staffSupported: true,
       staff: readAllStaff(),
       brandLogoUrl: brandLogoUrl,
+    });
+  }
+
+  if (action === 'getProblemReports') {
+    return jsonOut({
+      status: 'success',
+      reportsSupported: true,
+      reports: readProblemReports(),
     });
   }
 
@@ -2454,6 +2566,103 @@ function doPost(e) {
 
     if (action === 'buatLaporan') {
       return handleCreateMonthlyReport(payload.bulan || '', payload.tahun || '');
+    }
+
+    if (action === 'deleteDriveFile') {
+      var delDriveRes = deleteDriveFileByIdOrUrl(payload.fileId, payload.fileUrl);
+      if (payload.rowNumber && payload.columnKey) {
+        try {
+          var cSheet = getClientsSheet();
+          var cHeaders = ensureClientHeaders(cSheet);
+          var cHeaderRow = findClientHeaderRow(cSheet) || CLIENT_HEADER_ROW;
+          var cMap = getHeaderMap(cHeaders);
+          var tRow = Number(payload.rowNumber);
+          var cKey = String(payload.columnKey || '').trim();
+          if (tRow > cHeaderRow && tRow <= cSheet.getLastRow() && cMap[cKey] !== undefined) {
+            cSheet.getRange(tRow, cMap[cKey] + 1).setValue('');
+          }
+        } catch (errCell) {}
+      }
+      return jsonOut({
+        status: delDriveRes.deleted ? 'success' : 'error',
+        deleteDriveSupported: true,
+        deleted: delDriveRes.deleted,
+        fileId: delDriveRes.fileId,
+        method: delDriveRes.method,
+        message: delDriveRes.message,
+      });
+    }
+
+    if (action === 'submitProblemReport') {
+      var repSheet = getProblemReportsSheet();
+      var screenshotUrl = String(payload.linkScreenshot || '').trim();
+      if (payload.screenshotBase64) {
+        try {
+          screenshotUrl = saveBase64ToDrive(
+            DRIVE_FOLDERS.reports,
+            payload.screenshotFileName || ('Laporan_Masalah_' + Date.now() + '.jpg'),
+            payload.screenshotMimeType || 'image/jpeg',
+            payload.screenshotBase64
+          );
+        } catch (errSs) {
+          screenshotUrl = 'Gagal upload screenshot: ' + (errSs && errSs.message ? errSs.message : String(errSs));
+        }
+      }
+      var tanggalJam = String(payload.tanggalJam || Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm:ss'));
+      var namaRep = String(payload.nama || 'Staf').trim();
+      var peranRep = String(payload.peran || 'Konselor').trim();
+      var layarRep = String(payload.layar || 'Dashboard').trim();
+      var perangkatRep = String(payload.perangkat || 'Laptop').trim();
+      var masalahRep = String(payload.masalah || '').trim();
+      var nextRepRow = Math.max(repSheet.getLastRow(), 1) + 1;
+      repSheet.getRange(nextRepRow, 1, 1, PROBLEM_REPORT_HEADERS.length).setValues([[
+        tanggalJam,
+        namaRep,
+        peranRep,
+        layarRep,
+        perangkatRep,
+        masalahRep,
+        screenshotUrl,
+        'Baru',
+        '',
+      ]]);
+      return jsonOut({
+        status: 'success',
+        reportsSupported: true,
+        report: {
+          rowNumber: nextRepRow,
+          Tanggal_Jam: tanggalJam,
+          Nama: namaRep,
+          Peran: peranRep,
+          Layar: layarRep,
+          Perangkat: perangkatRep,
+          Masalah_Yang_Diketik: masalahRep,
+          Link_Screenshot: screenshotUrl,
+          Status: 'Baru',
+          Balasan_Admin: '',
+        },
+        message: 'Laporanmu sudah dikirim ke Admin. Admin akan hubungi kamu.',
+      });
+    }
+
+    if (action === 'replyProblemReport') {
+      var repSheet2 = getProblemReportsSheet();
+      var rNum = Number(payload.rowNumber || 0);
+      if (rNum < 2 || rNum > repSheet2.getLastRow()) {
+        return jsonOut({ status: 'error', message: 'Baris laporan masalah tidak ditemukan.' });
+      }
+      var nextStatus = String(payload.status || 'Ditangani').trim() || 'Ditangani';
+      var replyText = String(payload.balasanAdmin || '').trim();
+      repSheet2.getRange(rNum, 8).setValue(nextStatus);
+      repSheet2.getRange(rNum, 9).setValue(replyText);
+      return jsonOut({
+        status: 'success',
+        reportsSupported: true,
+        rowNumber: rNum,
+        Status: nextStatus,
+        Balasan_Admin: replyText,
+        message: 'Balasan Admin tersimpan ke tab Laporan_Masalah.',
+      });
     }
 
     if (action === 'resequenceRecords') {

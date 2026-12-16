@@ -927,3 +927,243 @@ export async function uploadBrandLogoToGas(params: {
         : 'Logo yayasan berhasil diunggah ke folder Google Drive karyawan & langsung aktif.'),
   };
 }
+
+export interface DeleteDriveFileResponse {
+  supported: boolean;
+  deleted: boolean;
+  fileId: string;
+  message: string;
+}
+
+/**
+ * Menghapus file lama dari Google Drive berdasarkan File ID (atau URL Drive)
+ * sebelum mengganti atau menghapus foto di form klien.
+ */
+export async function deleteDriveFileFromGas(params: {
+  fileId?: string;
+  fileUrl?: string;
+  rowNumber?: number;
+  columnKey?: string;
+}): Promise<DeleteDriveFileResponse> {
+  const response = await fetch(getGasApiUrl(), {
+    method: 'POST',
+    redirect: 'follow',
+    headers: {
+      'Content-Type': 'text/plain;charset=utf-8',
+    },
+    body: JSON.stringify({
+      action: 'deleteDriveFile',
+      fileId: params.fileId || '',
+      fileUrl: params.fileUrl || '',
+      rowNumber: params.rowNumber,
+      columnKey: params.columnKey,
+    }),
+  });
+
+  if (!response.ok) {
+    throw new Error(`Gagal menghapus file dari Google Drive (HTTP ${response.status}).`);
+  }
+
+  const text = (await response.text()).trim();
+  if (text.startsWith('<')) {
+    throw new Error('Server Google Apps Script mengembalikan HTML saat menghapus file Drive.');
+  }
+
+  const json = JSON.parse(text) as {
+    status?: string;
+    deleteDriveSupported?: boolean;
+    deleted?: boolean;
+    fileId?: string;
+    message?: string;
+  };
+
+  if (json.status === 'error' && json.deleteDriveSupported === true) {
+    throw new Error(json.message || 'Gagal menghapus file lama dari Google Drive.');
+  }
+
+  const supported = json.deleteDriveSupported === true;
+  if (!supported) {
+    return {
+      supported: false,
+      deleted: false,
+      fileId: params.fileId || '',
+      message:
+        'Foto dihapus dari form. Pastikan Code.gs terbaru sudah di-deploy agar penghapusan langsung ke Google Drive aktif.',
+    };
+  }
+
+  return {
+    supported: true,
+    deleted: Boolean(json.deleted),
+    fileId: String(json.fileId || params.fileId || ''),
+    message: json.message || 'Foto lama sudah dihapus dari Drive.',
+  };
+}
+
+export interface ProblemReportRecord {
+  rowNumber?: number;
+  Tanggal_Jam: string;
+  Nama: string;
+  Peran: string;
+  Layar: string;
+  Perangkat: string;
+  Masalah_Yang_Diketik: string;
+  Link_Screenshot: string;
+  Status: 'Baru' | 'Ditangani' | 'Selesai' | string;
+  Balasan_Admin: string;
+}
+
+export async function fetchProblemReportsFromGas(): Promise<{
+  supported: boolean;
+  reports: ProblemReportRecord[];
+}> {
+  const baseUrl = getGasApiUrl();
+  const sep = baseUrl.includes('?') ? '&' : '?';
+  const response = await fetch(`${baseUrl}${sep}action=getProblemReports&_t=${Date.now()}`, {
+    method: 'GET',
+    redirect: 'follow',
+  });
+
+  if (!response.ok) {
+    throw new Error(`Gagal memuat laporan masalah (HTTP ${response.status}).`);
+  }
+
+  const text = (await response.text()).trim();
+  if (text.startsWith('<')) {
+    throw new Error('Server mengembalikan HTML saat memuat laporan masalah.');
+  }
+
+  const json = JSON.parse(text) as {
+    status?: string;
+    reportsSupported?: boolean;
+    reports?: ProblemReportRecord[];
+    data?: unknown[];
+  };
+
+  if (!json.reportsSupported || !Array.isArray(json.reports)) {
+    return { supported: false, reports: [] };
+  }
+
+  return {
+    supported: true,
+    reports: json.reports,
+  };
+}
+
+export async function submitProblemReportToGas(params: {
+  tanggalJam: string;
+  nama: string;
+  peran: string;
+  layar: string;
+  perangkat: string;
+  masalah: string;
+  screenshotFileName?: string;
+  screenshotMimeType?: string;
+  screenshotBase64?: string;
+}): Promise<{
+  supported: boolean;
+  report: ProblemReportRecord;
+  message: string;
+}> {
+  const response = await fetch(getGasApiUrl(), {
+    method: 'POST',
+    redirect: 'follow',
+    headers: {
+      'Content-Type': 'text/plain;charset=utf-8',
+    },
+    body: JSON.stringify({
+      action: 'submitProblemReport',
+      tanggalJam: params.tanggalJam,
+      nama: params.nama,
+      peran: params.peran,
+      layar: params.layar,
+      perangkat: params.perangkat,
+      masalah: params.masalah,
+      screenshotFileName: params.screenshotFileName || '',
+      screenshotMimeType: params.screenshotMimeType || 'image/jpeg',
+      screenshotBase64: params.screenshotBase64 || '',
+    }),
+  });
+
+  if (!response.ok) {
+    throw new Error(`Gagal mengirim laporan masalah (HTTP ${response.status}).`);
+  }
+
+  const text = (await response.text()).trim();
+  if (text.startsWith('<')) {
+    throw new Error('Server mengembalikan HTML saat mengirim laporan masalah.');
+  }
+
+  const json = JSON.parse(text) as {
+    status?: string;
+    reportsSupported?: boolean;
+    report?: ProblemReportRecord;
+    message?: string;
+  };
+
+  if (json.status === 'error') {
+    throw new Error(json.message || 'Gagal mengirim laporan masalah ke Admin.');
+  }
+
+  const fallbackReport: ProblemReportRecord = {
+    Tanggal_Jam: params.tanggalJam,
+    Nama: params.nama,
+    Peran: params.peran,
+    Layar: params.layar,
+    Perangkat: params.perangkat,
+    Masalah_Yang_Diketik: params.masalah,
+    Link_Screenshot: '',
+    Status: 'Baru',
+    Balasan_Admin: '',
+  };
+
+  return {
+    supported: Boolean(json.reportsSupported),
+    report: json.report || fallbackReport,
+    message: json.message || 'Laporanmu sudah dikirim ke Admin. Admin akan hubungi kamu.',
+  };
+}
+
+export async function replyProblemReportInGas(params: {
+  rowNumber: number;
+  status: 'Baru' | 'Ditangani' | 'Selesai' | string;
+  balasanAdmin: string;
+}): Promise<{ supported: boolean; message: string }> {
+  const response = await fetch(getGasApiUrl(), {
+    method: 'POST',
+    redirect: 'follow',
+    headers: {
+      'Content-Type': 'text/plain;charset=utf-8',
+    },
+    body: JSON.stringify({
+      action: 'replyProblemReport',
+      rowNumber: params.rowNumber,
+      status: params.status,
+      balasanAdmin: params.balasanAdmin,
+    }),
+  });
+
+  if (!response.ok) {
+    throw new Error(`Gagal menyimpan balasan Admin (HTTP ${response.status}).`);
+  }
+
+  const text = (await response.text()).trim();
+  if (text.startsWith('<')) {
+    throw new Error('Server mengembalikan HTML saat membalas laporan masalah.');
+  }
+
+  const json = JSON.parse(text) as {
+    status?: string;
+    reportsSupported?: boolean;
+    message?: string;
+  };
+
+  if (json.status === 'error') {
+    throw new Error(json.message || 'Gagal memperbarui status laporan masalah.');
+  }
+
+  return {
+    supported: Boolean(json.reportsSupported),
+    message: json.message || 'Balasan Admin berhasil disimpan.',
+  };
+}

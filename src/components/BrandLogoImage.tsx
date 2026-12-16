@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { HeartHandshake } from 'lucide-react';
 import { resolvePhotoCandidates } from '../utils/helpers';
+
+export const DEFAULT_NAI_LOGO_SRC = '/assets/aistudio/image_980b5141.png';
 
 interface BrandLogoImageProps {
   logo?: string | null;
@@ -13,28 +14,25 @@ interface BrandLogoImageProps {
 
 export const BrandLogoImage: React.FC<BrandLogoImageProps> = ({
   logo,
-  alt = 'Logo Yayasan Rehabilitasi Nawasena Arsa Indonesia',
-  wrapperClassName = 'w-11 h-11 rounded-xl bg-white border border-slate-200 p-1 flex items-center justify-center shadow-sm shrink-0 overflow-hidden',
-  fallbackWrapperClassName = 'w-11 h-11 rounded-xl bg-gradient-to-br from-nawasena-600 to-emerald-700 flex items-center justify-center text-white shadow-md shrink-0',
-  iconClassName = 'w-6 h-6',
-  imgClassName = 'w-full h-full object-contain',
+  alt = 'Logo NAI - Yayasan Rehabilitasi Nawasena Arsa Indonesia',
+  wrapperClassName = 'h-10 w-auto max-w-[110px] rounded-lg bg-white border border-slate-200 px-1.5 py-1 flex items-center justify-center shadow-xs shrink-0 overflow-hidden',
+  imgClassName = 'h-full w-auto object-contain',
 }) => {
-  const candidates = useMemo(() => resolvePhotoCandidates(logo), [logo]);
+  const candidates = useMemo(() => {
+    const custom = resolvePhotoCandidates(logo);
+    if (!custom.includes(DEFAULT_NAI_LOGO_SRC)) {
+      return [...custom, DEFAULT_NAI_LOGO_SRC];
+    }
+    return custom;
+  }, [logo]);
+
   const [candidateIdx, setCandidateIdx] = useState(0);
 
   useEffect(() => {
     setCandidateIdx(0);
   }, [candidates]);
 
-  const currentUrl = candidates[candidateIdx] ?? null;
-
-  if (!currentUrl) {
-    return (
-      <div className={fallbackWrapperClassName}>
-        <HeartHandshake className={iconClassName} />
-      </div>
-    );
-  }
+  const currentUrl = candidates[candidateIdx] ?? DEFAULT_NAI_LOGO_SRC;
 
   return (
     <div className={wrapperClassName}>
@@ -42,7 +40,11 @@ export const BrandLogoImage: React.FC<BrandLogoImageProps> = ({
         src={currentUrl}
         alt={alt}
         referrerPolicy="no-referrer"
-        onError={() => setCandidateIdx((prev) => prev + 1)}
+        onError={() => {
+          if (candidateIdx < candidates.length - 1) {
+            setCandidateIdx((prev) => prev + 1);
+          }
+        }}
         className={imgClassName}
       />
     </div>

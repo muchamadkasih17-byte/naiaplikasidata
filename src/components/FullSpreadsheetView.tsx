@@ -155,7 +155,7 @@ export const FullSpreadsheetView: React.FC<FullSpreadsheetViewProps> = ({
             type="button"
             onClick={onRefresh}
             disabled={isLoading}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-xl transition disabled:opacity-50 whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#8CC63F] hover:bg-[#6AAE1F] rounded-xl transition disabled:opacity-50 whitespace-nowrap"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
             <span>Muat Ulang dari Sheet</span>
@@ -183,9 +183,9 @@ export const FullSpreadsheetView: React.FC<FullSpreadsheetViewProps> = ({
               <button
                 type="button"
                 onClick={handleExportSelectedCsv}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-emerald-800 bg-white border border-emerald-300 hover:bg-emerald-50 rounded-xl shadow-xs transition whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-[#5E217A] bg-white border border-purple-300 hover:bg-purple-50 rounded-xl shadow-xs transition whitespace-nowrap"
               >
-                <Download className="w-3.5 h-3.5 text-emerald-600" />
+                <Download className="w-3.5 h-3.5 text-[#5E217A]" />
                 <span>Unduh Excel (CSV) Terpilih</span>
               </button>
               <button
@@ -266,7 +266,7 @@ export const FullSpreadsheetView: React.FC<FullSpreadsheetViewProps> = ({
                                     target="_blank"
                                     rel="noopener noreferrer"
                                     title={p.url}
-                                    className="inline-flex items-center gap-1 text-[11px] font-mono text-teal-700 font-semibold hover:underline min-w-0"
+                                    className="inline-flex items-center gap-1 text-[11px] font-mono text-[#5E217A] font-semibold hover:underline min-w-0"
                                   >
                                     <span className="truncate max-w-[195px]">
                                       {p.label ? `${p.label}: ` : ''}Buka Foto Drive
@@ -288,9 +288,9 @@ export const FullSpreadsheetView: React.FC<FullSpreadsheetViewProps> = ({
                           key={col.key}
                           className={`py-2 px-3 border-r border-slate-200 ${
                             col.key === 'NAMA SEMENTARA'
-                              ? 'font-semibold text-teal-800 bg-teal-50/40'
+                              ? 'font-semibold text-[#6AAE1F] bg-[#8CC63F]/10'
                               : col.key === 'NAMA LENGKAP'
-                                ? 'font-semibold text-slate-900 bg-sky-50/35'
+                                ? 'font-semibold text-[#3E1252] bg-purple-50/50'
                                 : 'text-slate-700'
                           } ${
                             col.isDate || col.key.includes('NO') || col.key === 'NIK'

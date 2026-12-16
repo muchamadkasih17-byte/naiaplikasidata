@@ -151,7 +151,7 @@ export const AsalKedatanganView: React.FC<AsalKedatanganViewProps> = ({
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
           <p className="text-xs font-medium text-slate-500">Rujukan BNNK / BNNP</p>
-          <p className="text-2xl font-bold text-teal-700 mt-1 font-mono tabular-nums">
+          <p className="text-2xl font-bold text-[#6AAE1F] mt-1 font-mono tabular-nums">
             {summaryCards.bnnTotal}
           </p>
           <p className="text-[11px] text-slate-400 mt-1">
@@ -161,7 +161,7 @@ export const AsalKedatanganView: React.FC<AsalKedatanganViewProps> = ({
 
         <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
           <p className="text-xs font-medium text-slate-500">Jalur Mandiri / Volountry</p>
-          <p className="text-2xl font-bold text-sky-700 mt-1 font-mono tabular-nums">
+          <p className="text-2xl font-bold text-[#5E217A] mt-1 font-mono tabular-nums">
             {summaryCards.mandiriTotal}
           </p>
           <p className="text-[11px] text-slate-400 mt-1">
@@ -209,7 +209,7 @@ export const AsalKedatanganView: React.FC<AsalKedatanganViewProps> = ({
                 <th className="py-3 px-4 text-center text-amber-700 bg-amber-50/60">
                   Sedang Dirawat
                 </th>
-                <th className="py-3 px-4 text-center text-emerald-700 bg-emerald-50/60">
+                <th className="py-3 px-4 text-center text-[#3E1252] bg-[#8CC63F]/15">
                   Sudah Pulang
                 </th>
                 <th className="py-3 px-4 text-center">Rawat Inap</th>
@@ -237,7 +237,7 @@ export const AsalKedatanganView: React.FC<AsalKedatanganViewProps> = ({
                   <td className="py-3 px-4 text-center font-semibold font-mono tabular-nums text-amber-700 bg-amber-50/40">
                     {r.dirawat}
                   </td>
-                  <td className="py-3 px-4 text-center font-semibold font-mono tabular-nums text-emerald-700 bg-emerald-50/40">
+                  <td className="py-3 px-4 text-center font-semibold font-mono tabular-nums text-[#6AAE1F] bg-[#8CC63F]/10">
                     {r.pulang}
                   </td>
                   <td className="py-3 px-4 text-center font-mono tabular-nums text-slate-700">
@@ -280,7 +280,7 @@ export const AsalKedatanganView: React.FC<AsalKedatanganViewProps> = ({
                 <td className="py-3 px-4 text-center bg-amber-100 text-amber-900 font-mono tabular-nums">
                   {rowsData.reduce((s, r) => s + r.dirawat, 0)}
                 </td>
-                <td className="py-3 px-4 text-center bg-emerald-100 text-emerald-900 font-mono tabular-nums">
+                <td className="py-3 px-4 text-center bg-[#8CC63F]/25 text-[#3E1252] font-mono tabular-nums">
                   {rowsData.reduce((s, r) => s + r.pulang, 0)}
                 </td>
                 <td className="py-3 px-4 text-center bg-slate-100 font-mono tabular-nums">
@@ -363,7 +363,7 @@ export const AsalKedatanganView: React.FC<AsalKedatanganViewProps> = ({
                       </td>
                       <td className="py-2.5 px-4">
                         {tglPulang ? (
-                          <span className="text-emerald-700 font-medium">
+                          <span className="text-[#6AAE1F] font-medium">
                             Pulang ({tglPulang})
                           </span>
                         ) : (

@@ -130,8 +130,8 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
   const statusBadge = isPulangCepat
     ? { label: 'Pulang Cepat', cls: 'bg-rose-600 text-white' }
     : isDischarged
-      ? { label: 'Sudah Pulang', cls: 'bg-emerald-600 text-white' }
-      : { label: 'Aktif', cls: 'bg-white/20 text-white border border-white/30' };
+      ? { label: 'Sudah Pulang', cls: 'bg-[#5E217A] text-white' }
+      : { label: 'Aktif', cls: 'bg-white/25 text-white border border-white/40' };
 
   const assignedKonselor = String(client['NAMA KONSELOR'] || '').trim().toLowerCase();
   const currentStaffName = String(loggedInStaff?.name || '').trim().toLowerCase();
@@ -162,7 +162,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
     const pageWidth = doc.internal.pageSize.getWidth();
     const marginX = 32;
 
-    doc.setFillColor(19, 78, 74);
+    doc.setFillColor(106, 174, 31);
     doc.rect(marginX, 24, pageWidth - marginX * 2, 48, 'F');
     doc.setTextColor(255, 255, 255);
     doc.setFont('helvetica', 'bold');
@@ -216,7 +216,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
           lineWidth: 0.5,
         },
         headStyles: {
-          fillColor: [19, 78, 74],
+          fillColor: [106, 174, 31],
           textColor: [255, 255, 255],
           fontStyle: 'bold',
           fontSize: 9,
@@ -312,10 +312,10 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
           className="bg-white w-full max-w-4xl rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[92vh]"
           onClick={(e) => e.stopPropagation()}
         >
-          {/* Header Dark Teal */}
-          <div className="px-5 py-4 bg-teal-900 text-white flex flex-wrap justify-between items-center gap-3 shrink-0">
+          {/* Header Hijau NAI */}
+          <div className="px-5 py-4 bg-[#6AAE1F] text-white flex flex-wrap justify-between items-center gap-3 shrink-0">
             <div className="flex items-center gap-3 min-w-0">
-              <div className="w-10 h-10 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
+              <div className="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center shrink-0">
                 <FileText className="w-5 h-5" />
               </div>
               <div className="min-w-0">
@@ -329,7 +329,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                     {statusBadge.label}
                   </span>
                 </div>
-                <p className="text-xs text-teal-100 truncate mt-0.5">
+                <p className="text-xs text-lime-50 truncate mt-0.5">
                   Nama Sementara: <strong>{namaSementara}</strong> · Tgl Kedatangan:{' '}
                   <span className="font-mono">{arrivalDisplay}</span> · Konselor:{' '}
                   <strong>{konselorName}</strong>
@@ -400,8 +400,8 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                   isPulangCepat
                     ? 'text-rose-600'
                     : isDischarged
-                      ? 'text-emerald-700'
-                      : 'text-teal-800'
+                      ? 'text-[#5E217A]'
+                      : 'text-[#6AAE1F]'
                 }`}
               >
                 {statusBadge.label}
@@ -412,8 +412,8 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
 
           {/* Banner Read-Only Jika Sudah Pulang */}
           {isDischarged && (
-            <div className="px-5 py-2.5 bg-emerald-50 border-b border-emerald-200 flex items-center gap-2 text-xs font-medium text-emerald-900 shrink-0">
-              <Lock className="w-4 h-4 text-emerald-700 shrink-0" />
+            <div className="px-5 py-2.5 bg-purple-50 border-b border-purple-200 flex items-center gap-2 text-xs font-medium text-[#3E1252] shrink-0">
+              <Lock className="w-4 h-4 text-[#5E217A] shrink-0" />
               <span>
                 Klien berstatus <strong>Sudah Pulang</strong>. Data hanya dapat dilihat dan tidak dapat diedit lagi.
               </span>
@@ -427,7 +427,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
               onClick={() => setActiveFilterSection('all')}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition whitespace-nowrap shrink-0 ${
                 activeFilterSection === 'all'
-                  ? 'bg-teal-800 text-white'
+                  ? 'bg-[#5E217A] text-white'
                   : 'text-slate-600 hover:bg-slate-100'
               }`}
             >
@@ -440,7 +440,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                 onClick={() => setActiveFilterSection(sec.id)}
                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition whitespace-nowrap shrink-0 ${
                   activeFilterSection === sec.id
-                    ? 'bg-teal-800 text-white'
+                    ? 'bg-[#5E217A] text-white'
                     : 'text-slate-600 hover:bg-slate-100'
                 }`}
               >
@@ -458,10 +458,10 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
               return (
                 <div
                   key={section.id}
-                  className="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-3"
+                  className="p-4 bg-[#F7F9F2] rounded-xl border border-slate-200 space-y-3"
                 >
                   <div className="flex items-center justify-between border-b border-slate-200/80 pb-2">
-                    <h4 className="text-xs font-bold uppercase tracking-wider text-teal-800">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-[#5E217A]">
                       {section.id}. {section.title}
                     </h4>
                   </div>
@@ -484,7 +484,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                             <dd className="mt-1 space-y-1 text-sm text-slate-900 font-semibold">
                               {contacts.map((item, idx) => (
                                 <div key={idx} className="flex items-baseline gap-2">
-                                  <span className="text-xs font-mono text-teal-800 tabular-nums">
+                                  <span className="text-xs font-mono text-[#6AAE1F] tabular-nums">
                                     {idx + 1}.
                                   </span>
                                   <span>{item}</span>
@@ -524,7 +524,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
           </div>
 
           {/* Sticky Bottom: Tombol Merah Besar Pulangkan Klien (Hanya Konselor Klien Ini) */}
-          <div className="px-5 py-3.5 bg-white border-t border-slate-200 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 shrink-0 sticky bottom-0">
+          <div className="px-5 py-3.5 pb-20 sm:pb-4 bg-white border-t border-slate-200 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 shrink-0 sticky bottom-0">
             {canDischargeThisClient ? (
               <button
                 type="button"
@@ -601,13 +601,13 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                 />
               </div>
 
-              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between">
+              <div className="p-3.5 rounded-xl bg-[#F7F9F2] border border-slate-200 flex items-center justify-between">
                 <span className="text-xs font-semibold text-slate-600">Hari Perawatan</span>
                 <span
                   className={`text-sm font-extrabold font-mono tabular-nums ${
                     computedDays !== null && computedDays < 23
                       ? 'text-rose-600'
-                      : 'text-emerald-700'
+                      : 'text-[#6AAE1F]'
                   }`}
                 >
                   {computedDays !== null ? `${computedDays} Hari` : '-'}

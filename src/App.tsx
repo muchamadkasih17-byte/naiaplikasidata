@@ -10,10 +10,15 @@ import {
   Bell,
   CheckCircle2,
   Download,
+  ExternalLink,
+  HelpCircle,
   LayoutDashboard,
+  Loader2,
   LogOut,
   MapPin,
+  MessageSquare,
   RefreshCw,
+  Send,
   Settings,
   Table,
   TrendingUp,
@@ -23,8 +28,12 @@ import {
 import { ClientRecord } from './types/client';
 import {
   fetchClientsWithNotifications,
+  fetchProblemReportsFromGas,
   fetchStaffFromGas,
+  ProblemReportRecord,
+  replyProblemReportInGas,
   saveStaffToGas,
+  submitProblemReportToGas,
   uploadBrandLogoToGas,
   uploadStaffAvatarToGas,
 } from './services/api';
@@ -36,6 +45,7 @@ import {
   dismissStaffAssignmentNotification,
   exportClientsToCsv,
   formatCellValue,
+  formatTimestampDisplay,
   getEarlyDischargeAlertsForMasterAdmin,
   getPendingStaffClientTasks,
   getStaffAssignmentRoleForClient,
@@ -63,6 +73,7 @@ import { AsalKedatanganView } from './components/AsalKedatanganView';
 import { FullSpreadsheetView } from './components/FullSpreadsheetView';
 import { SpreadsheetImportView } from './components/SpreadsheetImportView';
 import { TarikDataSection } from './components/TarikDataSection';
+import { HelpCenterModal } from './components/HelpCenterModal';
 import {
   DEFAULT_STAFF_MEMBERS,
   normalizeStaffMembers,
@@ -139,12 +150,41 @@ function readInitialAuthState(staffList: StaffMember[]): {
   }
 }
 
+const PROBLEM_REPORTS_CACHE_KEY = 'nai_problem_reports_cache_v1';
+
+function readCachedProblemReports(): ProblemReportRecord[] {
+  try {
+    const raw = localStorage.getItem(PROBLEM_REPORTS_CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as ProblemReportRecord[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeCachedProblemReports(reports: ProblemReportRecord[]): void {
+  try {
+    localStorage.setItem(PROBLEM_REPORTS_CACHE_KEY, JSON.stringify(reports.slice(0, 100)));
+  } catch {
+    // Abaikan kuota penyimpanan
+  }
+}
+
 export default function App() {
   const [activeView, setActiveView] = useState<MainView>('dashboard');
   const [klienSubView, setKlienSubView] = useState<KlienSubView>('daftar');
   const [laporanSubView, setLaporanSubView] = useState<LaporanSubView>('diagram');
-  const [loginPopupMode, setLoginPopupMode] = useState<'blue' | 'red' | null>(null);
+  const [loginPopupMode, setLoginPopupMode] = useState<'purple' | 'red' | 'admin_report' | null>(null);
   const [clients, setClients] = useState<ClientRecord[]>([]);
+  const [problemReports, setProblemReports] = useState<ProblemReportRecord[]>(() =>
+    readCachedProblemReports()
+  );
+  const [isHelpOpen, setIsHelpOpen] = useState(false);
+  const [isSubmittingReport, setIsSubmittingReport] = useState(false);
+  const [replyDraftByIdx, setReplyDraftByIdx] = useState<Record<number, string>>({});
+  const [replyStatusByIdx, setReplyStatusByIdx] = useState<Record<number, string>>({});
+  const [savingReplyIdx, setSavingReplyIdx] = useState<number | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedClient, setSelectedClient] = useState<ClientRecord | null>(null);
@@ -211,9 +251,33 @@ export default function App() {
     [loggedInStaff, clients, notifTick]
   );
 
+  const pendingProblemReports = useMemo(
+    () =>
+      problemReports.filter(
+        (r) => String(r.Status || 'Baru').trim().toLowerCase() === 'baru'
+      ),
+    [problemReports]
+  );
+
+  const staffVisibleReports = useMemo(() => {
+    if (!loggedInStaff) return [];
+    if (isSuperAdmin) return problemReports;
+    const me = loggedInStaff.name.trim().toLowerCase();
+    return problemReports.filter(
+      (r) => String(r.Nama || '').trim().toLowerCase() === me
+    );
+  }, [problemReports, loggedInStaff, isSuperAdmin]);
+
+  const staffRepliedReportsCount = useMemo(() => {
+    if (isSuperAdmin) return 0;
+    return staffVisibleReports.filter(
+      (r) => String(r.Balasan_Admin || '').trim() !== ''
+    ).length;
+  }, [staffVisibleReports, isSuperAdmin]);
+
   const totalNotificationCount = isSuperAdmin
-    ? earlyDischargeAlerts.length
-    : pendingTasks.length;
+    ? earlyDischargeAlerts.length + pendingProblemReports.length
+    : pendingTasks.length + staffRepliedReportsCount;
 
   const canEditClient = useCallback(
     (client: ClientRecord) => canStaffEditClient(client, loggedInStaff),
@@ -299,6 +363,18 @@ export default function App() {
     },
     [pushBackHistory]
   );
+
+  const loadProblemReports = useCallback(async () => {
+    try {
+      const res = await fetchProblemReportsFromGas();
+      if (res.supported) {
+        setProblemReports(res.reports);
+        writeCachedProblemReports(res.reports);
+      }
+    } catch {
+      // Abaikan jika Code.gs belum diperbarui ke versi terbaru
+    }
+  }, []);
 
   const loadClients = useCallback(async (silent = false) => {
     const activeStaffAtStart = loggedInStaffIdRef.current;
@@ -416,9 +492,10 @@ export default function App() {
   useEffect(() => {
     if (loggedInStaff) {
       void loadClients();
+      void loadProblemReports();
       void syncStaffWithServer(false);
     }
-  }, [loggedInStaff?.id, loadClients, syncStaffWithServer]);
+  }, [loggedInStaff?.id, loadClients, loadProblemReports, syncStaffWithServer]);
 
   // Sinkronkan data berkala & saat tab kembali aktif agar notifikasi kepulangan dari konselor & foto staf segera muncul
   useEffect(() => {
@@ -429,6 +506,7 @@ export default function App() {
       if (document.visibilityState === 'hidden') return;
       if (Date.now() - lastClientFetchAtRef.current < 15000) return;
       void loadClients(true);
+      void loadProblemReports();
       void syncStaffWithServer(false);
     };
 
@@ -436,6 +514,7 @@ export default function App() {
       if (isFormModalOpenRef.current) return;
       if (document.visibilityState === 'hidden') return;
       void loadClients(true);
+      void loadProblemReports();
       void syncStaffWithServer(false);
     }, 30000);
 
@@ -452,9 +531,9 @@ export default function App() {
       window.removeEventListener('focus', triggerSilentSync);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [loggedInStaffId, loadClients]);
+  }, [loggedInStaffId, loadClients, loadProblemReports]);
 
-  // Tampilkan Pop-up Biru (Konselor) / Pop-up Merah (Admin < 23 hari) saat login pertama kali,
+  // Tampilkan Pop-up Ungu (Konselor) / Pop-up Merah (Admin < 23 hari) / Pop-up Laporan Masalah Baru (Admin) saat login pertama kali,
   // serta notifikasi real-time jika ada data baru masuk saat aplikasi terbuka
   useEffect(() => {
     if (!loggedInStaff || isLoading) return;
@@ -463,6 +542,9 @@ export default function App() {
     const currentAlertKeys = new Set<string>([
       ...earlyDischargeAlerts.map((a) => `early:${a.clientKey}`),
       ...pendingTasks.map((t) => `task:${t.notificationId}`),
+      ...(isSuperAdmin
+        ? pendingProblemReports.map((r) => `rep:${r.Tanggal_Jam}:${r.Nama}`)
+        : []),
     ]);
 
     if (lastNotifiedLoginRef.current !== loggedInStaff.id) {
@@ -472,9 +554,11 @@ export default function App() {
       if (shownLoginPopupStaffRef.current !== loggedInStaff.id) {
         shownLoginPopupStaffRef.current = loggedInStaff.id;
         if (!isSuperAdmin && pendingTasks.length > 0) {
-          setLoginPopupMode('blue');
+          setLoginPopupMode('purple');
         } else if (isSuperAdmin && earlyDischargeAlerts.length > 0) {
           setLoginPopupMode('red');
+        } else if (isSuperAdmin && pendingProblemReports.length > 0) {
+          setLoginPopupMode('admin_report');
         }
       }
       return;
@@ -490,11 +574,21 @@ export default function App() {
     const newlyAddedTask = pendingTasks.find(
       (t) => !prevKeys.has(`task:${t.notificationId}`)
     );
+    const newlyAddedReport = isSuperAdmin
+      ? pendingProblemReports.find(
+          (r) => !prevKeys.has(`rep:${r.Tanggal_Jam}:${r.Nama}`)
+        )
+      : undefined;
 
     if (newlyAddedEarly) {
       setToastVariant('warning');
       setToastMessage(
         `${newlyAddedEarly.clientName} dipulangkan oleh Konselor ${newlyAddedEarly.dischargedByName} pada hari ke-${newlyAddedEarly.daysCount} - Belum sampai 23 hari.`
+      );
+    } else if (newlyAddedReport) {
+      setToastVariant('warning');
+      setToastMessage(
+        `Laporan Masalah Baru dari ${newlyAddedReport.Peran} ${newlyAddedReport.Nama}.`
       );
     } else if (newlyAddedTask) {
       setToastVariant('warning');
@@ -509,6 +603,7 @@ export default function App() {
     loadedForStaffId,
     pendingTasks,
     earlyDischargeAlerts,
+    pendingProblemReports,
   ]);
 
   // Pastikan Staf biasa tidak bisa membuka tab impor khusus Master Admin
@@ -1077,17 +1172,111 @@ export default function App() {
   const loggedInStaffAvatar = staffAvatars[loggedInStaff.id] || loggedInStaff.fotoProfil;
   const firstPendingTask = pendingTasks[0] || null;
   const firstEarlyAlert = earlyDischargeAlerts[0] || null;
+  const firstPendingReport = pendingProblemReports[0] || null;
+
+  const currentScreenLabel = isFormModalOpen
+    ? editingClient
+      ? 'Form Edit Klien'
+      : 'Form Tambah Klien'
+    : selectedClient
+    ? 'Detail Klien'
+    : activeView === 'impor'
+    ? 'Upload Data Dari Luar'
+    : activeView === 'klien'
+    ? 'Daftar Klien'
+    : activeView === 'notifikasi'
+    ? 'Notifikasi'
+    : activeView === 'laporan'
+    ? 'Laporan'
+    : activeView === 'pengaturan'
+    ? 'Pengaturan'
+    : 'Dashboard';
+
+  const handleSubmitProblemReport = async (params: {
+    tanggalJam: string;
+    nama: string;
+    peran: string;
+    layar: string;
+    perangkat: string;
+    masalah: string;
+    screenshotFileName?: string;
+    screenshotMimeType?: string;
+    screenshotBase64?: string;
+    screenshotPreviewUrl?: string;
+  }) => {
+    setIsSubmittingReport(true);
+    try {
+      const res = await submitProblemReportToGas(params);
+      const savedReport: ProblemReportRecord = {
+        ...res.report,
+        Link_Screenshot:
+          res.report.Link_Screenshot || params.screenshotPreviewUrl || '',
+      };
+      setProblemReports((prev) => {
+        const next = [savedReport, ...prev];
+        writeCachedProblemReports(next);
+        return next;
+      });
+      setToastVariant('success');
+      setToastMessage(
+        res.message || 'Laporanmu sudah dikirim ke Admin. Admin akan hubungi kamu.'
+      );
+      if (res.supported) {
+        void loadProblemReports();
+      }
+      return {
+        message:
+          res.message || 'Laporanmu sudah dikirim ke Admin. Admin akan hubungi kamu.',
+      };
+    } finally {
+      setIsSubmittingReport(false);
+    }
+  };
+
+  const handleReplyProblemReport = async (rep: ProblemReportRecord, idx: number) => {
+    const nextStatus = replyStatusByIdx[idx] ?? rep.Status ?? 'Ditangani';
+    const nextReply = replyDraftByIdx[idx] ?? rep.Balasan_Admin ?? '';
+    setSavingReplyIdx(idx);
+    try {
+      if (rep.rowNumber) {
+        await replyProblemReportInGas({
+          rowNumber: rep.rowNumber,
+          status: nextStatus,
+          balasanAdmin: nextReply,
+        });
+      }
+      setProblemReports((prev) => {
+        const updated = prev.map((item, itemIdx) => {
+          const matchesRow = rep.rowNumber ? item.rowNumber === rep.rowNumber : itemIdx === idx;
+          return matchesRow
+            ? { ...item, Status: nextStatus, Balasan_Admin: nextReply }
+            : item;
+        });
+        writeCachedProblemReports(updated);
+        return updated;
+      });
+      setToastVariant('success');
+      setToastMessage('Balasan & status laporan berhasil disimpan.');
+    } catch (err) {
+      setToastVariant('warning');
+      setToastMessage(
+        err instanceof Error ? err.message : 'Gagal menyimpan balasan Admin.'
+      );
+    } finally {
+      setSavingReplyIdx(null);
+    }
+  };
 
   return (
-    <div className="min-h-screen bg-slate-100/80 text-slate-800 font-sans antialiased selection:bg-teal-100 selection:text-teal-900">
-      {/* Toast Notification Container */}
+    <div className="min-h-screen bg-[#F7F9F2] text-slate-800 font-sans antialiased selection:bg-[#5E217A] selection:text-white">
+      {/* Toast Notification Container (diletakkan di atas tombol Bantuan) */}
       {toastMessage && (
         <div
           role={toastVariant === 'warning' ? 'alert' : 'status'}
-          className={`fixed bottom-20 md:bottom-5 right-4 sm:right-5 z-50 max-w-md flex items-start gap-2.5 px-4 py-3 rounded-xl shadow-lg border text-xs font-medium ${
+          className={`fixed bottom-36 md:bottom-20 right-4 sm:right-5 z-50 max-w-md flex items-start gap-2.5 px-4 py-3 rounded-xl shadow-lg border text-xs font-medium ${
             toastVariant === 'warning'
-              ? 'bg-amber-600 text-white border-amber-500'
-              : 'bg-emerald-700 text-white border-emerald-600'
+              ? 'bg-rose-600 text-white border-rose-500'
+              : 'bg-[#6AAE1F] text-white border-[#8CC63F]'
           }`}
         >
           {toastVariant === 'warning' ? (
@@ -1110,21 +1299,24 @@ export default function App() {
         </div>
       )}
 
-      {/* Top Dark Teal Header */}
-      <header className="bg-teal-900 text-white sticky top-0 z-40 border-b border-teal-800/80 shadow-sm h-14 sm:h-16">
+      {/* Top White Header + Logo NAI Terbaru + Jargon */}
+      <header className="bg-white text-slate-900 sticky top-0 z-40 border-b border-slate-200 shadow-xs h-16">
         <div className="h-full px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-4">
           <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <BrandLogoImage
-              logo={brandLogo}
               alt="Logo Yayasan Rehabilitasi Nawasena Arsa Indonesia"
-              wrapperClassName="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-white p-0.5 flex items-center justify-center shadow-xs shrink-0 overflow-hidden"
-              fallbackWrapperClassName="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-teal-700 border border-teal-600 flex items-center justify-center text-white shadow-xs shrink-0"
+              wrapperClassName="h-11 sm:h-12 px-1 rounded-xl bg-white flex items-center justify-center shrink-0 overflow-hidden"
+              imgClassName="h-10 sm:h-11 w-auto max-w-[120px] object-contain"
+              fallbackWrapperClassName="h-11 sm:h-12 w-20 rounded-xl bg-white border border-slate-200 flex items-center justify-center shrink-0 overflow-hidden"
               iconClassName="w-5 h-5"
             />
             <div className="min-w-0">
-              <h1 className="text-xs sm:text-base font-bold text-white leading-tight truncate">
+              <h1 className="text-xs sm:text-base font-extrabold text-[#3E1252] leading-tight truncate">
                 NAI - Yayasan Rehabilitasi Nawasena Arsa Indonesia
               </h1>
+              <p className="text-[9px] sm:text-[11px] font-extrabold tracking-wider text-[#6AAE1F] uppercase leading-tight truncate mt-0.5">
+                PEDULI - MENGEDUKASI - MENGISPIRASI
+              </p>
             </div>
           </div>
 
@@ -1134,15 +1326,15 @@ export default function App() {
               onClick={() => handleSelectView('notifikasi')}
               title="Buka Notifikasi"
               aria-label="Buka Notifikasi"
-              className="relative inline-flex items-center justify-center w-10 h-10 rounded-xl bg-teal-800/80 hover:bg-teal-700 border border-teal-700 text-white transition"
+              className="relative inline-flex items-center justify-center w-10 h-10 rounded-xl bg-[#F7F9F2] hover:bg-[#8CC63F]/20 border border-slate-200 text-[#5E217A] transition"
             >
               <Bell className="w-4 h-4 sm:w-5 sm:h-5" />
               {totalNotificationCount > 0 && (
                 <span
                   className={`absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold flex items-center justify-center tabular-nums shadow-xs ${
                     isSuperAdmin
-                      ? 'bg-rose-500 text-white'
-                      : 'bg-blue-500 text-white'
+                      ? 'bg-rose-600 text-white'
+                      : 'bg-[#5E217A] text-white'
                   }`}
                 >
                   {totalNotificationCount}
@@ -1154,20 +1346,20 @@ export default function App() {
               type="button"
               onClick={() => handleSelectView('pengaturan')}
               title={`${loggedInStaff.name} - Buka Pengaturan`}
-              className="inline-flex items-center gap-2 pl-1.5 pr-2 sm:pr-3 py-1 rounded-xl bg-teal-800/80 hover:bg-teal-700 border border-teal-700 transition text-left"
+              className="inline-flex items-center gap-2 pl-1.5 pr-2 sm:pr-3 py-1 rounded-xl bg-[#F7F9F2] hover:bg-[#8CC63F]/20 border border-slate-200 transition text-left"
             >
               <StaffAvatar
                 foto={loggedInStaffAvatar}
                 name={loggedInStaff.name}
                 sizeClass="w-7 h-7 sm:w-8 sm:h-8"
                 textClass="text-[11px]"
-                className="border border-teal-200/70 shadow-xs"
+                className="border border-[#8CC63F] shadow-xs"
               />
               <div className="hidden sm:block min-w-0">
-                <p className="text-xs font-semibold text-white truncate max-w-[120px] leading-tight">
+                <p className="text-xs font-bold text-slate-900 truncate max-w-[120px] leading-tight">
                   {loggedInStaff.name}
                 </p>
-                <p className="text-[10px] text-teal-200 leading-tight">
+                <p className="text-[10px] font-semibold text-[#5E217A] leading-tight">
                   {isSuperAdmin ? 'Master Admin' : 'Konselor'}
                 </p>
               </div>
@@ -1176,12 +1368,12 @@ export default function App() {
         </div>
       </header>
 
-      {/* Laptop Left Sidebar (Dark Teal) */}
+      {/* Laptop Left Sidebar (Hijau #8CC63F Teks Putih) */}
       <aside
         aria-label="Navigasi Utama Laptop"
-        className="hidden md:flex md:w-60 md:flex-col md:fixed md:top-16 md:bottom-0 md:left-0 bg-teal-900 text-white z-30 border-r border-teal-800/80"
+        className="hidden md:flex md:w-60 md:flex-col md:fixed md:top-16 md:bottom-0 md:left-0 bg-[#8CC63F] text-white z-30 border-r border-[#6AAE1F]"
       >
-        <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
+        <nav className="flex-1 px-3 py-4 space-y-1.5 overflow-y-auto">
           {sidebarNavItems.map((item) => {
             const Icon = item.icon;
             const isActive =
@@ -1193,8 +1385,8 @@ export default function App() {
                 onClick={() => handleSelectView(item.id)}
                 className={`w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl text-sm transition ${
                   isActive
-                    ? 'bg-emerald-600 text-white font-semibold shadow-sm'
-                    : 'text-teal-100 hover:bg-teal-800/80 font-medium'
+                    ? 'bg-[#6AAE1F] text-white font-bold shadow-sm'
+                    : 'text-white/95 hover:bg-[#6AAE1F]/70 font-semibold'
                 }`}
               >
                 <span className="flex items-center gap-3 min-w-0">
@@ -1205,8 +1397,8 @@ export default function App() {
                   <span
                     className={`px-2 py-0.5 rounded-full text-[11px] font-bold tabular-nums shrink-0 ${
                       isSuperAdmin
-                        ? 'bg-rose-500 text-white'
-                        : 'bg-blue-500 text-white'
+                        ? 'bg-rose-600 text-white'
+                        : 'bg-[#5E217A] text-white'
                     }`}
                   >
                     {item.badgeCount}
@@ -1217,15 +1409,16 @@ export default function App() {
           })}
         </nav>
 
-        <div className="p-3 border-t border-teal-800/80 space-y-2">
+        <div className="p-3 border-t border-white/25 space-y-2">
           <button
             type="button"
             onClick={() => {
               void loadClients();
+              void loadProblemReports();
               void syncStaffWithServer(false);
             }}
             disabled={isLoading}
-            className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-teal-100 bg-teal-800/70 hover:bg-teal-800 rounded-xl transition disabled:opacity-50"
+            className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-white bg-[#6AAE1F] hover:bg-[#5E217A] rounded-xl transition disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
             <span>{isLoading ? 'Memuat...' : 'Muat Ulang Data'}</span>
@@ -1233,7 +1426,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => clearAuthSession(false)}
-            className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-rose-100 bg-rose-900/50 hover:bg-rose-800 rounded-xl transition"
+            className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-xl transition"
           >
             <LogOut className="w-3.5 h-3.5" />
             <span>Keluar</span>
@@ -1242,7 +1435,7 @@ export default function App() {
       </aside>
 
       {/* Main Content Area */}
-      <div className="md:pl-60 pb-20 md:pb-8">
+      <div className="md:pl-60 pb-24 md:pb-12">
         <main className="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-5">
           {/* Screen 1: Dashboard (Statistik + Diagram Kedatangan Klien, tanpa daftar klien) */}
           {activeView === 'dashboard' && (
@@ -1270,8 +1463,8 @@ export default function App() {
                     onClick={() => setKlienSubView('daftar')}
                     className={`inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm rounded-xl transition ${
                       klienSubView === 'daftar'
-                        ? 'font-semibold bg-teal-800 text-white shadow-xs'
-                        : 'font-medium text-slate-600 hover:bg-slate-100'
+                        ? 'font-semibold bg-[#5E217A] text-white shadow-xs'
+                        : 'font-medium text-slate-600 hover:bg-[#F7F9F2]'
                     }`}
                   >
                     <Users className="w-4 h-4" />
@@ -1282,8 +1475,8 @@ export default function App() {
                     onClick={() => setKlienSubView('spreadsheet')}
                     className={`inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm rounded-xl transition ${
                       klienSubView === 'spreadsheet'
-                        ? 'font-semibold bg-teal-800 text-white shadow-xs'
-                        : 'font-medium text-slate-600 hover:bg-slate-100'
+                        ? 'font-semibold bg-[#5E217A] text-white shadow-xs'
+                        : 'font-medium text-slate-600 hover:bg-[#F7F9F2]'
                     }`}
                   >
                     <Table className="w-4 h-4" />
@@ -1340,7 +1533,7 @@ export default function App() {
             <div className="space-y-4">
               <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-teal-900 text-white flex items-center justify-center shrink-0">
+                  <div className="w-10 h-10 rounded-xl bg-[#5E217A] text-white flex items-center justify-center shrink-0">
                     <Bell className="w-5 h-5" />
                   </div>
                   <div>
@@ -1349,27 +1542,30 @@ export default function App() {
                     </h2>
                     <p className="text-xs text-slate-500">
                       {isSuperAdmin
-                        ? 'Menampilkan pemberitahuan khusus klien pulang cepat (< 23 hari).'
-                        : 'Menampilkan daftar klien baru yang dibagi oleh Master Admin.'}
+                        ? 'Pemberitahuan klien pulang cepat (< 23 hari) dan laporan masalah dari Staf/Konselor.'
+                        : 'Daftar klien baru dari Admin serta balasan laporan masalah Anda.'}
                     </p>
                   </div>
                 </div>
                 <button
                   type="button"
-                  onClick={() => void loadClients()}
+                  onClick={() => {
+                    void loadClients();
+                    void loadProblemReports();
+                  }}
                   disabled={isLoading}
-                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-xl transition disabled:opacity-50"
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#5E217A] bg-purple-50 hover:bg-purple-100 border border-[#5E217A]/25 rounded-xl transition disabled:opacity-50"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
                   <span>Perbarui</span>
                 </button>
               </div>
 
-              {/* Notifikasi Konselor: Klien Baru (Biru) */}
+              {/* Notifikasi Konselor: Klien Baru (Ungu #5E217A) */}
               {pendingTasks.length > 0 && (
                 <section className="space-y-3" aria-label="Notifikasi Klien Baru Untuk Konselor">
                   <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-bold text-blue-900">
+                    <h3 className="text-sm font-bold text-[#3E1252]">
                       Klien Baru Untuk Kamu ({pendingTasks.length})
                     </h3>
                   </div>
@@ -1380,10 +1576,10 @@ export default function App() {
                       return (
                         <div
                           key={task.notificationId}
-                          className="bg-white border border-blue-200 rounded-2xl p-4 shadow-xs flex flex-col justify-between gap-3"
+                          className="bg-white border border-[#5E217A]/30 rounded-2xl p-4 shadow-xs flex flex-col justify-between gap-3"
                         >
                           <div className="space-y-1">
-                            <span className="inline-block px-2 py-0.5 rounded-md bg-blue-100 text-blue-800 text-[11px] font-bold">
+                            <span className="inline-block px-2 py-0.5 rounded-md bg-purple-100 text-[#5E217A] text-[11px] font-bold">
                               Klien Baru
                             </span>
                             <p className="text-sm font-bold text-slate-900">
@@ -1410,7 +1606,7 @@ export default function App() {
                             <button
                               type="button"
                               onClick={() => handleEditClient(task.client, 2)}
-                              className="px-3.5 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl transition"
+                              className="px-3.5 py-2 text-xs font-semibold text-white bg-[#5E217A] hover:bg-[#3E1252] rounded-xl transition"
                             >
                               Lihat Klien
                             </button>
@@ -1490,17 +1686,145 @@ export default function App() {
                 </section>
               )}
 
-              {pendingTasks.length === 0 && earlyDischargeAlerts.length === 0 && (
-                <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center space-y-2 shadow-xs">
-                  <CheckCircle2 className="w-10 h-10 text-emerald-500 mx-auto" />
-                  <p className="text-sm font-bold text-slate-800">
-                    Belum ada notifikasi baru.
-                  </p>
-                  <p className="text-xs text-slate-500">
-                    Semua tugas dan pemberitahuan penting sudah ditangani.
-                  </p>
-                </div>
+              {/* Screen 9: Laporan Masalah Staf / Konselor */}
+              {staffVisibleReports.length > 0 && (
+                <section className="space-y-3" aria-label="Laporan Masalah Staf dan Konselor">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-sm font-bold text-[#3E1252] flex items-center gap-2">
+                      <MessageSquare className="w-4 h-4 text-[#5E217A]" />
+                      {isSuperAdmin
+                        ? `Laporan Masalah Staf / Konselor (${staffVisibleReports.length})`
+                        : `Laporan Masalah Saya & Balasan Admin (${staffVisibleReports.length})`}
+                    </h3>
+                  </div>
+                  <div className="grid grid-cols-1 gap-3">
+                    {staffVisibleReports.map((rep, idx) => {
+                      const currentStatus =
+                        replyStatusByIdx[idx] ?? rep.Status ?? 'Baru';
+                      const currentReply =
+                        replyDraftByIdx[idx] ?? rep.Balasan_Admin ?? '';
+                      const statusLower = String(currentStatus).trim().toLowerCase();
+                      const statusBadgeCls =
+                        statusLower === 'selesai'
+                          ? 'bg-[#8CC63F]/20 text-[#3E1252] border-[#6AAE1F]/40'
+                          : statusLower === 'ditangani'
+                          ? 'bg-amber-100 text-amber-800 border-amber-200'
+                          : 'bg-[#5E217A] text-white border-[#3E1252]';
+
+                      return (
+                        <div
+                          key={`${rep.rowNumber || idx}-${rep.Tanggal_Jam}-${rep.Nama}`}
+                          className="bg-white border border-[#5E217A]/25 rounded-2xl p-4 shadow-xs space-y-3"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span
+                                className={`px-2.5 py-0.5 rounded-lg text-[11px] font-bold border ${statusBadgeCls}`}
+                              >
+                                {rep.Status || 'Baru'}
+                              </span>
+                              <span className="text-xs sm:text-sm font-bold text-slate-900">
+                                Laporan Masalah dari {rep.Peran} {rep.Nama}
+                              </span>
+                            </div>
+                            <span className="text-[11px] text-slate-500 font-mono tabular-nums">
+                              {formatTimestampDisplay(rep.Tanggal_Jam)} · {rep.Layar} ({rep.Perangkat})
+                            </span>
+                          </div>
+
+                          <p className="text-xs sm:text-sm text-slate-800 bg-[#F7F9F2] rounded-xl p-3 border border-slate-200/70">
+                            {rep.Masalah_Yang_Diketik}
+                          </p>
+
+                          {rep.Link_Screenshot && (
+                            <div>
+                              <a
+                                href={rep.Link_Screenshot}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#5E217A] hover:underline"
+                              >
+                                <ExternalLink className="w-3.5 h-3.5" />
+                                Lihat Screenshot Masalah
+                              </a>
+                            </div>
+                          )}
+
+                          {isSuperAdmin ? (
+                            <div className="pt-2 border-t border-slate-100 flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">
+                              <select
+                                value={currentStatus}
+                                onChange={(e) =>
+                                  setReplyStatusByIdx((prev) => ({
+                                    ...prev,
+                                    [idx]: e.target.value,
+                                  }))
+                                }
+                                aria-label="Status laporan"
+                                className="px-3 py-2 text-xs font-semibold border border-slate-300 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-[#5E217A] min-h-[40px]"
+                              >
+                                <option value="Baru">Baru</option>
+                                <option value="Ditangani">Ditangani</option>
+                                <option value="Selesai">Selesai</option>
+                              </select>
+                              <input
+                                type="text"
+                                value={currentReply}
+                                onChange={(e) =>
+                                  setReplyDraftByIdx((prev) => ({
+                                    ...prev,
+                                    [idx]: e.target.value,
+                                  }))
+                                }
+                                placeholder="Tulis balasan Admin untuk staf/konselor..."
+                                className="flex-1 px-3 py-2 text-xs sm:text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#5E217A] min-h-[40px]"
+                              />
+                              <button
+                                type="button"
+                                disabled={savingReplyIdx === idx}
+                                onClick={() => void handleReplyProblemReport(rep, idx)}
+                                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-[#8CC63F] hover:bg-[#6AAE1F] rounded-xl transition disabled:opacity-50 min-h-[40px] whitespace-nowrap"
+                              >
+                                {savingReplyIdx === idx ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                  <Send className="w-3.5 h-3.5" />
+                                )}
+                                <span>Kirim Balasan</span>
+                              </button>
+                            </div>
+                          ) : (
+                            rep.Balasan_Admin && (
+                              <div className="bg-[#8CC63F]/15 border border-[#6AAE1F]/35 rounded-xl p-3">
+                                <span className="text-[11px] font-bold text-[#3E1252] block">
+                                  Balasan Admin:
+                                </span>
+                                <p className="text-xs sm:text-sm text-slate-800 mt-0.5">
+                                  {rep.Balasan_Admin}
+                                </p>
+                              </div>
+                            )
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
               )}
+
+              {pendingTasks.length === 0 &&
+                earlyDischargeAlerts.length === 0 &&
+                staffVisibleReports.length === 0 && (
+                  <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center space-y-2 shadow-xs">
+                    <CheckCircle2 className="w-10 h-10 text-[#6AAE1F] mx-auto" />
+                    <p className="text-sm font-bold text-slate-800">
+                      Belum ada notifikasi baru.
+                    </p>
+                    <p className="text-xs text-slate-500">
+                      Semua tugas dan pemberitahuan penting sudah ditangani.
+                    </p>
+                  </div>
+                )}
             </div>
           )}
 
@@ -1514,8 +1838,8 @@ export default function App() {
                     onClick={() => setLaporanSubView('diagram')}
                     className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm rounded-xl transition ${
                       laporanSubView === 'diagram'
-                        ? 'font-semibold bg-teal-800 text-white shadow-xs'
-                        : 'font-medium text-slate-600 hover:bg-slate-100'
+                        ? 'font-semibold bg-[#5E217A] text-white shadow-xs'
+                        : 'font-medium text-slate-600 hover:bg-[#F7F9F2]'
                     }`}
                   >
                     <TrendingUp className="w-4 h-4" />
@@ -1528,8 +1852,8 @@ export default function App() {
                         onClick={() => setLaporanSubView('bulanan')}
                         className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm rounded-xl transition ${
                           laporanSubView === 'bulanan'
-                            ? 'font-semibold bg-teal-800 text-white shadow-xs'
-                            : 'font-medium text-slate-600 hover:bg-slate-100'
+                            ? 'font-semibold bg-[#5E217A] text-white shadow-xs'
+                            : 'font-medium text-slate-600 hover:bg-[#F7F9F2]'
                         }`}
                       >
                         <BarChart3 className="w-4 h-4" />
@@ -1540,8 +1864,8 @@ export default function App() {
                         onClick={() => setLaporanSubView('asal')}
                         className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm rounded-xl transition ${
                           laporanSubView === 'asal'
-                            ? 'font-semibold bg-teal-800 text-white shadow-xs'
-                            : 'font-medium text-slate-600 hover:bg-slate-100'
+                            ? 'font-semibold bg-[#5E217A] text-white shadow-xs'
+                            : 'font-medium text-slate-600 hover:bg-[#F7F9F2]'
                         }`}
                       >
                         <MapPin className="w-4 h-4" />
@@ -1552,8 +1876,8 @@ export default function App() {
                         onClick={() => setLaporanSubView('tarik')}
                         className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm rounded-xl transition ${
                           laporanSubView === 'tarik'
-                            ? 'font-semibold bg-teal-800 text-white shadow-xs'
-                            : 'font-medium text-slate-600 hover:bg-slate-100'
+                            ? 'font-semibold bg-[#5E217A] text-white shadow-xs'
+                            : 'font-medium text-slate-600 hover:bg-[#F7F9F2]'
                         }`}
                       >
                         <Download className="w-4 h-4" />
@@ -1568,7 +1892,7 @@ export default function App() {
                     type="button"
                     onClick={() => exportClientsToCsv(clients)}
                     disabled={clients.length === 0 || isLoading}
-                    className="inline-flex items-center justify-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl shadow-xs transition disabled:opacity-40"
+                    className="inline-flex items-center justify-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-[#8CC63F] hover:bg-[#6AAE1F] rounded-xl shadow-xs transition disabled:opacity-40"
                   >
                     <Download className="w-4 h-4" />
                     <span>Export CSV</span>
@@ -1664,18 +1988,18 @@ export default function App() {
               type="button"
               onClick={() => handleSelectView(item.id)}
               className={`relative min-h-[56px] flex flex-col items-center justify-center gap-0.5 px-1 transition ${
-                isActive ? 'text-teal-900 font-bold' : 'text-slate-500 font-medium'
+                isActive ? 'text-[#5E217A] font-bold' : 'text-slate-500 font-medium'
               }`}
             >
               {isActive && (
-                <span className="absolute top-0 inset-x-4 h-0.5 bg-teal-800 rounded-b-full" />
+                <span className="absolute top-0 inset-x-4 h-0.5 bg-[#6AAE1F] rounded-b-full" />
               )}
               <div className="relative">
                 <Icon className="w-5 h-5" />
                 {item.badgeCount !== undefined && (
                   <span
                     className={`absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full text-[9px] font-bold flex items-center justify-center tabular-nums ${
-                      isSuperAdmin ? 'bg-rose-500 text-white' : 'bg-blue-600 text-white'
+                      isSuperAdmin ? 'bg-rose-600 text-white' : 'bg-[#5E217A] text-white'
                     }`}
                   >
                     {item.badgeCount}
@@ -1688,19 +2012,19 @@ export default function App() {
         })}
       </nav>
 
-      {/* Screen 6: Pop-up Biru (Konselor, saat pertama kali masuk) */}
-      {loginPopupMode === 'blue' && firstPendingTask && (
+      {/* Screen 6: Pop-up Ungu (Konselor, saat pertama kali masuk) */}
+      {loginPopupMode === 'purple' && firstPendingTask && (
         <div
           role="dialog"
           aria-modal="true"
-          aria-labelledby="popup-biru-title"
+          aria-labelledby="popup-ungu-title"
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4"
         >
-          <div className="bg-white rounded-2xl shadow-2xl border border-blue-200 w-full max-w-md overflow-hidden">
-            <div className="bg-blue-600 text-white px-5 py-4 flex items-center justify-between gap-3">
+          <div className="bg-white rounded-2xl shadow-2xl border border-[#5E217A]/30 w-full max-w-md overflow-hidden">
+            <div className="bg-[#5E217A] text-white px-5 py-4 flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
                 <Bell className="w-5 h-5 shrink-0" />
-                <h2 id="popup-biru-title" className="text-base font-bold">
+                <h2 id="popup-ungu-title" className="text-base font-bold">
                   Klien Baru Untuk Kamu
                 </h2>
               </div>
@@ -1708,13 +2032,13 @@ export default function App() {
                 type="button"
                 onClick={() => setLoginPopupMode(null)}
                 aria-label="Tutup pop-up"
-                className="p-1.5 rounded-lg text-blue-100 hover:text-white hover:bg-blue-700/60 transition"
+                className="p-1.5 rounded-lg text-purple-100 hover:text-white hover:bg-[#3E1252] transition"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
             <div className="p-5 space-y-4">
-              <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 space-y-1">
+              <div className="bg-purple-50 border border-[#5E217A]/25 rounded-xl p-4 space-y-1">
                 <p className="text-sm font-bold text-slate-900">
                   {firstPendingTask.clientName} - Dibagi oleh Admin {firstPendingTask.assignedBy}
                 </p>
@@ -1724,7 +2048,7 @@ export default function App() {
                   </p>
                 )}
                 {pendingTasks.length > 1 && (
-                  <p className="text-xs font-medium text-blue-700 pt-1">
+                  <p className="text-xs font-medium text-[#5E217A] pt-1">
                     +{pendingTasks.length - 1} klien baru lainnya menunggu dilengkapi.
                   </p>
                 )}
@@ -1744,9 +2068,72 @@ export default function App() {
                     setLoginPopupMode(null);
                     handleEditClient(target, 2);
                   }}
-                  className="px-4 py-2.5 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl shadow-xs transition min-h-[44px]"
+                  className="px-4 py-2.5 text-sm font-semibold text-white bg-[#5E217A] hover:bg-[#3E1252] rounded-xl shadow-xs transition min-h-[44px]"
                 >
                   Lihat Klien
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Pop-up Laporan Masalah Baru (Khusus Admin) */}
+      {loginPopupMode === 'admin_report' && isSuperAdmin && firstPendingReport && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="popup-laporan-admin-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4"
+        >
+          <div className="bg-white rounded-2xl shadow-2xl border border-[#5E217A]/30 w-full max-w-md overflow-hidden">
+            <div className="bg-[#5E217A] text-white px-5 py-4 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <MessageSquare className="w-5 h-5 shrink-0" />
+                <h2 id="popup-laporan-admin-title" className="text-base font-bold">
+                  Laporan Masalah Baru dari {firstPendingReport.Peran} {firstPendingReport.Nama}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLoginPopupMode(null)}
+                aria-label="Tutup pop-up"
+                className="p-1.5 rounded-lg text-purple-100 hover:text-white hover:bg-[#3E1252] transition"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4">
+              <div className="bg-[#F7F9F2] border border-slate-200 rounded-xl p-4 space-y-1.5">
+                <p className="text-xs font-semibold text-[#5E217A]">
+                  Layar: {firstPendingReport.Layar} ({firstPendingReport.Perangkat})
+                </p>
+                <p className="text-sm font-medium text-slate-900">
+                  {firstPendingReport.Masalah_Yang_Diketik}
+                </p>
+                {pendingProblemReports.length > 1 && (
+                  <p className="text-xs font-semibold text-[#5E217A] pt-1">
+                    +{pendingProblemReports.length - 1} laporan masalah lainnya menunggu dicek.
+                  </p>
+                )}
+              </div>
+              <div className="flex items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setLoginPopupMode(null)}
+                  className="px-4 py-2.5 text-sm font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition min-h-[44px]"
+                >
+                  Nanti
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLoginPopupMode(null);
+                    handleSelectView('notifikasi');
+                  }}
+                  className="px-4 py-2.5 text-sm font-semibold text-white bg-[#5E217A] hover:bg-[#3E1252] rounded-xl shadow-xs transition min-h-[44px]"
+                >
+                  Buka Notifikasi
                 </button>
               </div>
             </div>
@@ -1894,6 +2281,29 @@ export default function App() {
         clients={deletingClients}
         onClose={() => setDeletingClients([])}
         onDeleted={(summaryText, deleted) => void handleClientsDeleted(summaryText, deleted)}
+      />
+
+      {/* Screen 8 & 9: Tombol Mengambang Bantuan (Ungu #5E217A) + Modal FAQ & Lapor Masalah */}
+      <button
+        type="button"
+        onClick={() => setIsHelpOpen(true)}
+        aria-label="Pusat Bantuan dan Laporkan Masalah"
+        className="fixed bottom-20 md:bottom-5 right-4 z-50 inline-flex items-center gap-2 px-4 py-3 rounded-full bg-[#5E217A] hover:bg-[#3E1252] text-white font-bold text-xs sm:text-sm shadow-xl border border-white/20 transition min-h-[44px]"
+      >
+        <HelpCircle className="w-5 h-5 shrink-0" />
+        <span>Bantuan</span>
+      </button>
+
+      <HelpCenterModal
+        isOpen={isHelpOpen}
+        onClose={() => setIsHelpOpen(false)}
+        currentUserName={loggedInStaff.name}
+        currentUserRoleLabel={isSuperAdmin ? 'Admin' : 'Konselor'}
+        isAdmin={isSuperAdmin}
+        currentScreenLabel={currentScreenLabel}
+        reports={problemReports}
+        isSubmittingReport={isSubmittingReport}
+        onSubmitReport={handleSubmitProblemReport}
       />
     </div>
   );

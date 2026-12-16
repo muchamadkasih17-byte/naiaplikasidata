@@ -3,18 +3,28 @@
 @theme {
   --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
-  --color-nawasena-50: #f0fdfa;
-  --color-nawasena-100: #ccfbf1;
-  --color-nawasena-500: #14b8a6;
-  --color-nawasena-600: #0d9488;
-  --color-nawasena-700: #0f766e;
-  --color-nawasena-800: #115e59;
-  --color-nawasena-900: #134e4a;
+  --color-nawasena-50: #f7f9f2;
+  --color-nawasena-100: #eef6df;
+  --color-nawasena-500: #8cc63f;
+  --color-nawasena-600: #6aae1f;
+  --color-nawasena-700: #558e16;
+  --color-nawasena-800: #437012;
+  --color-nawasena-900: #33570e;
+  --color-nai-green: #8cc63f;
+  --color-nai-green-dark: #6aae1f;
+  --color-nai-purple: #5e217a;
+  --color-nai-purple-dark: #3e1252;
+  --color-nai-bg: #f7f9f2;
 }
 
 @layer base {
   html {
     font-family: var(--font-sans);
+    background-color: #f7f9f2;
+  }
+
+  body {
+    background-color: #f7f9f2;
   }
 
   .tabular-nums {
@@ -22,14 +32,14 @@
   }
 }
 
-/* Custom scrollbar matching Nawasena reference */
+/* Custom scrollbar matching NAI palette */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #f1f5f9;
+  background: #f7f9f2;
   border-radius: 4px;
 }
 
@@ -39,5 +49,5 @@
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #94a3b8;
+  background: #6aae1f;
 }

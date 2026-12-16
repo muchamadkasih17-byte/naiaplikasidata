@@ -436,7 +436,7 @@ export const SpreadsheetImportView: React.FC<SpreadsheetImportViewProps> = ({
       {/* Header */}
       <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div className="flex items-center gap-3.5 min-w-0">
-          <div className="w-11 h-11 rounded-xl bg-teal-900 text-white flex items-center justify-center shrink-0">
+          <div className="w-11 h-11 rounded-xl bg-[#5E217A] text-white flex items-center justify-center shrink-0">
             <FileSpreadsheet className="w-5 h-5" />
           </div>
           <div className="min-w-0">
@@ -453,7 +453,7 @@ export const SpreadsheetImportView: React.FC<SpreadsheetImportViewProps> = ({
           <button
             type="button"
             onClick={downloadSpreadsheetTemplateXlsx}
-            className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-xl transition whitespace-nowrap"
+            className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-[#5E217A] bg-purple-50 hover:bg-purple-100 border border-purple-200 rounded-xl transition whitespace-nowrap"
           >
             <Download className="w-4 h-4" />
             <span>Template Excel</span>
@@ -553,20 +553,20 @@ export const SpreadsheetImportView: React.FC<SpreadsheetImportViewProps> = ({
                 }}
                 className={`rounded-2xl border-2 border-dashed px-6 py-7 text-center cursor-pointer transition ${
                   isDragging
-                    ? 'border-teal-600 bg-teal-50/70'
-                    : 'border-slate-300 bg-slate-50/60 hover:border-teal-500 hover:bg-teal-50/30'
+                    ? 'border-[#6AAE1F] bg-[#8CC63F]/15'
+                    : 'border-slate-300 bg-[#F7F9F2]/60 hover:border-[#8CC63F] hover:bg-[#8CC63F]/10'
                 }`}
               >
                 {isParsing ? (
                   <div className="flex flex-col items-center gap-2 text-slate-600">
-                    <Loader2 className="w-7 h-7 text-teal-700 animate-spin" />
+                    <Loader2 className="w-7 h-7 text-[#5E217A] animate-spin" />
                     <p className="text-sm font-semibold text-slate-800">
                       Membaca file spreadsheet...
                     </p>
                   </div>
                 ) : (
                   <div className="flex flex-col items-center gap-2">
-                    <div className="w-11 h-11 rounded-xl bg-teal-100 text-teal-800 flex items-center justify-center">
+                    <div className="w-11 h-11 rounded-xl bg-[#8CC63F]/20 text-[#3E1252] flex items-center justify-center">
                       <Upload className="w-5 h-5" />
                     </div>
                     <p className="text-sm font-bold text-slate-900">
@@ -596,12 +596,12 @@ export const SpreadsheetImportView: React.FC<SpreadsheetImportViewProps> = ({
                   value={sheetUrlInput}
                   onChange={(e) => setSheetUrlInput(e.target.value)}
                   placeholder="https://docs.google.com/spreadsheets/d/1AbC.../edit#gid=0"
-                  className="flex-1 px-3.5 py-2.5 text-xs font-mono border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-600"
+                  className="flex-1 px-3.5 py-2.5 text-xs font-mono border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#5E217A]"
                 />
                 <button
                   type="submit"
                   disabled={isParsing || isImporting}
-                  className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-teal-800 hover:bg-teal-900 rounded-xl transition whitespace-nowrap disabled:opacity-60"
+                  className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-[#8CC63F] hover:bg-[#6AAE1F] rounded-xl transition whitespace-nowrap disabled:opacity-60"
                 >
                   {isParsing ? (
                     <>
@@ -641,7 +641,7 @@ export const SpreadsheetImportView: React.FC<SpreadsheetImportViewProps> = ({
                 Centang kelompok kolom yang ingin dimasukkan dari file.
               </p>
             </div>
-            <span className="text-xs font-mono font-bold text-teal-800 bg-teal-50 border border-teal-200 px-2.5 py-1 rounded-lg tabular-nums">
+            <span className="text-xs font-mono font-bold text-[#5E217A] bg-purple-50 border border-purple-200 px-2.5 py-1 rounded-lg tabular-nums">
               {selectedGroups.size}/5
             </span>
           </div>
@@ -654,7 +654,7 @@ export const SpreadsheetImportView: React.FC<SpreadsheetImportViewProps> = ({
                   key={group.id}
                   className={`flex items-start gap-3 p-3 rounded-xl border cursor-pointer transition select-none ${
                     checked
-                      ? 'bg-teal-50/70 border-teal-300 text-slate-900'
+                      ? 'bg-[#8CC63F]/10 border-[#8CC63F]/50 text-slate-900'
                       : 'bg-slate-50/60 border-slate-200 text-slate-500 hover:bg-slate-100/60'
                   }`}
                 >
@@ -663,7 +663,7 @@ export const SpreadsheetImportView: React.FC<SpreadsheetImportViewProps> = ({
                     checked={checked}
                     disabled={isImporting}
                     onChange={() => toggleGroup(group.id)}
-                    className="mt-0.5 w-4 h-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600 cursor-pointer shrink-0"
+                    className="mt-0.5 w-4 h-4 rounded border-slate-300 text-[#6AAE1F] focus:ring-[#8CC63F] cursor-pointer shrink-0"
                   />
                   <div className="min-w-0">
                     <div className="text-xs font-bold text-slate-900">{group.label}</div>
@@ -694,7 +694,7 @@ export const SpreadsheetImportView: React.FC<SpreadsheetImportViewProps> = ({
                     value={workbookData.selectedSheet}
                     disabled={isParsing || isImporting}
                     onChange={(e) => void handleSheetTabChange(e.target.value)}
-                    className="px-3 py-2 text-xs font-medium border border-slate-300 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-teal-600"
+                    className="px-3 py-2 text-xs font-medium border border-slate-300 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-[#5E217A]"
                   >
                     {workbookData.sheetNames.map((name) => (
                       <option key={name} value={name}>
@@ -720,7 +720,7 @@ export const SpreadsheetImportView: React.FC<SpreadsheetImportViewProps> = ({
                   value={headerRowIndex + 1}
                   disabled={isImporting}
                   onChange={(e) => handleHeaderRowChange(Number(e.target.value) || 1)}
-                  className="w-20 px-3 py-2 text-xs font-mono tabular-nums border border-slate-300 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-teal-600"
+                  className="w-20 px-3 py-2 text-xs font-mono tabular-nums border border-slate-300 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-[#5E217A]"
                 />
               </div>
 
@@ -736,7 +736,7 @@ export const SpreadsheetImportView: React.FC<SpreadsheetImportViewProps> = ({
                   value={duplicateMode}
                   disabled={isImporting}
                   onChange={(e) => setDuplicateMode(e.target.value as DuplicateMode)}
-                  className="px-3 py-2 text-xs font-medium border border-slate-300 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-teal-600"
+                  className="px-3 py-2 text-xs font-medium border border-slate-300 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-[#5E217A]"
                 >
                   <option value="skip">Lewati Duplikat</option>
                   <option value="update">Perbarui Data Lama</option>
@@ -768,7 +768,7 @@ export const SpreadsheetImportView: React.FC<SpreadsheetImportViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowMappingPanel(false)}
-                  className="text-xs font-semibold text-teal-800 hover:underline"
+                  className="text-xs font-semibold text-[#5E217A] hover:underline"
                 >
                   Tutup Pemetaan
                 </button>
@@ -793,7 +793,7 @@ export const SpreadsheetImportView: React.FC<SpreadsheetImportViewProps> = ({
                         disabled={isImporting}
                         onChange={(e) => handleColumnMappingChange(colIdx, e.target.value)}
                         aria-label={`Pemetaan kolom ${headerLabel}`}
-                        className="w-1/2 px-2 py-1 text-[11px] border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-teal-600"
+                        className="w-1/2 px-2 py-1 text-[11px] border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#5E217A]"
                       >
                         <option value="">-- Abaikan --</option>
                         {ALL_55_COLUMNS.map((col) => (
@@ -810,10 +810,10 @@ export const SpreadsheetImportView: React.FC<SpreadsheetImportViewProps> = ({
           )}
 
           {importProgress && (
-            <div className="px-4 py-3.5 bg-teal-50 border-b border-teal-200 space-y-2">
+            <div className="px-4 py-3.5 bg-purple-50 border-b border-purple-200 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <div className="flex items-center gap-2 font-semibold text-teal-900">
-                  <Loader2 className="w-4 h-4 text-teal-700 animate-spin shrink-0" />
+                <div className="flex items-center gap-2 font-semibold text-[#3E1252]">
+                  <Loader2 className="w-4 h-4 text-[#5E217A] animate-spin shrink-0" />
                   <span className="tabular-nums">
                     Menyimpan {importProgress.current} dari {importProgress.total}:{' '}
                     {importProgress.currentName}
@@ -829,9 +829,9 @@ export const SpreadsheetImportView: React.FC<SpreadsheetImportViewProps> = ({
                   Hentikan
                 </button>
               </div>
-              <div className="w-full h-2 rounded-full bg-teal-100 overflow-hidden">
+              <div className="w-full h-2 rounded-full bg-purple-100 overflow-hidden">
                 <div
-                  className="h-full bg-teal-700 transition-all duration-200"
+                  className="h-full bg-[#5E217A] transition-all duration-200"
                   style={{
                     width: `${Math.round(
                       (importProgress.current / Math.max(1, importProgress.total)) * 100
@@ -843,9 +843,9 @@ export const SpreadsheetImportView: React.FC<SpreadsheetImportViewProps> = ({
           )}
 
           {importResult && (
-            <div className="px-4 py-3.5 bg-emerald-50 border-b border-emerald-200 text-xs space-y-2">
-              <div className="flex items-center gap-2 font-bold text-emerald-900">
-                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <div className="px-4 py-3.5 bg-[#8CC63F]/15 border-b border-[#8CC63F]/40 text-xs space-y-2">
+              <div className="flex items-center gap-2 font-bold text-[#3E1252]">
+                <CheckCircle2 className="w-4 h-4 text-[#6AAE1F] shrink-0" />
                 <span className="tabular-nums">
                   Hasil Simpan: {importResult.created} ditambahkan · {importResult.updated} diperbarui ·{' '}
                   {importResult.skipped} dilewati · {importResult.failed.length} gagal
@@ -866,7 +866,7 @@ export const SpreadsheetImportView: React.FC<SpreadsheetImportViewProps> = ({
           <div className="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
             <span className="tabular-nums">
               Preview: <strong className="text-slate-900">{candidates.length}</strong> baris terbaca ·{' '}
-              <strong className="text-teal-800">{selectedCandidates.length}</strong> dipilih
+              <strong className="text-[#5E217A]">{selectedCandidates.length}</strong> dipilih
             </span>
           </div>
 
@@ -881,7 +881,7 @@ export const SpreadsheetImportView: React.FC<SpreadsheetImportViewProps> = ({
                       disabled={isImporting || candidates.length === 0}
                       onChange={toggleSelectAll}
                       aria-label="Pilih semua baris"
-                      className="w-4 h-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600 cursor-pointer"
+                      className="w-4 h-4 rounded border-slate-300 text-[#6AAE1F] focus:ring-[#8CC63F] cursor-pointer"
                     />
                   </th>
                   <th className="py-3 px-3 border-r border-slate-200">Baris</th>
@@ -927,7 +927,7 @@ export const SpreadsheetImportView: React.FC<SpreadsheetImportViewProps> = ({
                     return (
                       <tr
                         key={item.sourceRowIndex}
-                        className={isChecked ? 'bg-teal-50/40 hover:bg-teal-50/70' : 'hover:bg-slate-50'}
+                        className={isChecked ? 'bg-[#8CC63F]/10 hover:bg-[#8CC63F]/15' : 'hover:bg-slate-50'}
                       >
                         <td className="py-2.5 px-3 text-center border-r border-slate-100">
                           <input
@@ -936,7 +936,7 @@ export const SpreadsheetImportView: React.FC<SpreadsheetImportViewProps> = ({
                             disabled={isImporting}
                             onChange={() => toggleSelectRow(item.sourceRowIndex)}
                             aria-label={`Pilih baris ${item.sourceRowIndex}`}
-                            className="w-4 h-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600 cursor-pointer"
+                            className="w-4 h-4 rounded border-slate-300 text-[#6AAE1F] focus:ring-[#8CC63F] cursor-pointer"
                           />
                         </td>
                         <td className="py-2.5 px-3 font-mono tabular-nums text-slate-500 border-r border-slate-100">
@@ -944,12 +944,12 @@ export const SpreadsheetImportView: React.FC<SpreadsheetImportViewProps> = ({
                         </td>
                         <td
                           className={`py-2.5 px-3 font-semibold border-r border-slate-100 ${
-                            item.matchedExistingClient ? 'text-amber-700' : 'text-emerald-700'
+                            item.matchedExistingClient ? 'text-amber-700' : 'text-[#6AAE1F]'
                           }`}
                         >
                           {statusLabel}
                         </td>
-                        <td className="py-2.5 px-3 font-mono tabular-nums font-semibold text-teal-800 border-r border-slate-100">
+                        <td className="py-2.5 px-3 font-mono tabular-nums font-semibold text-[#5E217A] border-r border-slate-100">
                           {String(rec['NO REKAM MEDIS'] || '') || '-'}
                         </td>
                         <td className="py-2.5 px-3 font-semibold text-slate-900 border-r border-slate-100">
@@ -1003,7 +1003,7 @@ export const SpreadsheetImportView: React.FC<SpreadsheetImportViewProps> = ({
               type="button"
               disabled={selectedCandidates.length === 0 || isImporting}
               onClick={() => void handleStartImport()}
-              className="min-h-[44px] inline-flex items-center justify-center gap-2 px-6 py-2.5 text-sm font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl shadow-sm transition disabled:opacity-50"
+              className="min-h-[44px] inline-flex items-center justify-center gap-2 px-6 py-2.5 text-sm font-bold text-white bg-[#8CC63F] hover:bg-[#6AAE1F] rounded-xl shadow-sm transition disabled:opacity-50"
             >
               {isImporting ? (
                 <>

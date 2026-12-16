@@ -374,7 +374,13 @@ export function resolvePhotoCandidates(rawValue: unknown): string[] {
     ];
   }
 
-  if (primaryRaw.startsWith('http://') || primaryRaw.startsWith('https://')) {
+  if (
+    primaryRaw.startsWith('http://') ||
+    primaryRaw.startsWith('https://') ||
+    primaryRaw.startsWith('/') ||
+    primaryRaw.startsWith('./') ||
+    primaryRaw.startsWith('assets/')
+  ) {
     return [primaryRaw];
   }
 
@@ -2288,5 +2294,32 @@ export function getDischargeFeedbackAlertsForMasterAdmin(
   // Kepulangan >= 23 hari TIDAK menimbulkan notifikasi/pop-up;
   // Kepulangan < 23 hari sepenuhnya ditangani oleh getEarlyDischargeAlertsForMasterAdmin.
   return [];
+}
+
+/**
+ * Memformat string tanggal/jam (ISO atau DD/MM/YYYY HH:mm) agar rapi ditampilkan di UI.
+ */
+export function formatTimestampDisplay(raw: string | undefined | null): string {
+  const val = String(raw ?? '').trim();
+  if (!val) return '-';
+
+  // Jika sudah dalam format DD/MM/YYYY HH:mm
+  if (/^\d{2}\/\d{2}\/\d{4}\s+\d{2}:\d{2}/.test(val)) {
+    return val;
+  }
+
+  const parsed = new Date(val);
+  if (!Number.isNaN(parsed.getTime())) {
+    const datePart = parsed.toLocaleDateString('id-ID', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    });
+    const hh = String(parsed.getHours()).padStart(2, '0');
+    const min = String(parsed.getMinutes()).padStart(2, '0');
+    return `${datePart} ${hh}:${min}`;
+  }
+
+  return val;
 }
 

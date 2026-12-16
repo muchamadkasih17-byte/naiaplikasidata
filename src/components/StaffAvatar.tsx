@@ -30,7 +30,7 @@ export const StaffAvatar: React.FC<StaffAvatarProps> = ({
     return (
       <span
         aria-label={`Inisial ${name || 'Pegawai'}`}
-        className={`${sizeClass} ${textClass} ${className} rounded-full bg-gradient-to-br from-nawasena-600 to-emerald-700 text-white font-bold flex items-center justify-center shrink-0 select-none`}
+        className={`${sizeClass} ${textClass} ${className} rounded-full bg-gradient-to-br from-[#5E217A] to-[#3E1252] text-white font-bold flex items-center justify-center shrink-0 select-none`}
       >
         {initials}
       </span>

@@ -80,23 +80,24 @@ export const AppLoginScreen: React.FC<AppLoginScreenProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col justify-center items-center px-4 py-10 font-sans antialiased">
+    <div className="min-h-screen bg-[#F7F9F2] flex flex-col justify-center items-center px-4 py-10 font-sans antialiased">
       <div className="w-full max-w-md bg-white rounded-2xl border border-slate-200 shadow-xl overflow-hidden">
-        {/* Header Brand */}
-        <div className="px-6 py-6 bg-gradient-to-r from-nawasena-700 to-emerald-700 text-white">
-          <div className="flex items-center gap-3.5">
+        {/* Top Accent Stripe */}
+        <div className="h-1.5 w-full bg-gradient-to-r from-[#8CC63F] via-[#6AAE1F] to-[#5E217A]" />
+
+        {/* Header Brand Putih + Logo Terbaru + Jargon */}
+        <div className="px-6 py-5 bg-white border-b border-slate-100 text-center">
+          <div className="flex flex-col items-center gap-2.5">
             <BrandLogoImage
-              logo={brandLogo}
-              wrapperClassName="w-12 h-12 rounded-xl bg-white p-1 flex items-center justify-center shrink-0 shadow-inner overflow-hidden"
-              fallbackWrapperClassName="w-12 h-12 rounded-xl bg-white/15 flex items-center justify-center shrink-0 shadow-inner"
-              iconClassName="w-6 h-6 text-white"
+              wrapperClassName="h-20 w-auto max-w-[200px] rounded-xl bg-white px-2 py-1 flex items-center justify-center shrink-0 overflow-hidden"
+              imgClassName="h-full w-auto object-contain"
             />
             <div className="min-w-0">
-              <h1 className="text-base font-bold leading-snug">
-                Yayasan Rehabilitasi Nawasena Arsa Indonesia
+              <h1 className="text-sm sm:text-base font-extrabold leading-snug text-[#3E1252]">
+                NAI - Yayasan Rehabilitasi Nawasena Arsa Indonesia
               </h1>
-              <p className="text-xs text-emerald-100 mt-0.5">
-                Sistem Informasi Manajemen &amp; Rekam Medis Klien
+              <p className="text-[11px] sm:text-xs font-extrabold tracking-widest text-[#6AAE1F] uppercase mt-1">
+                PEDULI - MENGEDUKASI - MENGISPIRASI
               </p>
             </div>
           </div>
@@ -112,7 +113,7 @@ export const AppLoginScreen: React.FC<AppLoginScreenProps> = ({
                 textClass="text-xs"
               />
             ) : (
-              <div className="w-11 h-11 rounded-full bg-nawasena-50 text-nawasena-700 flex items-center justify-center shrink-0">
+              <div className="w-11 h-11 rounded-full bg-[#F7F9F2] text-[#5E217A] border border-[#8CC63F]/40 flex items-center justify-center shrink-0">
                 <Lock className="w-4 h-4" />
               </div>
             )}
@@ -152,7 +153,7 @@ export const AppLoginScreen: React.FC<AppLoginScreenProps> = ({
                   setSelectedStaffId(e.target.value);
                   setError(null);
                 }}
-                className="w-full px-3.5 py-2.5 text-sm font-medium border border-slate-300 rounded-xl bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-nawasena-500 focus:border-nawasena-500"
+                className="w-full px-3.5 py-2.5 text-sm font-medium border border-slate-300 rounded-xl bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#8CC63F] focus:border-[#6AAE1F]"
               >
                 {staffMembers.map((staff) => (
                   <option key={staff.id} value={staff.id}>
@@ -182,7 +183,7 @@ export const AppLoginScreen: React.FC<AppLoginScreenProps> = ({
                     if (error) setError(null);
                   }}
                   placeholder="Masukkan password karyawan..."
-                  className="w-full pl-3.5 pr-10 py-2.5 text-sm border border-slate-300 rounded-xl text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-nawasena-500 focus:border-nawasena-500"
+                  className="w-full pl-3.5 pr-10 py-2.5 text-sm border border-slate-300 rounded-xl text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#8CC63F] focus:border-[#6AAE1F]"
                 />
                 <button
                   type="button"
@@ -194,7 +195,7 @@ export const AppLoginScreen: React.FC<AppLoginScreenProps> = ({
                 </button>
               </div>
               <p className="text-[11px] text-slate-400 mt-1.5">
-                Password awal standar: <span className="font-mono font-semibold">123456</span>{' '}
+                Password awal standar: <span className="font-mono font-semibold text-[#5E217A]">123456</span>{' '}
                 (dapat diubah di menu Pengaturan).
               </p>
             </div>
@@ -211,7 +212,7 @@ export const AppLoginScreen: React.FC<AppLoginScreenProps> = ({
 
             <button
               type="submit"
-              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-nawasena-600 hover:bg-nawasena-700 rounded-xl shadow-sm transition"
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 text-sm font-bold text-white bg-[#8CC63F] hover:bg-[#6AAE1F] rounded-xl shadow-sm transition min-h-[44px]"
             >
               <LogIn className="w-4 h-4" />
               <span>Masuk Aplikasi</span>
@@ -220,10 +221,10 @@ export const AppLoginScreen: React.FC<AppLoginScreenProps> = ({
 
           <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
             <span className="inline-flex items-center gap-1.5">
-              <ShieldCheck className="w-3.5 h-3.5 text-nawasena-600" />
+              <ShieldCheck className="w-3.5 h-3.5 text-[#5E217A]" />
               <span>Kunci otomatis setelah 30 menit keluar</span>
             </span>
-            {isSyncingStaff && <span className="text-nawasena-700">Menyinkronkan akun...</span>}
+            {isSyncingStaff && <span className="text-[#5E217A] font-medium">Menyinkronkan akun...</span>}
           </div>
         </div>
       </div>

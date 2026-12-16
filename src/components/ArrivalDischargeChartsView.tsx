@@ -462,7 +462,7 @@ export const ArrivalDischargeChartsView: React.FC<ArrivalDischargeChartsViewProp
       const isUnder23 = val23.includes('/23');
 
       let statusText = discharged ? 'DIPULANGKAN' : 'AKTIF DIRAWAT';
-      let statusTone: 'green' | 'red' | 'amber' | 'sky' = discharged ? 'green' : 'sky';
+      let statusTone: 'green' | 'red' | 'amber' | 'purple' = discharged ? 'green' : 'purple';
 
       if (isUnder23) {
         statusTone = 'red';
@@ -582,7 +582,7 @@ export const ArrivalDischargeChartsView: React.FC<ArrivalDischargeChartsViewProp
       <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-start gap-3">
-            <div className="w-10 h-10 rounded-xl bg-teal-900 text-white flex items-center justify-center shadow-sm shrink-0">
+            <div className="w-10 h-10 rounded-xl bg-[#5E217A] text-white flex items-center justify-center shadow-sm shrink-0">
               <TrendingUp className="w-5 h-5" />
             </div>
             <div>
@@ -597,7 +597,7 @@ export const ArrivalDischargeChartsView: React.FC<ArrivalDischargeChartsViewProp
 
           <div className="flex items-center gap-2 shrink-0">
             <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-semibold tabular-nums">
-              <Filter className="w-3.5 h-3.5 text-teal-700" />
+              <Filter className="w-3.5 h-3.5 text-[#5E217A]" />
               <span>{scopedClients.length} Klien Cocok</span>
             </span>
             {hasFilter && (
@@ -628,7 +628,7 @@ export const ArrivalDischargeChartsView: React.FC<ArrivalDischargeChartsViewProp
                 onChange={(e) => setFilterRm(e.target.value)}
                 placeholder="Cari No. RM..."
                 aria-label="Filter No. RM"
-                className="w-full text-xs sm:text-sm border border-slate-300 rounded-xl pl-8 pr-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-teal-500 font-mono"
+                className="w-full text-xs sm:text-sm border border-slate-300 rounded-xl pl-8 pr-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-[#5E217A] font-mono"
               />
             </div>
           </div>
@@ -646,7 +646,7 @@ export const ArrivalDischargeChartsView: React.FC<ArrivalDischargeChartsViewProp
                 onChange={(e) => setFilterNama(e.target.value)}
                 placeholder="Nama KTP / Sementara..."
                 aria-label="Filter Nama Klien"
-                className="w-full text-xs sm:text-sm border border-slate-300 rounded-xl pl-8 pr-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+                className="w-full text-xs sm:text-sm border border-slate-300 rounded-xl pl-8 pr-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-[#5E217A]"
               />
             </div>
           </div>
@@ -660,7 +660,7 @@ export const ArrivalDischargeChartsView: React.FC<ArrivalDischargeChartsViewProp
               value={filterKonselor}
               onChange={(e) => setFilterKonselor(e.target.value)}
               aria-label="Filter Konselor Laporan"
-              className="w-full text-xs sm:text-sm border border-slate-300 rounded-xl px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+              className="w-full text-xs sm:text-sm border border-slate-300 rounded-xl px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-[#5E217A]"
             >
               <option value="ALL">Semua Konselor</option>
               {konselorOptions.map((k) => (
@@ -681,7 +681,7 @@ export const ArrivalDischargeChartsView: React.FC<ArrivalDischargeChartsViewProp
               value={filterTglDatang}
               onChange={(e) => setFilterTglDatang(e.target.value)}
               aria-label="Filter Tanggal Kedatangan"
-              className="w-full text-xs sm:text-sm border border-slate-300 rounded-xl px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-teal-500 font-mono tabular-nums"
+              className="w-full text-xs sm:text-sm border border-slate-300 rounded-xl px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-[#5E217A] font-mono tabular-nums"
             />
           </div>
 
@@ -695,7 +695,7 @@ export const ArrivalDischargeChartsView: React.FC<ArrivalDischargeChartsViewProp
               value={filterTglPulang}
               onChange={(e) => setFilterTglPulang(e.target.value)}
               aria-label="Filter Tanggal Kepulangan"
-              className="w-full text-xs sm:text-sm border border-slate-300 rounded-xl px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-teal-500 font-mono tabular-nums"
+              className="w-full text-xs sm:text-sm border border-slate-300 rounded-xl px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-[#5E217A] font-mono tabular-nums"
             />
           </div>
 
@@ -708,7 +708,7 @@ export const ArrivalDischargeChartsView: React.FC<ArrivalDischargeChartsViewProp
               value={selectedTat}
               onChange={(e) => setSelectedTat(e.target.value)}
               aria-label="Filter Jenis TAT"
-              className="w-full text-xs sm:text-sm border border-slate-300 rounded-xl px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+              className="w-full text-xs sm:text-sm border border-slate-300 rounded-xl px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-[#5E217A]"
             >
               <option value="ALL">Semua Jenis TAT</option>
               {tatOptions.map((t) => (
@@ -728,7 +728,7 @@ export const ArrivalDischargeChartsView: React.FC<ArrivalDischargeChartsViewProp
               value={selectedYear}
               onChange={(e) => setSelectedYear(e.target.value)}
               aria-label="Filter Tahun Laporan"
-              className="w-full text-xs sm:text-sm border border-slate-300 rounded-xl px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-teal-500 tabular-nums"
+              className="w-full text-xs sm:text-sm border border-slate-300 rounded-xl px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-[#5E217A] tabular-nums"
             >
               <option value="ALL">Semua Tahun</option>
               {availableYears.map((y) => (
@@ -748,7 +748,7 @@ export const ArrivalDischargeChartsView: React.FC<ArrivalDischargeChartsViewProp
               value={selectedMonth}
               onChange={(e) => setSelectedMonth(e.target.value)}
               aria-label="Filter Bulan Laporan"
-              className="w-full text-xs sm:text-sm border border-slate-300 rounded-xl px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+              className="w-full text-xs sm:text-sm border border-slate-300 rounded-xl px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-[#5E217A]"
             >
               <option value="ALL">Semua Bulan</option>
               {FULL_MONTHS.map((mName, idx) => {
@@ -771,7 +771,7 @@ export const ArrivalDischargeChartsView: React.FC<ArrivalDischargeChartsViewProp
               value={filterAsal}
               onChange={(e) => setFilterAsal(e.target.value)}
               aria-label="Filter Asal Kedatangan"
-              className="w-full text-xs sm:text-sm border border-slate-300 rounded-xl px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+              className="w-full text-xs sm:text-sm border border-slate-300 rounded-xl px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-[#5E217A]"
             >
               <option value="ALL">Semua Asal Kedatangan</option>
               {asalOptions.map((a) => (
@@ -791,7 +791,7 @@ export const ArrivalDischargeChartsView: React.FC<ArrivalDischargeChartsViewProp
               value={filterBiaya}
               onChange={(e) => setFilterBiaya(e.target.value)}
               aria-label="Filter Sumber Biaya"
-              className="w-full text-xs sm:text-sm border border-slate-300 rounded-xl px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+              className="w-full text-xs sm:text-sm border border-slate-300 rounded-xl px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-[#5E217A]"
             >
               <option value="ALL">Semua Sumber Biaya</option>
               {biayaOptions.map((b) => (
@@ -814,7 +814,7 @@ export const ArrivalDischargeChartsView: React.FC<ArrivalDischargeChartsViewProp
               onChange={(e) => setFilterNik(e.target.value)}
               placeholder="Cari 16 digit NIK..."
               aria-label="Filter NIK"
-              className="w-full text-xs sm:text-sm border border-slate-300 rounded-xl px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-teal-500 font-mono tabular-nums"
+              className="w-full text-xs sm:text-sm border border-slate-300 rounded-xl px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-[#5E217A] font-mono tabular-nums"
             />
           </div>
 
@@ -829,7 +829,7 @@ export const ArrivalDischargeChartsView: React.FC<ArrivalDischargeChartsViewProp
               onChange={(e) => setFilterOrtu(e.target.value)}
               placeholder="Cari nama ayah atau ibu..."
               aria-label="Filter Nama Ayah atau Ibu"
-              className="w-full text-xs sm:text-sm border border-slate-300 rounded-xl px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+              className="w-full text-xs sm:text-sm border border-slate-300 rounded-xl px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-[#5E217A]"
             />
           </div>
 
@@ -844,7 +844,7 @@ export const ArrivalDischargeChartsView: React.FC<ArrivalDischargeChartsViewProp
                 setFilterUmurKategori(e.target.value as 'ALL' | 'DEWASA' | 'ANAK')
               }
               aria-label="Filter Kategori Umur Dewasa atau Anak"
-              className="w-full text-xs sm:text-sm border border-slate-300 rounded-xl px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+              className="w-full text-xs sm:text-sm border border-slate-300 rounded-xl px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-[#5E217A]"
             >
               <option value="ALL">Semua Umur</option>
               <option value="DEWASA">Dewasa (≥ 18 Thn)</option>
@@ -865,7 +865,7 @@ export const ArrivalDischargeChartsView: React.FC<ArrivalDischargeChartsViewProp
                 )
               }
               aria-label="Filter Status Klien"
-              className="w-full text-xs sm:text-sm border border-slate-300 rounded-xl px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+              className="w-full text-xs sm:text-sm border border-slate-300 rounded-xl px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-[#5E217A]"
             >
               <option value="ALL">Semua Status</option>
               <option value="AKTIF">Aktif Dirawat</option>
@@ -878,15 +878,15 @@ export const ArrivalDischargeChartsView: React.FC<ArrivalDischargeChartsViewProp
 
       {/* 4 Kartu Ringkasan KPI (Warna & Ikon Berbeda) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <div className="p-5 rounded-2xl bg-gradient-to-br from-emerald-600 to-teal-700 text-white shadow-sm flex items-center justify-between">
+        <div className="p-5 rounded-2xl bg-gradient-to-br from-[#8CC63F] to-[#6AAE1F] text-white shadow-sm flex items-center justify-between">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-wider text-emerald-100">
+            <p className="text-xs font-semibold uppercase tracking-wider text-white/90">
               Total Kedatangan
             </p>
             <p className="text-3xl font-extrabold mt-1 font-mono tabular-nums">
               {kpi.totalDatang}
             </p>
-            <p className="mt-1.5 text-xs text-emerald-100">
+            <p className="mt-1.5 text-xs text-white/90">
               {selectedYear === 'ALL' ? 'Sepanjang pencatatan' : `Tahun ${selectedYear}`}
             </p>
           </div>
@@ -895,22 +895,22 @@ export const ArrivalDischargeChartsView: React.FC<ArrivalDischargeChartsViewProp
           </div>
         </div>
 
-        <div className="p-5 rounded-2xl bg-gradient-to-br from-sky-50 via-white to-blue-50 border border-sky-200 shadow-sm flex items-center justify-between">
+        <div className="p-5 rounded-2xl bg-gradient-to-br from-purple-50 via-white to-purple-50/70 border border-purple-200 shadow-sm flex items-center justify-between">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-wider text-sky-800">
+            <p className="text-xs font-semibold uppercase tracking-wider text-[#3E1252]">
               Total Kepulangan
             </p>
-            <p className="text-3xl font-extrabold text-sky-700 mt-1 font-mono tabular-nums">
+            <p className="text-3xl font-extrabold text-[#5E217A] mt-1 font-mono tabular-nums">
               {kpi.totalPulang}
             </p>
-            <p className="mt-1.5 text-xs font-medium text-sky-700">
+            <p className="mt-1.5 text-xs font-medium text-[#5E217A]">
               Rata-rata efektif:{' '}
               <span className="font-bold">
                 {kpi.avgEfektif !== null ? `${kpi.avgEfektif} Hari` : '-'}
               </span>
             </p>
           </div>
-          <div className="w-12 h-12 rounded-2xl bg-sky-600 text-white flex items-center justify-center shadow-sm shrink-0">
+          <div className="w-12 h-12 rounded-2xl bg-[#5E217A] text-white flex items-center justify-center shadow-sm shrink-0">
             <CheckCircle2 className="w-6 h-6" />
           </div>
         </div>
@@ -961,7 +961,7 @@ export const ArrivalDischargeChartsView: React.FC<ArrivalDischargeChartsViewProp
         <div className="lg:col-span-2 bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-xl bg-teal-50 text-teal-700 flex items-center justify-center">
+              <div className="w-8 h-8 rounded-xl bg-[#8CC63F]/15 text-[#6AAE1F] flex items-center justify-center">
                 <BarChart3 className="w-4 h-4" />
               </div>
               <div>
@@ -975,12 +975,12 @@ export const ArrivalDischargeChartsView: React.FC<ArrivalDischargeChartsViewProp
             </div>
 
             <div className="flex flex-wrap items-center gap-3 text-[11px] font-semibold">
-              <span className="inline-flex items-center gap-1.5 text-emerald-700">
-                <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500" />
+              <span className="inline-flex items-center gap-1.5 text-[#6AAE1F]">
+                <span className="w-2.5 h-2.5 rounded-sm bg-[#8CC63F]" />
                 Kedatangan
               </span>
-              <span className="inline-flex items-center gap-1.5 text-sky-700">
-                <span className="w-2.5 h-2.5 rounded-sm bg-sky-500" />
+              <span className="inline-flex items-center gap-1.5 text-[#5E217A]">
+                <span className="w-2.5 h-2.5 rounded-sm bg-[#5E217A]" />
                 Kepulangan
               </span>
               <span className="inline-flex items-center gap-1.5 text-rose-700">
@@ -994,10 +994,10 @@ export const ArrivalDischargeChartsView: React.FC<ArrivalDischargeChartsViewProp
             <div className="px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="font-bold text-slate-800">{activeMonth.fullName}</span>
               <div className="flex flex-wrap items-center gap-4 font-mono tabular-nums">
-                <span className="text-emerald-700 font-bold">
+                <span className="text-[#6AAE1F] font-bold">
                   Datang: {activeMonth.datang}
                 </span>
-                <span className="text-sky-700 font-bold">
+                <span className="text-[#5E217A] font-bold">
                   Pulang: {activeMonth.pulang}
                 </span>
                 <span className="text-rose-700 font-bold">
@@ -1049,27 +1049,27 @@ export const ArrivalDischargeChartsView: React.FC<ArrivalDischargeChartsViewProp
                     >
                       <div className="flex flex-col items-center justify-end h-full w-3.5">
                         {m.datang > 0 && (
-                          <span className="text-[9px] font-bold text-emerald-700 font-mono mb-0.5">
+                          <span className="text-[9px] font-bold text-[#6AAE1F] font-mono mb-0.5">
                             {m.datang}
                           </span>
                         )}
                         <div
                           style={{ height: `${hDatang || 2}%` }}
                           className={`w-full rounded-t-sm transition-all ${
-                            m.datang > 0 ? 'bg-emerald-500' : 'bg-slate-200/70'
+                            m.datang > 0 ? 'bg-[#8CC63F]' : 'bg-slate-200/70'
                           }`}
                         />
                       </div>
                       <div className="flex flex-col items-center justify-end h-full w-3.5">
                         {m.pulang > 0 && (
-                          <span className="text-[9px] font-bold text-sky-700 font-mono mb-0.5">
+                          <span className="text-[9px] font-bold text-[#5E217A] font-mono mb-0.5">
                             {m.pulang}
                           </span>
                         )}
                         <div
                           style={{ height: `${hPulang || 2}%` }}
                           className={`w-full rounded-t-sm transition-all ${
-                            m.pulang > 0 ? 'bg-sky-500' : 'bg-slate-200/70'
+                            m.pulang > 0 ? 'bg-[#5E217A]' : 'bg-slate-200/70'
                           }`}
                         />
                       </div>
@@ -1110,7 +1110,7 @@ export const ArrivalDischargeChartsView: React.FC<ArrivalDischargeChartsViewProp
         {/* Donut Chart Status Kepulangan & 23 Hari */}
         <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between gap-4">
           <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-xl bg-violet-50 text-violet-700 flex items-center justify-center">
+            <div className="w-8 h-8 rounded-xl bg-purple-50 text-[#5E217A] flex items-center justify-center">
               <PieChart className="w-4 h-4" />
             </div>
             <div>
@@ -1141,7 +1141,7 @@ export const ArrivalDischargeChartsView: React.FC<ArrivalDischargeChartsViewProp
                       cy="60"
                       r="44"
                       fill="none"
-                      stroke="#f59e0b"
+                      stroke="#8CC63F"
                       strokeWidth="16"
                       strokeDasharray={`${segAktif} ${circumference}`}
                       strokeDashoffset={0}
@@ -1151,7 +1151,7 @@ export const ArrivalDischargeChartsView: React.FC<ArrivalDischargeChartsViewProp
                       cy="60"
                       r="44"
                       fill="none"
-                      stroke="#0284c7"
+                      stroke="#5E217A"
                       strokeWidth="16"
                       strokeDasharray={`${segNormal} ${circumference}`}
                       strokeDashoffset={-segAktif}
@@ -1181,21 +1181,21 @@ export const ArrivalDischargeChartsView: React.FC<ArrivalDischargeChartsViewProp
           </div>
 
           <div className="space-y-2 text-xs">
-            <div className="flex items-center justify-between p-2 rounded-xl bg-amber-50/70">
-              <span className="inline-flex items-center gap-2 font-medium text-amber-900">
-                <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
+            <div className="flex items-center justify-between p-2 rounded-xl bg-[#8CC63F]/10">
+              <span className="inline-flex items-center gap-2 font-medium text-[#3E1252]">
+                <span className="w-2.5 h-2.5 rounded-full bg-[#8CC63F]" />
                 Aktif Dirawat
               </span>
-              <span className="font-mono font-bold text-amber-900 tabular-nums">
+              <span className="font-mono font-bold text-[#3E1252] tabular-nums">
                 {kpi.aktif} ({Math.round((kpi.aktif / donutTotal) * 100)}%)
               </span>
             </div>
-            <div className="flex items-center justify-between p-2 rounded-xl bg-sky-50/70">
-              <span className="inline-flex items-center gap-2 font-medium text-sky-900">
-                <span className="w-2.5 h-2.5 rounded-full bg-sky-600" />
+            <div className="flex items-center justify-between p-2 rounded-xl bg-purple-50/70">
+              <span className="inline-flex items-center gap-2 font-medium text-[#3E1252]">
+                <span className="w-2.5 h-2.5 rounded-full bg-[#5E217A]" />
                 Pulang &ge; 23 Hari
               </span>
-              <span className="font-mono font-bold text-sky-900 tabular-nums">
+              <span className="font-mono font-bold text-[#3E1252] tabular-nums">
                 {kpi.pulangNormal} ({Math.round((kpi.pulangNormal / donutTotal) * 100)}%)
               </span>
             </div>
@@ -1216,7 +1216,7 @@ export const ArrivalDischargeChartsView: React.FC<ArrivalDischargeChartsViewProp
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
           <div className="flex items-center gap-2">
-            <Users className="w-4 h-4 text-teal-600" />
+            <Users className="w-4 h-4 text-[#6AAE1F]" />
             <h3 className="text-sm font-bold text-slate-900">
               Top Asal Kedatangan Klien
             </h3>
@@ -1239,7 +1239,7 @@ export const ArrivalDischargeChartsView: React.FC<ArrivalDischargeChartsViewProp
                     <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
                       <div
                         style={{ width: `${Math.max(4, Math.round((item.count / maxC) * 100))}%` }}
-                        className="h-full rounded-full bg-gradient-to-r from-teal-500 to-emerald-600"
+                        className="h-full rounded-full bg-gradient-to-r from-[#8CC63F] to-[#6AAE1F]"
                       />
                     </div>
                   </div>
@@ -1251,7 +1251,7 @@ export const ArrivalDischargeChartsView: React.FC<ArrivalDischargeChartsViewProp
 
         <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
           <div className="flex items-center gap-2">
-            <Clock className="w-4 h-4 text-indigo-600" />
+            <Clock className="w-4 h-4 text-[#5E217A]" />
             <h3 className="text-sm font-bold text-slate-900">
               Distribusi Jenis TAT &amp; Durasi Rata-Rata
             </h3>
@@ -1274,7 +1274,7 @@ export const ArrivalDischargeChartsView: React.FC<ArrivalDischargeChartsViewProp
                     <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
                       <div
                         style={{ width: `${Math.max(4, Math.round((item.count / maxT) * 100))}%` }}
-                        className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-violet-600"
+                        className="h-full rounded-full bg-gradient-to-r from-[#5E217A] to-[#3E1252]"
                       />
                     </div>
                   </div>
@@ -1312,12 +1312,12 @@ export const ArrivalDischargeChartsView: React.FC<ArrivalDischargeChartsViewProp
                 <th className="py-3 px-3">Konselor</th>
                 <th className="py-3 px-3">TAT</th>
                 <th className="py-3 px-3">Asal &amp; Biaya</th>
-                <th className="py-3 px-3 text-center bg-emerald-800">Tgl Kedatangan</th>
-                <th className="py-3 px-3 text-center bg-violet-800">Tgl Rekomendasi</th>
-                <th className="py-3 px-3 text-center bg-violet-800">Jml Rekomendasi</th>
-                <th className="py-3 px-3 text-center bg-blue-800">Tgl Kepulangan</th>
-                <th className="py-3 px-3 text-center bg-cyan-800">Jml Hari Efektif</th>
-                <th className="py-3 px-3 text-center bg-amber-800">23 Hari</th>
+                <th className="py-3 px-3 text-center bg-[#6AAE1F]">Tgl Kedatangan</th>
+                <th className="py-3 px-3 text-center bg-[#5E217A]">Tgl Rekomendasi</th>
+                <th className="py-3 px-3 text-center bg-[#5E217A]">Jml Rekomendasi</th>
+                <th className="py-3 px-3 text-center bg-[#3E1252]">Tgl Kepulangan</th>
+                <th className="py-3 px-3 text-center bg-[#6AAE1F]">Jml Hari Efektif</th>
+                <th className="py-3 px-3 text-center bg-amber-700">23 Hari</th>
                 <th className="py-3 px-3">Status Durasi</th>
               </tr>
             </thead>
@@ -1337,8 +1337,8 @@ export const ArrivalDischargeChartsView: React.FC<ArrivalDischargeChartsViewProp
                       : r.statusTone === 'amber'
                         ? 'bg-amber-100 text-amber-900'
                         : r.statusTone === 'green'
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : 'bg-sky-100 text-sky-800';
+                          ? 'bg-[#8CC63F]/20 text-[#3E1252]'
+                          : 'bg-purple-100 text-[#5E217A]';
                   return (
                     <tr
                       key={`${r.rm}-${r.nama}-${idx}`}
@@ -1392,19 +1392,19 @@ export const ArrivalDischargeChartsView: React.FC<ArrivalDischargeChartsViewProp
                         <span className="block text-slate-700 font-medium">{r.asal}</span>
                         <span className="block text-[10px] text-slate-500">{r.biaya}</span>
                       </td>
-                      <td className="py-2.5 px-3 text-center font-mono font-semibold text-emerald-800 bg-emerald-50/40 tabular-nums">
+                      <td className="py-2.5 px-3 text-center font-mono font-semibold text-[#6AAE1F] bg-[#8CC63F]/10 tabular-nums">
                         {r.tglDatang}
                       </td>
-                      <td className="py-2.5 px-3 text-center font-mono text-violet-800 bg-violet-50/40 tabular-nums">
+                      <td className="py-2.5 px-3 text-center font-mono text-[#5E217A] bg-purple-50/50 tabular-nums">
                         {r.tglRekom}
                       </td>
-                      <td className="py-2.5 px-3 text-center font-mono font-bold text-violet-800 bg-violet-50/40 tabular-nums">
+                      <td className="py-2.5 px-3 text-center font-mono font-bold text-[#5E217A] bg-purple-50/50 tabular-nums">
                         {r.jmlRekom}
                       </td>
-                      <td className="py-2.5 px-3 text-center font-mono font-semibold text-blue-800 bg-blue-50/40 tabular-nums">
+                      <td className="py-2.5 px-3 text-center font-mono font-semibold text-[#3E1252] bg-purple-100/40 tabular-nums">
                         {r.tglPulang}
                       </td>
-                      <td className="py-2.5 px-3 text-center font-mono font-bold text-cyan-800 bg-cyan-50/40 tabular-nums">
+                      <td className="py-2.5 px-3 text-center font-mono font-bold text-[#6AAE1F] bg-[#8CC63F]/10 tabular-nums">
                         {r.jmlEfektif}
                       </td>
                       <td

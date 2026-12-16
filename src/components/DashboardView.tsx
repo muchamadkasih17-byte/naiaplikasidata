@@ -291,7 +291,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <button
               type="button"
               onClick={onOpenForm}
-              className="min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs sm:text-sm font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl shadow-xs transition whitespace-nowrap"
+              className="min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs sm:text-sm font-bold text-white bg-[#8CC63F] hover:bg-[#6AAE1F] rounded-xl shadow-xs transition whitespace-nowrap"
             >
               <UserPlus className="w-4 h-4" />
               <span>+ Tambah Klien</span>
@@ -302,9 +302,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <button
               type="button"
               onClick={onOpenUpload}
-              className="min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold text-teal-900 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-xl transition whitespace-nowrap"
+              className="min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-[#5E217A] hover:bg-[#3E1252] rounded-xl shadow-xs transition whitespace-nowrap"
             >
-              <FileSpreadsheet className="w-4 h-4 text-teal-800" />
+              <FileSpreadsheet className="w-4 h-4" />
               <span>Upload Data Dari Luar</span>
             </button>
           )}
@@ -314,9 +314,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               type="button"
               onClick={handleExport}
               disabled={clients.length === 0 || isLoading}
-              className="min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 rounded-xl transition whitespace-nowrap disabled:opacity-50"
+              className="min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold text-slate-700 bg-white hover:bg-[#F7F9F2] border border-slate-300 rounded-xl transition whitespace-nowrap disabled:opacity-50"
             >
-              <Download className="w-4 h-4 text-slate-600" />
+              <Download className="w-4 h-4 text-[#5E217A]" />
               <span>Export</span>
             </button>
           )}
@@ -342,15 +342,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <button
           type="button"
           onClick={onOpenKlien}
-          className="text-left p-4 sm:p-5 rounded-2xl bg-teal-900 text-white shadow-sm hover:opacity-95 transition flex items-center justify-between gap-3"
+          className="text-left p-4 sm:p-5 rounded-2xl bg-[#6AAE1F] text-white shadow-sm hover:opacity-95 transition flex items-center justify-between gap-3"
         >
           <div className="min-w-0">
-            <p className="text-xs font-semibold text-teal-100">Total Klien</p>
+            <p className="text-xs font-semibold text-lime-50">Total Klien</p>
             <p className="text-2xl sm:text-3xl font-extrabold font-mono tabular-nums mt-1">
               {isLoading ? '—' : stats.total}
             </p>
           </div>
-          <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
+          <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-white/20 flex items-center justify-center shrink-0">
             <Users className="w-5 h-5" />
           </div>
         </button>
@@ -358,15 +358,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <button
           type="button"
           onClick={onOpenKlien}
-          className="text-left p-4 sm:p-5 rounded-2xl bg-white border border-slate-200 hover:border-emerald-300 shadow-xs transition flex items-center justify-between gap-3"
+          className="text-left p-4 sm:p-5 rounded-2xl bg-white border border-slate-200 hover:border-[#8CC63F] shadow-xs transition flex items-center justify-between gap-3"
         >
           <div className="min-w-0">
             <p className="text-xs font-semibold text-slate-600">Klien Aktif</p>
-            <p className="text-2xl sm:text-3xl font-extrabold text-emerald-700 font-mono tabular-nums mt-1">
+            <p className="text-2xl sm:text-3xl font-extrabold text-[#6AAE1F] font-mono tabular-nums mt-1">
               {isLoading ? '—' : stats.aktif}
             </p>
           </div>
-          <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+          <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-[#8CC63F]/15 text-[#6AAE1F] flex items-center justify-center shrink-0">
             <HeartPulse className="w-5 h-5" />
           </div>
         </button>
@@ -390,15 +390,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <button
           type="button"
           onClick={onOpenKlien}
-          className="text-left p-4 sm:p-5 rounded-2xl bg-white border border-blue-200 hover:border-blue-300 shadow-xs transition flex items-center justify-between gap-3"
+          className="text-left p-4 sm:p-5 rounded-2xl bg-white border border-[#5E217A]/30 hover:border-[#5E217A] shadow-xs transition flex items-center justify-between gap-3"
         >
           <div className="min-w-0">
-            <p className="text-xs font-semibold text-blue-700">Klien Baru</p>
-            <p className="text-2xl sm:text-3xl font-extrabold text-blue-600 font-mono tabular-nums mt-1">
+            <p className="text-xs font-semibold text-[#5E217A]">Klien Baru</p>
+            <p className="text-2xl sm:text-3xl font-extrabold text-[#5E217A] font-mono tabular-nums mt-1">
               {isLoading ? '—' : stats.klienBaru}
             </p>
           </div>
-          <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+          <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-purple-50 text-[#5E217A] flex items-center justify-center shrink-0">
             <UserPlus className="w-5 h-5" />
           </div>
         </button>
@@ -416,7 +416,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div className="lg:col-span-2 bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-9 h-9 rounded-xl bg-teal-900 text-white flex items-center justify-center shrink-0">
+                  <div className="w-9 h-9 rounded-xl bg-[#6AAE1F] text-white flex items-center justify-center shrink-0">
                     <BarChart3 className="w-4 h-4" />
                   </div>
                   <div>
@@ -435,7 +435,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     value={selectedYear}
                     onChange={(e) => setSelectedYear(e.target.value)}
                     aria-label="Filter Tahun Diagram Kedatangan"
-                    className="text-xs border border-slate-300 rounded-xl px-2.5 py-1.5 bg-white focus:outline-none focus:ring-2 focus:ring-teal-500 tabular-nums"
+                    className="text-xs border border-slate-300 rounded-xl px-2.5 py-1.5 bg-white focus:outline-none focus:ring-2 focus:ring-[#8CC63F] tabular-nums"
                   >
                     <option value="ALL">Semua Tahun</option>
                     {availableYears.map((y) => (
@@ -449,7 +449,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     value={selectedTat}
                     onChange={(e) => setSelectedTat(e.target.value)}
                     aria-label="Filter TAT Diagram Kedatangan"
-                    className="text-xs border border-slate-300 rounded-xl px-2.5 py-1.5 bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+                    className="text-xs border border-slate-300 rounded-xl px-2.5 py-1.5 bg-white focus:outline-none focus:ring-2 focus:ring-[#8CC63F]"
                   >
                     <option value="ALL">Semua TAT</option>
                     {tatOptions.map((t) => (
@@ -463,22 +463,22 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold">
                 <div className="flex items-center gap-4">
-                  <span className="inline-flex items-center gap-1.5 text-emerald-700">
-                    <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500" />
+                  <span className="inline-flex items-center gap-1.5 text-[#6AAE1F]">
+                    <span className="w-2.5 h-2.5 rounded-sm bg-[#8CC63F]" />
                     Kedatangan
                   </span>
-                  <span className="inline-flex items-center gap-1.5 text-sky-700">
-                    <span className="w-2.5 h-2.5 rounded-sm bg-sky-500" />
+                  <span className="inline-flex items-center gap-1.5 text-[#5E217A]">
+                    <span className="w-2.5 h-2.5 rounded-sm bg-[#5E217A]" />
                     Kepulangan
                   </span>
                 </div>
                 {activeMonth && (
-                  <div className="flex items-center gap-3 px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 font-mono tabular-nums">
+                  <div className="flex items-center gap-3 px-2.5 py-1 rounded-lg bg-[#F7F9F2] border border-slate-200 font-mono tabular-nums">
                     <span className="font-sans font-bold text-slate-800">
                       {activeMonth.fullName}:
                     </span>
-                    <span className="text-emerald-700">Datang {activeMonth.datang}</span>
-                    <span className="text-sky-700">Pulang {activeMonth.pulang}</span>
+                    <span className="text-[#6AAE1F]">Datang {activeMonth.datang}</span>
+                    <span className="text-[#5E217A]">Pulang {activeMonth.pulang}</span>
                   </div>
                 )}
               </div>
@@ -521,27 +521,27 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         >
                           <div className="flex flex-col items-center justify-end h-full w-4">
                             {m.datang > 0 && (
-                              <span className="text-[9px] font-bold text-emerald-700 font-mono mb-0.5 tabular-nums">
+                              <span className="text-[9px] font-bold text-[#6AAE1F] font-mono mb-0.5 tabular-nums">
                                 {m.datang}
                               </span>
                             )}
                             <div
                               style={{ height: `${hDatang || 2}%` }}
                               className={`w-full rounded-t-sm transition-all ${
-                                m.datang > 0 ? 'bg-emerald-500' : 'bg-slate-200/70'
+                                m.datang > 0 ? 'bg-[#8CC63F]' : 'bg-slate-200/70'
                               }`}
                             />
                           </div>
                           <div className="flex flex-col items-center justify-end h-full w-3.5">
                             {m.pulang > 0 && (
-                              <span className="text-[9px] font-bold text-sky-700 font-mono mb-0.5 tabular-nums">
+                              <span className="text-[9px] font-bold text-[#5E217A] font-mono mb-0.5 tabular-nums">
                                 {m.pulang}
                               </span>
                             )}
                             <div
                               style={{ height: `${hPulang || 2}%` }}
                               className={`w-full rounded-t-sm transition-all ${
-                                m.pulang > 0 ? 'bg-sky-500' : 'bg-slate-200/70'
+                                m.pulang > 0 ? 'bg-[#5E217A]' : 'bg-slate-200/70'
                               }`}
                             />
                           </div>
@@ -555,7 +555,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       <div
                         key={m.shortName}
                         className={`flex-1 text-center text-[11px] font-semibold ${
-                          hoveredMonthIdx === m.idx ? 'text-teal-800 font-bold' : 'text-slate-600'
+                          hoveredMonthIdx === m.idx ? 'text-[#5E217A] font-bold' : 'text-slate-600'
                         }`}
                       >
                         {m.shortName}
@@ -569,7 +569,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             {/* Donut Chart Proporsi Status Klien */}
             <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs flex flex-col justify-between gap-4">
               <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-teal-50 text-teal-800 flex items-center justify-center shrink-0">
+                <div className="w-9 h-9 rounded-xl bg-purple-50 text-[#5E217A] flex items-center justify-center shrink-0">
                   <PieChart className="w-4 h-4" />
                 </div>
                 <div>
@@ -600,7 +600,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           cy="60"
                           r="44"
                           fill="none"
-                          stroke="#10b981"
+                          stroke="#8CC63F"
                           strokeWidth="16"
                           strokeDasharray={`${segAktif} ${circumference}`}
                           strokeDashoffset={0}
@@ -610,7 +610,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           cy="60"
                           r="44"
                           fill="none"
-                          stroke="#0284c7"
+                          stroke="#5E217A"
                           strokeWidth="16"
                           strokeDasharray={`${segNormal} ${circumference}`}
                           strokeDashoffset={-segAktif}
@@ -640,21 +640,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </div>
 
               <div className="space-y-2 text-xs">
-                <div className="flex items-center justify-between p-2 rounded-xl bg-emerald-50/70">
-                  <span className="inline-flex items-center gap-2 font-medium text-emerald-900">
-                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
+                <div className="flex items-center justify-between p-2 rounded-xl bg-[#8CC63F]/15">
+                  <span className="inline-flex items-center gap-2 font-medium text-[#3E1252]">
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#8CC63F]" />
                     Aktif Dirawat
                   </span>
-                  <span className="font-mono font-bold text-emerald-900 tabular-nums">
+                  <span className="font-mono font-bold text-[#3E1252] tabular-nums">
                     {chartSummary.aktif} ({Math.round((chartSummary.aktif / donutTotal) * 100)}%)
                   </span>
                 </div>
-                <div className="flex items-center justify-between p-2 rounded-xl bg-sky-50/70">
-                  <span className="inline-flex items-center gap-2 font-medium text-sky-900">
-                    <span className="w-2.5 h-2.5 rounded-full bg-sky-600" />
+                <div className="flex items-center justify-between p-2 rounded-xl bg-purple-50">
+                  <span className="inline-flex items-center gap-2 font-medium text-[#3E1252]">
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#5E217A]" />
                     Pulang ≥ 23 Hari
                   </span>
-                  <span className="font-mono font-bold text-sky-900 tabular-nums">
+                  <span className="font-mono font-bold text-[#3E1252] tabular-nums">
                     {chartSummary.pulangNormal} (
                     {Math.round((chartSummary.pulangNormal / donutTotal) * 100)}%)
                   </span>
@@ -677,7 +677,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs space-y-3">
               <div className="flex items-center gap-2">
-                <Users className="w-4 h-4 text-teal-700" />
+                <Users className="w-4 h-4 text-[#6AAE1F]" />
                 <h3 className="text-sm font-bold text-slate-900">
                   Asal Kedatangan Klien
                 </h3>
@@ -708,7 +708,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                             style={{
                               width: `${Math.max(4, Math.round((item.count / maxC) * 100))}%`,
                             }}
-                            className="h-full rounded-full bg-teal-700"
+                            className="h-full rounded-full bg-[#6AAE1F]"
                           />
                         </div>
                       </div>
@@ -720,7 +720,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
             <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs space-y-3">
               <div className="flex items-center gap-2">
-                <Clock className="w-4 h-4 text-blue-700" />
+                <Clock className="w-4 h-4 text-[#5E217A]" />
                 <h3 className="text-sm font-bold text-slate-900">
                   Distribusi Jenis TAT
                 </h3>
@@ -751,7 +751,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                             style={{
                               width: `${Math.max(4, Math.round((item.count / maxT) * 100))}%`,
                             }}
-                            className="h-full rounded-full bg-blue-600"
+                            className="h-full rounded-full bg-[#5E217A]"
                           />
                         </div>
                       </div>

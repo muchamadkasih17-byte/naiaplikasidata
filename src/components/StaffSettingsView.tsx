@@ -746,7 +746,7 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
                 type="button"
                 disabled={isSyncingStaff}
                 onClick={onSyncStaffNow}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-nawasena-800 bg-nawasena-50 border border-teal-200 hover:bg-nawasena-100 rounded-xl transition whitespace-nowrap disabled:opacity-60"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#5E217A] bg-purple-50 border border-purple-200 hover:bg-purple-100 rounded-xl transition whitespace-nowrap disabled:opacity-60"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${isSyncingStaff ? 'animate-spin' : ''}`} />
                 <span>Sinkron ke Spreadsheet</span>
@@ -882,7 +882,7 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
               <div
                 className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
                   isMasterAdminVerified
-                    ? 'bg-emerald-100 text-emerald-700'
+                    ? 'bg-[#8CC63F]/20 text-[#6AAE1F]'
                     : 'bg-amber-100 text-amber-700'
                 }`}
               >
@@ -910,14 +910,14 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
           </div>
 
           {activeStaff ? (
-            <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="rounded-xl border border-[#8CC63F]/40 bg-[#8CC63F]/10 p-4 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
-                <ShieldCheck className="w-5 h-5 text-emerald-600 shrink-0" />
+                <ShieldCheck className="w-5 h-5 text-[#6AAE1F] shrink-0" />
                 <div>
-                  <div className="text-xs font-bold text-emerald-950">
+                  <div className="text-xs font-bold text-[#3E1252]">
                     Masuk sebagai: {activeStaff.name}
                   </div>
-                  <div className="text-[11px] text-emerald-800">
+                  <div className="text-[11px] text-slate-700">
                     {activeStaff.roles.masterAdmin
                       ? 'Master Admin — Akses penuh kelola karyawan, password, & peran jabatan'
                       : 'Karyawan — Anda dapat mengubah password pribadi pada panel di samping'}
@@ -1015,7 +1015,7 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
         <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
           <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
             <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-sky-100 text-sky-700 flex items-center justify-center shrink-0">
+              <div className="w-9 h-9 rounded-xl bg-purple-50 text-[#5E217A] flex items-center justify-center shrink-0">
                 <KeyRound className="w-4 h-4" />
               </div>
               <div>
@@ -1129,7 +1129,7 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
 
             <button
               type="submit"
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-sky-600 hover:bg-sky-700 rounded-xl transition"
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#5E217A] hover:bg-[#3E1252] rounded-xl transition"
             >
               <Save className="w-3.5 h-3.5" />
               <span>Simpan Password Baru</span>
@@ -1301,7 +1301,7 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
                   </div>
                 </label>
 
-                <label className="flex items-center gap-2.5 p-2.5 border border-teal-200 bg-nawasena-50/50 rounded-xl cursor-pointer hover:bg-nawasena-50 transition">
+                <label className="flex items-center gap-2.5 p-2.5 border border-purple-200 bg-purple-50/50 rounded-xl cursor-pointer hover:bg-purple-50 transition">
                   <input
                     type="checkbox"
                     checked={roleMasterAdmin}
@@ -1447,7 +1447,7 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
                           {isDefaultPw ? (
                             <span className="font-mono text-amber-700">Default (123456)</span>
                           ) : (
-                            <span className="inline-flex items-center gap-1 font-medium text-emerald-700">
+                            <span className="inline-flex items-center gap-1 font-medium text-[#6AAE1F]">
                               <CheckCircle2 className="w-3 h-3" />
                               <span>Kustom (Diubah)</span>
                             </span>
@@ -1515,7 +1515,7 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
                                 type="button"
                                 onClick={() => handleResetStaffPassword(s)}
                                 title="Reset Password ke 123456"
-                                className="p-1.5 text-slate-500 hover:text-sky-600 hover:bg-sky-50 rounded-lg transition"
+                                className="p-1.5 text-slate-500 hover:text-[#5E217A] hover:bg-purple-50 rounded-lg transition"
                               >
                                 <KeyRound className="w-3.5 h-3.5" />
                               </button>
@@ -1553,7 +1553,7 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
       <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-emerald-50 text-nawasena-700 flex items-center justify-center shrink-0">
+            <div className="w-10 h-10 rounded-xl bg-[#8CC63F]/15 text-[#6AAE1F] flex items-center justify-center shrink-0">
               <ImageIcon className="w-5 h-5" />
             </div>
             <div>
@@ -1564,7 +1564,7 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
                   href={STAFF_PROFILE_DRIVE_FOLDER_URL}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="font-semibold text-nawasena-700 hover:underline"
+                  className="font-semibold text-[#5E217A] hover:underline"
                 >
                   Folder Drive Yayasan &amp; Karyawan
                 </a>{' '}
@@ -1587,7 +1587,7 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
               logo={brandLogo}
               alt="Preview Logo Yayasan"
               wrapperClassName="w-16 h-16 rounded-2xl bg-white border border-slate-200 p-1.5 flex items-center justify-center shrink-0 shadow-sm overflow-hidden"
-              fallbackWrapperClassName="w-16 h-16 rounded-2xl bg-gradient-to-br from-nawasena-600 to-emerald-700 flex items-center justify-center text-white shadow-sm shrink-0"
+              fallbackWrapperClassName="w-16 h-16 rounded-2xl bg-gradient-to-br from-[#8CC63F] to-[#6AAE1F] flex items-center justify-center text-white shadow-sm shrink-0"
               iconClassName="w-8 h-8"
             />
             <div className="space-y-0.5">
@@ -1656,7 +1656,7 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
         <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-sky-50 text-sky-700 flex items-center justify-center shrink-0">
+              <div className="w-10 h-10 rounded-xl bg-purple-50 text-[#5E217A] flex items-center justify-center shrink-0">
                 <Link2 className="w-5 h-5" />
               </div>
               <div>
@@ -1706,7 +1706,7 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
                 type="button"
                 disabled={isCheckingDrive}
                 onClick={() => void handleCheckDriveAccess()}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-xl transition disabled:opacity-60"
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#5E217A] bg-purple-50 border border-purple-200 hover:bg-purple-100 rounded-xl transition disabled:opacity-60"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${isCheckingDrive ? 'animate-spin' : ''}`} />
                 <span>{isCheckingDrive ? 'Mengecek...' : 'Cek 6 Folder Drive'}</span>
@@ -1744,7 +1744,7 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
                       key={item.key}
                       className={`rounded-lg border px-3 py-2 text-[11px] ${
                         ok
-                          ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                          ? 'bg-[#8CC63F]/15 border-[#8CC63F]/40 text-[#3E1252]'
                           : 'bg-rose-50 border-rose-200 text-rose-900'
                       }`}
                     >
@@ -1777,7 +1777,7 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
         <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-teal-50 text-nawasena-700 flex items-center justify-center shrink-0">
+              <div className="w-10 h-10 rounded-xl bg-purple-50 text-[#5E217A] flex items-center justify-center shrink-0">
                 <FileCode2 className="w-5 h-5" />
               </div>
               <div>
