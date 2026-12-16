@@ -2437,6 +2437,293 @@ function handleCreateMonthlyReport(bulan, tahun) {
   });
 }
 
+function getClientsSheetFast() {
+  var ss = getTargetSpreadsheet();
+  var sheet = findSheetByNameInsensitive(ss, SHEET_CLIENTS);
+  if (!sheet) {
+    var sheets = ss.getSheets();
+    var staffLower = SHEET_STAFF.toLowerCase();
+    var summaryLower = SHEET_SUMMARY.toLowerCase();
+    var problemLower = SHEET_PROBLEM_REPORTS.toLowerCase();
+    for (var i = 0; i < sheets.length; i++) {
+      var sName = String(sheets[i].getName() || '').trim().toLowerCase();
+      if (sName !== staffLower && sName !== summaryLower && sName !== problemLower) {
+        sheet = sheets[i];
+        break;
+      }
+    }
+  }
+  if (!sheet || sheet.getLastRow() === 0 || sheet.getLastColumn() === 0) {
+    return getClientsSheet();
+  }
+  return sheet;
+}
+
+function findClientHeaderRowFast(sheet) {
+  var lastRow = sheet.getLastRow();
+  var lastCol = sheet.getLastColumn();
+  if (lastRow === 0 || lastCol === 0) return 0;
+  if (lastRow >= CLIENT_HEADER_ROW) {
+    var r3 = sheet.getRange(CLIENT_HEADER_ROW, 1, 1, lastCol).getValues()[0];
+    for (var i = 0; i < r3.length; i++) {
+      var u3 = String(r3[i] || '').replace(/\s+/g, ' ').trim().toUpperCase();
+      if (u3 === 'NO REKAM MEDIS' || u3 === 'NAMA LENGKAP' || u3 === 'TANGGAL KEDATANGAN') {
+        return CLIENT_HEADER_ROW;
+      }
+    }
+  }
+  var r1 = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
+  for (var j = 0; j < r1.length; j++) {
+    var u1 = String(r1[j] || '').replace(/\s+/g, ' ').trim().toUpperCase();
+    if (u1 === 'NO REKAM MEDIS' || u1 === 'NAMA LENGKAP' || u1 === 'TANGGAL KEDATANGAN') {
+      return 1;
+    }
+  }
+  return findClientHeaderRow(sheet) || CLIENT_HEADER_ROW;
+}
+
+function saveKonselorRecordFast(payload) {
+  var sheet = getClientsSheetFast();
+  var headerRow = findClientHeaderRowFast(sheet);
+  if (!headerRow) {
+    sheet = getClientsSheet();
+    headerRow = findClientHeaderRow(sheet) || CLIENT_HEADER_ROW;
+  }
+  var dataStartRow = headerRow + 1;
+  var lastCol = sheet.getLastColumn();
+  var lastRow = sheet.getLastRow();
+  var headers = sheet.getRange(headerRow, 1, 1, lastCol).getValues()[0].map(function (h) {
+    return String(h || '').replace(/\s+/g, ' ').trim();
+  });
+  var map = getHeaderMap(headers);
+
+  var konselorObj = (payload.konselor && typeof payload.konselor === 'object') ? payload.konselor : {};
+  var identitasObj = (payload.identitas && typeof payload.identitas === 'object') ? payload.identitas : {};
+  var alamatObj = (payload.alamat && typeof payload.alamat === 'object') ? payload.alamat : {};
+  var riwayatObj = (payload.riwayat && typeof payload.riwayat === 'object') ? payload.riwayat : {};
+  var fotoObj = (payload.foto && typeof payload.foto === 'object') ? payload.foto : {};
+
+  // Gabungkan 4 bagian input konselor ke 1 objek datar di memori (tanpa VLOOKUP/QUERY)
+  var merged = {};
+  var sections = [konselorObj, identitasObj, alamatObj, riwayatObj];
+  for (var s = 0; s < sections.length; s++) {
+    var sec = sections[s];
+    for (var key in sec) {
+      if (Object.prototype.hasOwnProperty.call(sec, key) && sec[key] !== undefined) {
+        merged[key] = sec[key];
+      }
+    }
+  }
+  if (merged['SHABU'] !== undefined && map['SHABU'] === undefined && map['SABU'] !== undefined) {
+    merged['SABU'] = merged['SHABU'];
+  }
+  if (merged['EKSTASI'] !== undefined && map['EKSTASI'] === undefined && map['EXTASI'] !== undefined) {
+    merged['EXTASI'] = merged['EKSTASI'];
+  }
+
+  // Upload foto dari base64 (datang, konseling, pulang, ktp, kk) dalam 1 siklus eksekusi
+  var photoCats = [
+    { key: 'datang', col: 'FOTO KEDATANGAN', folderId: DRIVE_FOLDERS.datang },
+    { key: 'konseling', col: 'FOTO KONSELING', folderId: DRIVE_FOLDERS.konseling },
+    { key: 'pulang', col: 'FOTO KEPULANGAN', folderId: DRIVE_FOLDERS.pulang },
+    { key: 'ktp', col: 'FOTO KTP / SIM / PASPOR', folderId: DRIVE_FOLDERS.ktp },
+    { key: 'kk', col: 'FOTO KK', folderId: DRIVE_FOLDERS.kk },
+  ];
+  var urls = { datang: '', konseling: '', pulang: '', ktp: '', kk: '' };
+  var photoErrors = [];
+
+  for (var pc = 0; pc < photoCats.length; pc++) {
+    var catCfg = photoCats[pc];
+    var fItem = fotoObj[catCfg.key];
+    if (fItem === null) {
+      urls[catCfg.key] = '';
+      merged[catCfg.col] = '';
+    } else if (fItem && typeof fItem === 'object') {
+      if (fItem.fotoBase64) {
+        try {
+          var uploadedUrl = saveBase64ToDrive(
+            getFolderIdForPhotoCategory(catCfg.key, fItem.folderId || catCfg.folderId),
+            fItem.fileName || ('Klien_' + catCfg.key + '_' + Date.now() + '.jpg'),
+            fItem.mimeType || 'image/jpeg',
+            fItem.fotoBase64
+          );
+          urls[catCfg.key] = uploadedUrl;
+          merged[catCfg.col] = uploadedUrl;
+        } catch (errFoto) {
+          photoErrors.push(catCfg.col + ': ' + (errFoto && errFoto.message ? errFoto.message : String(errFoto)));
+        }
+      } else if (fItem.existingUrl !== undefined) {
+        var cleanUrl = String(fItem.existingUrl || '').trim();
+        urls[catCfg.key] = cleanUrl;
+        merged[catCfg.col] = cleanUrl;
+      }
+    }
+  }
+
+  // Baca hanya 1 baris target jika memperbarui baris yang sudah ada; jika baru, 0 read data & langsung appendRow
+  var reqRow = Number(payload.rowNumber || payload._rowNumber || 0);
+  var isUpdate = reqRow >= dataStartRow && reqRow <= lastRow;
+  var existingRowArr = isUpdate
+    ? sheet.getRange(reqRow, 1, 1, headers.length).getValues()[0]
+    : new Array(headers.length + 1).join('.').split('.').slice(0, headers.length).map(function () { return ''; });
+
+  var existingStatus = (isUpdate && map['STATUS KEPULANGAN'] !== undefined)
+    ? String(existingRowArr[map['STATUS KEPULANGAN']] || '').trim().toUpperCase()
+    : '';
+  var existingPulangYmd = (isUpdate && map['TANGGAL KEPULANGAN'] !== undefined)
+    ? formatDateYmd(existingRowArr[map['TANGGAL KEPULANGAN']])
+    : '';
+  var alreadyDischarged = existingStatus === 'DIPULANGKAN';
+
+  var adminLockedCols = {
+    'NAMA KONSELOR': true,
+    'NAMA SEMENTARA': true,
+    'PENJELASAN DARI GRUP': true,
+    'TANGGAL KEDATANGAN': true,
+    'TANGGAL': true,
+    'BULAN': true,
+    'SUMBER PASIEN': true,
+    'SUMBER BIAYA': true,
+    'NO REKAM MEDIS': true,
+    'L/P': true,
+    'TANGGAL SEHARUSNYA PULANG': true,
+    'JUMLAH HARI SEHARUSNYA': true,
+  };
+
+  var rowOut = existingRowArr.slice();
+  for (var k = 0; k < headers.length; k++) {
+    var hKey = headers[k];
+    if (!hKey) continue;
+    if (alreadyDischarged && (
+      hKey === 'STATUS KEPULANGAN' ||
+      hKey === 'TANGGAL KEPULANGAN' ||
+      hKey === '23 HARI' ||
+      hKey === 'LAMA PERAWATAN' ||
+      hKey === 'JML PULANG' ||
+      hKey === 'ALASAN PULANG' ||
+      hKey === 'CATATAN KEPULANGAN'
+    )) {
+      continue;
+    }
+    if (isUpdate && adminLockedCols[hKey] && String(existingRowArr[k] || '').trim() !== '') {
+      continue;
+    }
+    if (Object.prototype.hasOwnProperty.call(merged, hKey) && merged[hKey] !== undefined) {
+      rowOut[k] = merged[hKey];
+    }
+  }
+
+  var finalDatangUrl = map['FOTO KEDATANGAN'] !== undefined ? String(rowOut[map['FOTO KEDATANGAN']] || '').trim() : '';
+  var finalKonselingUrl = map['FOTO KONSELING'] !== undefined ? String(rowOut[map['FOTO KONSELING']] || '').trim() : '';
+  var finalPulangUrl = map['FOTO KEPULANGAN'] !== undefined ? String(rowOut[map['FOTO KEPULANGAN']] || '').trim() : '';
+  var legacyFotos = [];
+  if (finalDatangUrl) legacyFotos.push('Foto Kedatangan: ' + finalDatangUrl);
+  if (finalKonselingUrl) legacyFotos.push('Foto Konseling: ' + finalKonselingUrl);
+  if (finalPulangUrl) legacyFotos.push('Foto Kepulangan: ' + finalPulangUrl);
+  if (map['FOTO'] !== undefined) {
+    rowOut[map['FOTO']] = legacyFotos.join(' | ');
+  }
+
+  // Hitung durasi di JS memori (tanpa VLOOKUP / QUERY)
+  var arrivalYmd = formatDateYmd(rowOut[map['TANGGAL KEDATANGAN']] || rowOut[map['TANGGAL']]);
+  var actualPulangYmd = map['TANGGAL KEPULANGAN'] !== undefined
+    ? formatDateYmd(rowOut[map['TANGGAL KEPULANGAN']])
+    : '';
+  if (!alreadyDischarged && arrivalYmd && actualPulangYmd) {
+    var effectiveDays = calcDaysBetweenYmd(arrivalYmd, actualPulangYmd);
+    if (effectiveDays !== null) {
+      if (map['LAMA PERAWATAN'] !== undefined && !String(rowOut[map['LAMA PERAWATAN']] || '').trim()) {
+        rowOut[map['LAMA PERAWATAN']] = effectiveDays + ' Hari';
+      }
+      if (map['JML PULANG'] !== undefined && map['LAMA PERAWATAN'] !== undefined) {
+        rowOut[map['JML PULANG']] = rowOut[map['LAMA PERAWATAN']];
+      }
+      if (map['23 HARI'] !== undefined) {
+        rowOut[map['23 HARI']] = calc23HariString(arrivalYmd, actualPulangYmd);
+      }
+    }
+  }
+
+  var targetRow;
+  if (isUpdate) {
+    sheet.getRange(reqRow, 1, 1, headers.length).setValues([rowOut]);
+    targetRow = reqRow;
+  } else {
+    sheet.appendRow(rowOut);
+    targetRow = sheet.getLastRow();
+  }
+
+  // Bersihkan foto lama yang dihapus/diganti jika ada
+  var deletedList = Array.isArray(fotoObj.deletedPhotoUrls)
+    ? fotoObj.deletedPhotoUrls
+    : (Array.isArray(payload.deletedPhotoUrls) ? payload.deletedPhotoUrls : []);
+  var deletedDriveCount = 0;
+  var trashErrors = [];
+  if (deletedList.length > 0) {
+    var trashRes = trashDriveFilesFromUrls(deletedList);
+    deletedDriveCount = trashRes.trashedCount;
+    trashErrors = trashRes.errors;
+  }
+
+  // Catat notifikasi kepulangan hanya jika klien baru dipulangkan
+  var finalStatusUpper = map['STATUS KEPULANGAN'] !== undefined
+    ? String(rowOut[map['STATUS KEPULANGAN']] || '').trim().toUpperCase()
+    : '';
+  if (!alreadyDischarged && !existingPulangYmd && (finalStatusUpper === 'DIPULANGKAN' || Boolean(actualPulangYmd))) {
+    var notifDays = (arrivalYmd && actualPulangYmd) ? calcDaysBetweenYmd(arrivalYmd, actualPulangYmd) : null;
+    var notifName = String(
+      (map['NAMA LENGKAP'] !== undefined ? rowOut[map['NAMA LENGKAP']] : '') ||
+      (map['NAMA SEMENTARA'] !== undefined ? rowOut[map['NAMA SEMENTARA']] : '') ||
+      'Klien'
+    ).trim();
+    var notifRm = map['NO REKAM MEDIS'] !== undefined ? String(rowOut[map['NO REKAM MEDIS']] || '').trim() : '';
+    var notifKonselor = map['NAMA KONSELOR'] !== undefined ? String(rowOut[map['NAMA KONSELOR']] || '').trim() : '';
+    var notifLama = map['LAMA PERAWATAN'] !== undefined ? String(rowOut[map['LAMA PERAWATAN']] || '').trim() : '';
+    var notif23 = map['23 HARI'] !== undefined ? String(rowOut[map['23 HARI']] || '').trim() : '';
+    recordDischargeNotification({
+      id: 'dchg-' + Date.now() + '-' + Math.floor(Math.random() * 10000),
+      clientName: notifName,
+      noRekamMedis: notifRm,
+      tanggalKedatangan: arrivalYmd,
+      tanggalKepulangan: actualPulangYmd,
+      lamaPerawatan: notifLama || (notifDays !== null ? notifDays + ' Hari' : ''),
+      status23Hari: notif23 || (notifDays !== null && notifDays < 23 ? notifDays + '/23' : ''),
+      daysCount: notifDays,
+      konselorName: notifKonselor,
+      dischargedById: String(payload.dischargedById || payload.createdById || '').trim(),
+      dischargedByName: String(payload.dischargedByName || payload.createdByName || notifKonselor || 'Konselor').trim(),
+      rowNumber: targetRow,
+      createdAt: new Date().toISOString(),
+    });
+  }
+
+  var warningParts = [];
+  if (photoErrors.length > 0) {
+    warningParts.push('Sebagian foto gagal masuk ke Google Drive: ' + photoErrors.join('; '));
+  }
+  if (trashErrors.length > 0) {
+    warningParts.push('Sebagian file Drive lama gagal dihapus: ' + trashErrors.join('; '));
+  }
+
+  return jsonOut({
+    status: 'success',
+    action: isUpdate ? 'updated' : 'created',
+    konselorSupported: true,
+    rowNumber: targetRow,
+    fotoKedatanganUrl: urls.datang || finalDatangUrl || '',
+    fotoKonselingUrl: urls.konseling || finalKonselingUrl || '',
+    fotoKepulanganUrl: urls.pulang || finalPulangUrl || '',
+    fotoKtpUrl: urls.ktp || (map['FOTO KTP / SIM / PASPOR'] !== undefined ? String(rowOut[map['FOTO KTP / SIM / PASPOR']] || '').trim() : ''),
+    fotoKkUrl: urls.kk || (map['FOTO KK'] !== undefined ? String(rowOut[map['FOTO KK']] || '').trim() : ''),
+    photoErrors: photoErrors,
+    trashSupported: true,
+    deletedDriveCount: deletedDriveCount,
+    driveTrashErrors: trashErrors,
+    warning: warningParts.length > 0 ? warningParts.join(' | ') : undefined,
+    message: 'Data Form Konselor berhasil disimpan dalam 1x request.',
+  });
+}
+
 function doPost(e) {
   var lock = LockService.getScriptLock();
   lock.waitLock(25000);
@@ -2444,6 +2731,10 @@ function doPost(e) {
     var rawBody = (e && e.postData && e.postData.contents) ? e.postData.contents : '{}';
     var payload = JSON.parse(rawBody);
     var action = String(payload.action || 'create').trim();
+
+    if (action === 'saveKonselor' || (payload.konselor && payload.identitas && payload.alamat && payload.riwayat)) {
+      return saveKonselorRecordFast(payload);
+    }
 
     if (action === 'saveStaff') {
       var incomingStaff = Array.isArray(payload.staff) ? payload.staff : [];

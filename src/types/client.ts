@@ -184,6 +184,46 @@ export interface ClientPostPayload extends ClientRecord {
   dischargedByName?: string;
 }
 
+export interface KonselorFotoItem {
+  category: PhotoCategory;
+  columnKey:
+    | 'FOTO KEDATANGAN'
+    | 'FOTO KONSELING'
+    | 'FOTO KEPULANGAN'
+    | 'FOTO KTP / SIM / PASPOR'
+    | 'FOTO KK';
+  folderId: string;
+  fileName?: string;
+  mimeType?: string;
+  fotoBase64?: string;
+  existingUrl?: string;
+}
+
+export interface KonselorSavePayload {
+  action: 'saveKonselor';
+  rowNumber?: number;
+  _rowNumber?: number;
+  originalNoRekamMedis?: string;
+  originalNamaLengkap?: string;
+  deletedPhotoUrls?: string[];
+  createdById?: string;
+  createdByName?: string;
+  dischargedById?: string;
+  dischargedByName?: string;
+  konselor: Record<string, string | number>;
+  identitas: Record<string, string | number>;
+  alamat: Record<string, string | number>;
+  riwayat: Record<string, string | number>;
+  foto: {
+    datang?: KonselorFotoItem | null;
+    konseling?: KonselorFotoItem | null;
+    pulang?: KonselorFotoItem | null;
+    ktp?: KonselorFotoItem | null;
+    kk?: KonselorFotoItem | null;
+    deletedPhotoUrls?: string[];
+  };
+}
+
 export interface ColumnDefinition {
   key: string;
   label: string;

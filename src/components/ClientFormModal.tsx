@@ -29,6 +29,8 @@ import {
   createEmptyClientForm,
   DOCUMENT_PHOTO_OPTIONS,
   JENIS_PERAWATAN_OPTIONS,
+  KonselorFotoItem,
+  KonselorSavePayload,
   PHOTO_CATEGORY_OPTIONS,
   PhotoCategory,
   PhotoUploadItem,
@@ -76,6 +78,7 @@ import {
   fetchDrivePhotosFromGas,
   PostClientResponse,
   saveClient,
+  saveKonselorClient,
 } from '../services/api';
 import { ClientAvatar } from './ClientAvatar';
 import { StaffMember } from './StaffSettingsView';
@@ -124,7 +127,8 @@ interface ClientFormModalProps {
     savedName: string,
     isEdit?: boolean,
     photoWarning?: string,
-    customSuccessMessage?: string
+    customSuccessMessage?: string,
+    savedRecord?: ClientRecord
   ) => void;
 }
 
@@ -1372,8 +1376,8 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     setStepSyncWarning(null);
 
     try {
-      // ATURAN HAPUS FOTO DRIVE: Hapus file lama dari Google Drive terlebih dahulu pakai File ID
-      if (oldDriveId || /^https?:\/\//i.test(oldUrl)) {
+      // Mode Konselor: simpan penghapusan di state lokal & antrekan penghapusan Drive untuk dikirim 1x saat Simpan
+      if (isSuperAdmin && (oldDriveId || /^https?:\/\//i.test(oldUrl))) {
         const activeRow =
           editingClient?._rowNumber ?? syncedRowNumber ?? undefined;
         try {
@@ -1427,36 +1431,38 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
           deletedPhotoUrlsRef.current.push(oldUrl);
         }
 
-        const hasServerRow = Boolean(
-          editingClient?._rowNumber || syncedRowNumber || hasCreatedRowInSession || isEditMode
-        );
-        if (hasServerRow) {
-          const trimmedName =
-            String(
-              form['NAMA LENGKAP'] ||
-                form['NAMA SEMENTARA'] ||
-                editingClient?.['NAMA LENGKAP'] ||
-                editingClient?.['NAMA SEMENTARA'] ||
-                ''
-            ).trim() || 'Klien';
-
-          const clearPayload = buildClientPayload(trimmedName, false, {
-            skipResequence: true,
-            forceUpdate: true,
-            overrideUrls: { [targetSlot.category]: '' },
-          });
-          clearPayload.deletedPhotoUrls = Array.from(
-            new Set([...(clearPayload.deletedPhotoUrls || []), oldUrl])
+        if (isSuperAdmin) {
+          const hasServerRow = Boolean(
+            editingClient?._rowNumber || syncedRowNumber || hasCreatedRowInSession || isEditMode
           );
-          const res = await saveClient(clearPayload);
-          deletedPhotoUrlsRef.current = deletedPhotoUrlsRef.current.filter((u) => u !== oldUrl);
-          if ((res.deletedDriveCount ?? 0) > 0 || res.trashSupported) {
-            setDriveDeleteNoticeBySlot((prev) => ({
-              ...prev,
-              [slotId]: 'Foto lama sudah dihapus dari Drive.',
-            }));
+          if (hasServerRow) {
+            const trimmedName =
+              String(
+                form['NAMA LENGKAP'] ||
+                  form['NAMA SEMENTARA'] ||
+                  editingClient?.['NAMA LENGKAP'] ||
+                  editingClient?.['NAMA SEMENTARA'] ||
+                  ''
+              ).trim() || 'Klien';
+
+            const clearPayload = buildClientPayload(trimmedName, false, {
+              skipResequence: true,
+              forceUpdate: true,
+              overrideUrls: { [targetSlot.category]: '' },
+            });
+            clearPayload.deletedPhotoUrls = Array.from(
+              new Set([...(clearPayload.deletedPhotoUrls || []), oldUrl])
+            );
+            const res = await saveClient(clearPayload);
+            deletedPhotoUrlsRef.current = deletedPhotoUrlsRef.current.filter((u) => u !== oldUrl);
+            if ((res.deletedDriveCount ?? 0) > 0 || res.trashSupported) {
+              setDriveDeleteNoticeBySlot((prev) => ({
+                ...prev,
+                [slotId]: 'Foto lama sudah dihapus dari Drive.',
+              }));
+            }
+            onStepSynced?.();
           }
-          onStepSynced?.();
         }
       }
     } catch (err) {
@@ -1513,19 +1519,25 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
       const oldUrl = String(targetSlot.existingUrl || form[meta.columnKey] || '').trim();
       const oldId = getStoredDriveFileIdForCategory(targetSlot.category, oldUrl);
       if (oldId && oldId !== item.id) {
-        try {
-          const delRes = await deleteDriveFileFromGas({
-            fileId: oldId,
-            fileUrl: oldUrl,
-          });
-          if (delRes.deleted) {
-            setDriveDeleteNoticeBySlot((prev) => ({
-              ...prev,
-              [slotId]: 'Foto lama sudah dihapus dari Drive.',
-            }));
+        if (!isSuperAdmin) {
+          if (/^https?:\/\//i.test(oldUrl) && !deletedPhotoUrlsRef.current.includes(oldUrl)) {
+            deletedPhotoUrlsRef.current.push(oldUrl);
           }
-        } catch {
-          // Abaikan jika gagal hapus otomatis saat ganti
+        } else {
+          try {
+            const delRes = await deleteDriveFileFromGas({
+              fileId: oldId,
+              fileUrl: oldUrl,
+            });
+            if (delRes.deleted) {
+              setDriveDeleteNoticeBySlot((prev) => ({
+                ...prev,
+                [slotId]: 'Foto lama sudah dihapus dari Drive.',
+              }));
+            }
+          } catch {
+            // Abaikan jika gagal hapus otomatis saat ganti
+          }
         }
       }
       setForm((prev) => ({ ...prev, [meta.columnKey]: item.url }));
@@ -1602,29 +1614,35 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     );
 
     try {
-      // ATURAN GANTI FOTO DRIVE: jika slot ini sudah memiliki file lama di Drive, hapus file lama dulu dari Google Drive
+      // ATURAN GANTI FOTO DRIVE: pada Mode Konselor antrekan penghapusan di lokal lalu kirim 1x saat Simpan
       if (targetSlot) {
         const meta = getPhotoCategoryMeta(targetSlot.category);
         const oldUrl = String(targetSlot.existingUrl || form[meta.columnKey] || '').trim();
         const oldDriveId = getStoredDriveFileIdForCategory(targetSlot.category, oldUrl);
         if (oldDriveId || /^https?:\/\//i.test(oldUrl)) {
-          try {
-            const delRes = await deleteDriveFileFromGas({
-              fileId: oldDriveId,
-              fileUrl: oldUrl,
-              rowNumber: (editingClient?._rowNumber ?? syncedRowNumber) || undefined,
-              columnKey: meta.columnKey,
-            });
-            if (delRes.deleted || delRes.supported) {
-              setDriveDeleteNoticeBySlot((prev) => ({
-                ...prev,
-                [slotId]: 'Foto lama sudah dihapus dari Drive.',
-              }));
-              setStepSavedTime('Foto lama sudah dihapus dari Drive.');
-            }
-          } catch {
-            if (!deletedPhotoUrlsRef.current.includes(oldUrl)) {
+          if (!isSuperAdmin) {
+            if (/^https?:\/\//i.test(oldUrl) && !deletedPhotoUrlsRef.current.includes(oldUrl)) {
               deletedPhotoUrlsRef.current.push(oldUrl);
+            }
+          } else {
+            try {
+              const delRes = await deleteDriveFileFromGas({
+                fileId: oldDriveId,
+                fileUrl: oldUrl,
+                rowNumber: (editingClient?._rowNumber ?? syncedRowNumber) || undefined,
+                columnKey: meta.columnKey,
+              });
+              if (delRes.deleted || delRes.supported) {
+                setDriveDeleteNoticeBySlot((prev) => ({
+                  ...prev,
+                  [slotId]: 'Foto lama sudah dihapus dari Drive.',
+                }));
+                setStepSavedTime('Foto lama sudah dihapus dari Drive.');
+              }
+            } catch {
+              if (!deletedPhotoUrlsRef.current.includes(oldUrl)) {
+                deletedPhotoUrlsRef.current.push(oldUrl);
+              }
             }
           }
           setForm((prev) => ({ ...prev, [meta.columnKey]: '' }));
@@ -1632,10 +1650,13 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
         }
       }
 
-      // Fitur 4: Dokumen KTP/KK dikompres maks lebar/tinggi 1200px, kualitas JPEG 70% agar tulisan tetap jelas terbaca
-      const compressed = isDocSlot
-        ? await compressImageOnCanvas(file, 1200, 0.7, 420)
-        : await compressImageOnCanvas(file, 800, 0.82, 300);
+      // Kompres otomatis: Mode Konselor resize max lebar 800px, kualitas 70%, maks 300KB, format JPG
+      const compressed =
+        !isSuperAdmin
+          ? await compressImageOnCanvas(file, 800, 0.7, 300)
+          : isDocSlot
+            ? await compressImageOnCanvas(file, 1200, 0.7, 420)
+            : await compressImageOnCanvas(file, 800, 0.7, 300);
 
       if (targetSlot) {
         syncIndependentPhotoState(targetSlot.category, compressed.dataUrl, '');
@@ -2131,6 +2152,14 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     setStepSyncWarning(null);
     setIsConfirmingSubmit(false);
 
+    // Mode Konselor: JANGAN kirim ke Spreadsheet saat pindah Bagian 1-3; simpan di state lokal & memori HP dulu
+    if (!isSuperAdmin) {
+      persistDraftNow(safeNextTab, false);
+      pushStepToHistory(safeNextTab);
+      setActiveTab(safeNextTab);
+      return;
+    }
+
     const trimmedName = String(form['NAMA LENGKAP'] || form['NAMA SEMENTARA'] || '').trim();
     if (!trimmedName) {
       persistDraftNow(
@@ -2246,6 +2275,341 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     return true;
   };
 
+  const clearFormStateAfterSave = () => {
+    clearDraftStorage();
+    setGenderCode('L');
+    setIsRmManual(false);
+    setForm(createEmptyClientForm());
+    setPj1('');
+    setPj2('');
+    setSumberBiayaCustomSelected(false);
+    setIsAlamatManual(false);
+    setFamilyContacts([{ nama: '', hubungan: '', telp: '' }]);
+    setCustomHubunganIdx({});
+    setPhotoSlots(buildFixedPhotoSlots(null));
+    setDocPhotoSlots(buildDocumentPhotoSlots(null));
+    setFotoKlien('');
+    setFileIdFotoKlien('');
+    setFotoKTP('');
+    setFileIdFotoKTP('');
+    setFotoKK('');
+    setFileIdFotoKK('');
+    setSyncedRowNumber(null);
+    setHasCreatedRowInSession(false);
+    setSyncedOrigRm('');
+    setSyncedOrigNama('');
+    setFieldErrors({});
+    setInapCustomSelected(false);
+    setJalanCustomSelected(false);
+    setErrorMsg(null);
+    setStepSyncWarning(null);
+    setDraftNotice(null);
+    setStepSavedTime(null);
+    setClearingSlotId(null);
+    setIsConfirmingSubmit(false);
+    const baseTab: FormTabId = !isSuperAdmin ? 2 : 1;
+    setActiveTab(baseTab);
+    stepHistoryRef.current = [baseTab];
+  };
+
+  const buildKonselorSavePayload = (trimmedName: string): KonselorSavePayload => {
+    const formattedContacts = formatFamilyContactsNamesOnly(familyContacts);
+    const contactPhones = extractPhonesFromFamilyContacts(familyContacts);
+    const phoneAkValue = contactPhones || String(form['NO TELEPON/ HP'] || '').trim();
+    const combinedPj =
+      formatPjPenjemputanPair(pj1, pj2) || String(form['PJ PENJEMPUTAN'] || '').trim();
+    const resolvedAlamatRumah =
+      String(form['ALAMAT RUMAH'] || '').trim() || composeAlamatRumah(form);
+    const resolvedNamaSementara =
+      String(form['NAMA SEMENTARA'] || editingClient?.['NAMA SEMENTARA'] || trimmedName).trim();
+
+    const fallbackNums = generateNextClientNumbers(
+      form['TANGGAL KEDATANGAN'],
+      form['BULAN'],
+      existingClients,
+      editingClient
+    );
+    const noValue = String(form['NO.'] || form['NO'] || '').trim() || fallbackNums.no;
+    const no2Value = String(form['NO. 2'] || '').trim() || fallbackNums.no2;
+
+    const manualPulangDate = toDateInputValue(form['TANGGAL KEPULANGAN']);
+    const wasDischargedBefore = isClientDischarged(editingClient);
+    const resolvedStatusKepulangan = isDischargedLocked
+      ? 'DIPULANGKAN'
+      : !wasDischargedBefore && manualPulangDate
+        ? 'DIPULANGKAN'
+        : String(form['STATUS KEPULANGAN'] || '').trim();
+
+    const effectiveRowNumber =
+      editingClient?._rowNumber ?? syncedRowNumber ?? undefined;
+
+    const safeClientTag =
+      trimmedName.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'Klien';
+    const safeRmTag = String(form['NO REKAM MEDIS'] || '')
+      .trim()
+      .replace(/[^a-zA-Z0-9_-]+/g, '_')
+      .replace(/^_+|_+$/g, '');
+
+    const combinedSlots = [...photoSlots.slice(0, 3), ...docPhotoSlots.slice(0, 2)];
+    const buildFotoSlot = (cat: PhotoCategory): KonselorFotoItem | null => {
+      const slot = combinedSlots.find((s) => s.category === cat);
+      const meta = getPhotoCategoryMeta(cat);
+      if (slot?.photoData) {
+        const colTag = meta.columnKey.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+        const prefixedFileName = [safeClientTag, safeRmTag, colTag, slot.photoData.fileName]
+          .filter(Boolean)
+          .join('_');
+        return {
+          category: cat,
+          columnKey: meta.columnKey,
+          folderId: meta.folderId,
+          fileName: prefixedFileName,
+          mimeType: 'image/jpeg',
+          fotoBase64: slot.photoData.fotoBase64,
+        };
+      }
+      const existingUrl = String(slot?.existingUrl || form[meta.columnKey] || '').trim();
+      if (existingUrl) {
+        return {
+          category: cat,
+          columnKey: meta.columnKey,
+          folderId: meta.folderId,
+          existingUrl,
+        };
+      }
+      return null;
+    };
+
+    const fotoPayload: KonselorSavePayload['foto'] = {
+      datang: buildFotoSlot('datang'),
+      konseling: buildFotoSlot('konseling'),
+      pulang: buildFotoSlot('pulang'),
+      ktp: buildFotoSlot('ktp'),
+      kk: buildFotoSlot('kk'),
+    };
+
+    const keptUrls = new Set(
+      [
+        fotoPayload.datang?.existingUrl,
+        fotoPayload.konseling?.existingUrl,
+        fotoPayload.pulang?.existingUrl,
+        fotoPayload.ktp?.existingUrl,
+        fotoPayload.kk?.existingUrl,
+      ]
+        .map((u) => String(u || '').trim())
+        .filter(Boolean)
+    );
+    const pendingDeletes = deletedPhotoUrlsRef.current.filter((u) => !keptUrls.has(u));
+    if (pendingDeletes.length > 0) {
+      fotoPayload.deletedPhotoUrls = pendingDeletes;
+    }
+
+    return {
+      action: 'saveKonselor',
+      rowNumber: effectiveRowNumber,
+      _rowNumber: effectiveRowNumber,
+      originalNoRekamMedis:
+        syncedOrigRm ||
+        String(editingClient?.['NO REKAM MEDIS'] || form['NO REKAM MEDIS'] || '').trim(),
+      originalNamaLengkap:
+        syncedOrigNama || String(editingClient?.['NAMA LENGKAP'] || trimmedName).trim(),
+      deletedPhotoUrls: pendingDeletes.length > 0 ? pendingDeletes : undefined,
+      createdById: editingClient?._createdById || loggedInStaff?.id,
+      createdByName: editingClient?._createdByName || loggedInStaff?.name,
+      dischargedById:
+        !wasDischargedBefore && resolvedStatusKepulangan === 'DIPULANGKAN'
+          ? loggedInStaff?.id
+          : undefined,
+      dischargedByName:
+        !wasDischargedBefore && resolvedStatusKepulangan === 'DIPULANGKAN'
+          ? loggedInStaff?.name || String(form['NAMA KONSELOR'] || 'Konselor')
+          : undefined,
+      konselor: {
+        'NAMA SEMENTARA': isRegistrationLocked
+          ? String(editingClient?.['NAMA SEMENTARA'] ?? resolvedNamaSementara).trim()
+          : resolvedNamaSementara,
+        'PENJELASAN DARI GRUP': isRegistrationLocked
+          ? String(editingClient?.['PENJELASAN DARI GRUP'] ?? form['PENJELASAN DARI GRUP'] ?? '').trim()
+          : String(form['PENJELASAN DARI GRUP'] || '').trim(),
+        'NAMA KONSELOR': isKonselorLocked
+          ? String(editingClient?.['NAMA KONSELOR'] ?? form['NAMA KONSELOR'] ?? '').trim()
+          : String(form['NAMA KONSELOR'] || '').trim(),
+        'ASST. KONSELOR': isAsstLocked
+          ? String(editingClient?.['ASST. KONSELOR'] ?? form['ASST. KONSELOR'] ?? '').trim()
+          : String(form['ASST. KONSELOR'] || '').trim(),
+        'PJ PENJEMPUTAN': combinedPj,
+        'KONEKSI DENGAN PJ': String(form['KONEKSI DENGAN PJ'] || '').trim(),
+        'STATUS KEPULANGAN': resolvedStatusKepulangan,
+        'TANGGAL KEPULANGAN': String(form['TANGGAL KEPULANGAN'] || '').trim(),
+        'LAMA PERAWATAN': String(form['LAMA PERAWATAN'] || '').trim(),
+        'JML PULANG': String(form['JML PULANG'] || form['LAMA PERAWATAN'] || '').trim(),
+        '23 HARI': String(form['23 HARI'] || '').trim(),
+        'ALASAN PULANG': String(form['ALASAN PULANG'] || '').trim(),
+        'CATATAN KEPULANGAN': String(form['CATATAN KEPULANGAN'] || '').trim(),
+        'TANGGAL SEHARUSNYA PULANG': isRegistrationLocked
+          ? String(editingClient?.['TANGGAL SEHARUSNYA PULANG'] ?? form['TANGGAL SEHARUSNYA PULANG'] ?? '').trim()
+          : String(form['TANGGAL SEHARUSNYA PULANG'] || '').trim(),
+        'JUMLAH HARI SEHARUSNYA': isRegistrationLocked
+          ? String(editingClient?.['JUMLAH HARI SEHARUSNYA'] ?? form['JUMLAH HARI SEHARUSNYA'] ?? '').trim()
+          : String(form['JUMLAH HARI SEHARUSNYA'] || '').trim(),
+      },
+      identitas: {
+        'NO': noValue,
+        'NO.': noValue,
+        'NO. 2': no2Value,
+        'NO REKAM MEDIS': String(form['NO REKAM MEDIS'] || '').trim(),
+        'L/P': String(form['L/P'] || genderCode).trim() || genderCode,
+        'TANGGAL': String(form['TANGGAL KEDATANGAN'] || '').trim(),
+        'TANGGAL KEDATANGAN': String(form['TANGGAL KEDATANGAN'] || '').trim(),
+        'BULAN': String(form['BULAN'] || '').trim(),
+        'SUMBER PASIEN': String(form['SUMBER PASIEN'] || '').trim(),
+        'SUMBER BIAYA': String(form['SUMBER BIAYA'] || '').trim(),
+        'NAMA LENGKAP': trimmedName,
+        'TAT / TAT MEDIS': String(form['TAT / TAT MEDIS'] || '').trim(),
+        'NOMOR REKOM': String(form['NOMOR REKOM'] || '').trim(),
+        'JENIS PERAWATAN': String(form['JENIS PERAWATAN'] || '').trim(),
+        'NIK': String(form['NIK'] || '').trim(),
+        'NAMA IBU': String(form['NAMA IBU'] || '').trim(),
+        'NAMA AYAH': String(form['NAMA AYAH'] || '').trim(),
+        'TEMPAT LAHIR': String(form['TEMPAT LAHIR'] || '').trim(),
+        'TANGGAL LAHIR': String(form['TANGGAL LAHIR'] || '').trim(),
+        'UMUR': String(form['UMUR'] || '').trim(),
+        'GOL. DARAH': String(form['GOL. DARAH'] || '').trim(),
+        'AGAMA': String(form['AGAMA'] || '').trim(),
+        'SUKU': String(form['SUKU'] || '').trim(),
+        'STATUS MENIKAH': String(form['STATUS MENIKAH'] || '').trim(),
+        'PENDIDIKAN TERAKHIR': String(form['PENDIDIKAN TERAKHIR'] || '').trim(),
+        'PEKERJAAN': String(form['PEKERJAAN'] || '').trim(),
+        'NO TELEPON/ HP': phoneAkValue,
+        'NAMA KELUARGA (BS DIHUB)': formattedContacts,
+      },
+      alamat: {
+        'ALAMAT RUMAH': resolvedAlamatRumah,
+        'JL/DESA - RT/RW': String(form['JL/DESA - RT/RW'] || '').trim(),
+        'DESA/KELURAHAN': String(form['DESA/KELURAHAN'] || '').trim(),
+        'KECAMATAN': String(form['KECAMATAN'] || '').trim(),
+        'KABUPATEN': String(form['KABUPATEN'] || '').trim(),
+        'PROVINSI': String(form['PROVINSI'] || '').trim(),
+      },
+      riwayat: {
+        'USIA PERTAMA KALI MENGGUNAKAN': String(form['USIA PERTAMA KALI MENGGUNAKAN'] || '').trim(),
+        'RIWAYAT KESEHATAN PENYAKIT': String(form['RIWAYAT KESEHATAN PENYAKIT'] || '').trim(),
+        'SHABU': String(form['SHABU'] || 'Tidak'),
+        'EKSTASI': String(form['EKSTASI'] || 'Tidak'),
+        'GANJA': String(form['GANJA'] || 'Tidak'),
+        'HEROIN': String(form['HEROIN'] || 'Tidak'),
+        'KOKAIN': String(form['KOKAIN'] || 'Tidak'),
+        'LAIN-LAIN': String(form['LAIN-LAIN'] || 'Tidak'),
+        'KETERANGAN ZAT LAIN-LAIN': String(form['KETERANGAN ZAT LAIN-LAIN'] || '').trim(),
+        'RAWAT INAP': String(form['RAWAT INAP'] || 'Tidak'),
+        'TEMPAT REHABILITASI (INAP)': String(form['TEMPAT REHABILITASI (INAP)'] || '').trim(),
+        'RAWAT JALAN': String(form['RAWAT JALAN'] || 'Tidak'),
+        'TEMPAT REHABILITASI (JALAN)': String(form['TEMPAT REHABILITASI (JALAN)'] || '').trim(),
+        'BARU': String(form['BARU'] || 'Tidak'),
+        'RAWAT ULANG': String(form['RAWAT ULANG'] || 'Tidak'),
+        'KETERANGAN PERAWATAN': String(form['KETERANGAN PERAWATAN'] || '').trim(),
+        'LAMA PERAWATAN SEBELUMNYA': String(form['LAMA PERAWATAN SEBELUMNYA'] || '').trim(),
+        'NAMA TEMPAT PERAWATAN SEBELUMNYA': String(form['NAMA TEMPAT PERAWATAN SEBELUMNYA'] || '').trim(),
+      },
+      foto: fotoPayload,
+    };
+  };
+
+  const handleSaveKonselorSingleRequest = async () => {
+    if (isSubmitting || isCompressing) return;
+    setErrorMsg(null);
+    setStepSyncWarning(null);
+    if (!validateBeforeSave()) return;
+    const trimmedName = String(form['NAMA LENGKAP'] || form['NAMA SEMENTARA'] || '').trim();
+
+    setIsSubmitting(true);
+    try {
+      const konselorPayload = buildKonselorSavePayload(trimmedName);
+      const res = await saveKonselorClient(konselorPayload);
+
+      const savedRow =
+        typeof res.rowNumber === 'number' && res.rowNumber >= 2
+          ? res.rowNumber
+          : konselorPayload.rowNumber;
+
+      if (!isEditMode) {
+        onRecordCreatedByMe?.({
+          rowNumber: savedRow ?? null,
+          noRekamMedis: String(konselorPayload.identitas['NO REKAM MEDIS'] || '').trim(),
+          namaLengkap: trimmedName,
+        });
+      }
+
+      const finalDatang = String(
+        res.fotoKedatanganUrl ?? konselorPayload.foto.datang?.existingUrl ?? ''
+      ).trim();
+      const finalKonseling = String(
+        res.fotoKonselingUrl ?? konselorPayload.foto.konseling?.existingUrl ?? ''
+      ).trim();
+      const finalPulang = String(
+        res.fotoKepulanganUrl ?? konselorPayload.foto.pulang?.existingUrl ?? ''
+      ).trim();
+      const finalKtp = String(
+        res.fotoKtpUrl ?? konselorPayload.foto.ktp?.existingUrl ?? ''
+      ).trim();
+      const finalKk = String(
+        res.fotoKkUrl ?? konselorPayload.foto.kk?.existingUrl ?? ''
+      ).trim();
+
+      const updatedRecord: ClientRecord = {
+        ...form,
+        ...konselorPayload.konselor,
+        ...konselorPayload.identitas,
+        ...konselorPayload.alamat,
+        ...konselorPayload.riwayat,
+        'FOTO KEDATANGAN': finalDatang,
+        'FOTO KONSELING': finalKonseling,
+        'FOTO KEPULANGAN': finalPulang,
+        'FOTO KTP / SIM / PASPOR': finalKtp,
+        'FOTO KK': finalKk,
+        _rowNumber: savedRow,
+        _createdById: editingClient?._createdById || loggedInStaff?.id,
+        _createdByName: editingClient?._createdByName || loggedInStaff?.name,
+      };
+
+      const serverPhotoWarnings = Array.isArray(res.photoErrors)
+        ? res.photoErrors.filter(Boolean)
+        : [];
+      const warningParts: string[] = [];
+      if (serverPhotoWarnings.length > 0) {
+        warningParts.push(
+          `Sebagian foto gagal masuk ke Google Drive: ${serverPhotoWarnings.join('; ')}`
+        );
+      } else if (res.warning) {
+        warningParts.push(res.warning);
+      }
+      if (res.konselorSupported !== true) {
+        warningParts.push(
+          'Perbarui Code.gs di Pengaturan & Deploy Versi Baru di Apps Script agar penyimpanan 1x request Konselor aktif penuh.'
+        );
+      }
+      const combinedWarning =
+        warningParts.length > 0 ? warningParts.join(' | ') : undefined;
+
+      clearFormStateAfterSave();
+      onSuccess(
+        trimmedName,
+        isEditMode,
+        combinedWarning,
+        `Data klien "${trimmedName}" berhasil disimpan ke Google Spreadsheet.`,
+        updatedRecord
+      );
+    } catch (saveErr) {
+      setErrorMsg(
+        saveErr instanceof Error
+          ? saveErr.message
+          : 'Terjadi kesalahan saat menyimpan data ke Google Spreadsheet.'
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
   const openConfirmPanel = () => {
     setErrorMsg(null);
     if (!validateBeforeSave()) return;
@@ -2256,8 +2620,12 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
 
   const handleRequestConfirm = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!isSuperAdmin && activeTab < 5) {
-      void handleNavigateToStep((activeTab + 1) as FormTabId);
+    if (!isSuperAdmin) {
+      if (activeTab < 5) {
+        void handleNavigateToStep((activeTab + 1) as FormTabId);
+      } else {
+        void handleSaveKonselorSingleRequest();
+      }
       return;
     }
     openConfirmPanel();
@@ -4844,12 +5212,12 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                         if (activeTab < 5) {
                           void handleNavigateToStep((activeTab + 1) as FormTabId);
                         } else {
-                          openConfirmPanel();
+                          void handleSaveKonselorSingleRequest();
                         }
                       }}
                       className="min-h-[44px] inline-flex items-center gap-1.5 px-5 py-2.5 text-sm font-bold text-white bg-[#8CC63F] hover:bg-[#6AAE1F] rounded-xl shadow-sm transition disabled:opacity-60"
                     >
-                      {isStepSyncing ? (
+                      {isSubmitting ? (
                         <>
                           <Loader2 className="w-4 h-4 animate-spin" />
                           <span>Menyimpan...</span>
@@ -4861,8 +5229,8 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                         </>
                       ) : (
                         <>
-                          <ShieldCheck className="w-4 h-4" />
-                          <span>Selanjutnya</span>
+                          <Save className="w-4 h-4" />
+                          <span>Simpan</span>
                         </>
                       )}
                     </button>

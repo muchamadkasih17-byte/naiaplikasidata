@@ -426,7 +426,7 @@ export interface CompressedPhotoResult {
 export async function compressImageOnCanvas(
   file: File,
   maxDimension = 800,
-  initialQuality = 0.82,
+  initialQuality = 0.7,
   maxSizeKB = 300
 ): Promise<CompressedPhotoResult> {
   const originalSizeKB = Math.max(1, Math.round(file.size / 1024));
@@ -488,9 +488,9 @@ export async function compressImageOnCanvas(
   let bestHeight = targetHeight;
   let encoded = encodeAtSize(bestWidth, bestHeight, initialQuality);
 
-  // Turunkan kualitas bertahap hingga ukuran <= 300KB
-  const qualitySteps = [initialQuality, 0.72, 0.62, 0.52, 0.42, 0.34, 0.26];
-  for (let i = 1; i < qualitySteps.length && encoded.approxBytes > maxBytes; i++) {
+  // Turunkan kualitas bertahap secara menurun hingga ukuran <= maxSizeKB
+  const qualitySteps = [0.65, 0.55, 0.45, 0.35, 0.25].filter((q) => q < initialQuality);
+  for (let i = 0; i < qualitySteps.length && encoded.approxBytes > maxBytes; i++) {
     encoded = encodeAtSize(bestWidth, bestHeight, qualitySteps[i]);
   }
 

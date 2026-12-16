@@ -1,4 +1,9 @@
-import { ClientPostPayload, ClientRecord, createEmptyClientForm } from '../types/client';
+import {
+  ClientPostPayload,
+  ClientRecord,
+  createEmptyClientForm,
+  KonselorSavePayload,
+} from '../types/client';
 
 export const API_URL =
   'https://script.google.com/macros/s/AKfycby1cbxHmlWW56hDhVBAg8ArKVCJyr-Afg_xmL8dcStkb87Iuwz4D1uYodFfM_DP6lr9/exec';
@@ -99,6 +104,7 @@ export interface PostClientResponse {
   driveTrashErrors?: string[];
   resequencedCount?: number;
   renamedPhotosCount?: number;
+  konselorSupported?: boolean;
 }
 
 export interface MonthlyReportResponse {
@@ -278,6 +284,55 @@ export async function saveClient(payload: ClientPostPayload): Promise<PostClient
   } catch (err) {
     if (err instanceof SyntaxError) {
       return { status: 'success', message: trimmed || 'Data berhasil dikirim.' };
+    }
+    throw err;
+  }
+}
+
+/**
+ * Mengirim seluruh data Form Konselor (konselor, identitas, alamat, riwayat, foto)
+ * dalam 1x HTTP POST request ke Google Apps Script.
+ */
+export async function saveKonselorClient(
+  payload: KonselorSavePayload
+): Promise<PostClientResponse> {
+  let response: Response;
+  try {
+    response = await fetch(getGasApiUrl(), {
+      method: 'POST',
+      redirect: 'follow',
+      headers: {
+        'Content-Type': 'text/plain;charset=utf-8',
+      },
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    throw new Error(
+      'Gagal mengirim data Form Konselor ke Google Apps Script (koneksi/CORS). Pastikan Web App sudah di-deploy dengan akses "Anyone".'
+    );
+  }
+
+  if (!response.ok) {
+    throw new Error(`Gagal menyimpan data Form Konselor ke server (HTTP ${response.status}).`);
+  }
+
+  const text = await response.text();
+  const trimmed = text.trim();
+  if (trimmed.startsWith('<')) {
+    throw new Error(
+      'Server Google Apps Script mengembalikan halaman error/otorisasi. Pastikan Web App sudah di-deploy versi terbaru dan izin Drive sudah disetujui.'
+    );
+  }
+
+  try {
+    const json = JSON.parse(trimmed) as PostClientResponse;
+    if (json.status && json.status !== 'success' && json.status !== 'ok') {
+      throw new Error(json.message || 'Server menolak penyimpanan data Form Konselor.');
+    }
+    return json;
+  } catch (err) {
+    if (err instanceof SyntaxError) {
+      return { status: 'success', message: trimmed || 'Data Form Konselor berhasil disimpan.' };
     }
     throw err;
   }

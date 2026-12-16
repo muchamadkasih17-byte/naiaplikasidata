@@ -923,11 +923,36 @@ export default function App() {
     savedName: string,
     isEdit = false,
     photoWarning?: string,
-    customSuccessMessage?: string
+    customSuccessMessage?: string,
+    savedRecord?: ClientRecord
   ) => {
+    const prevEditing = editingClient;
     setIsFormModalOpen(false);
     setEditingClient(null);
     setFormInitialTab(undefined);
+
+    if (savedRecord) {
+      setClients((prev) => {
+        const targetRow = savedRecord._rowNumber;
+        const idx = prev.findIndex(
+          (item) =>
+            (prevEditing && item === prevEditing) ||
+            (typeof targetRow === 'number' && item._rowNumber === targetRow)
+        );
+        if (idx >= 0) {
+          const next = [...prev];
+          next[idx] = { ...prev[idx], ...savedRecord };
+          return next;
+        }
+        return [...prev, savedRecord];
+      });
+    }
+
+    if (!isSuperAdmin) {
+      setActiveView('klien');
+      setKlienSubView('daftar');
+    }
+
     if (photoWarning) {
       setToastVariant('warning');
       setToastMessage(photoWarning);
@@ -940,7 +965,7 @@ export default function App() {
             : `Data klien "${savedName}" berhasil disimpan ke Google Spreadsheet.`)
       );
     }
-    await loadClients();
+    await loadClients(true);
   };
 
   const handleUpdateBrandLogo = async (nextLogo: string | null) => {
@@ -2228,8 +2253,8 @@ export default function App() {
           setFormInitialTab(undefined);
         }}
         onStepSynced={() => void loadClients()}
-        onSuccess={(name, isEdit, photoWarning, customSuccessMessage) =>
-          void handleFormSuccess(name, isEdit, photoWarning, customSuccessMessage)
+        onSuccess={(name, isEdit, photoWarning, customSuccessMessage, savedRecord) =>
+          void handleFormSuccess(name, isEdit, photoWarning, customSuccessMessage, savedRecord)
         }
       />
 
