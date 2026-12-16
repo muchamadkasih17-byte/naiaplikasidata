@@ -288,7 +288,11 @@ export const FullSpreadsheetView: React.FC<FullSpreadsheetViewProps> = ({
                         <td
                           key={col.key}
                           className={`py-2 px-3 border-r border-slate-200 ${
-                            col.key === 'NAMA LENGKAP' ? 'font-semibold text-slate-900' : 'text-slate-700'
+                            col.key === 'NAMA SEMENTARA'
+                              ? 'font-semibold text-teal-800 bg-teal-50/40'
+                              : col.key === 'NAMA LENGKAP'
+                                ? 'font-semibold text-slate-900 bg-sky-50/35'
+                                : 'text-slate-700'
                           } ${
                             col.isDate || col.key.includes('NO') || col.key === 'NIK'
                               ? 'font-mono tabular-nums'

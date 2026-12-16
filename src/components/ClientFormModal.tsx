@@ -104,19 +104,28 @@ interface ClientFormModalProps {
     sumberPasien: string;
     rowNumber?: number;
   }) => void;
-  onNotifyEarlyDischarge?: (info: {
+  onNotifyClientDischarged?: (info: {
     client: ClientRecord;
     clientName: string;
     noRekamMedis: string;
     tanggalKedatangan: string;
     tanggalKepulangan: string;
-    actualDays: number;
+    lamaPerawatan: string;
+    actualDays: number | null;
+    status23Hari: string;
     rowNumber?: number;
+    dischargedById?: string;
     dischargedByName: string;
   }) => void;
+  onUndoClientDischarge?: (client: ClientRecord) => void;
   onClose: () => void;
   onStepSynced?: () => void;
-  onSuccess: (savedName: string, isEdit?: boolean, photoWarning?: string) => void;
+  onSuccess: (
+    savedName: string,
+    isEdit?: boolean,
+    photoWarning?: string,
+    customSuccessMessage?: string
+  ) => void;
 }
 
 const INPUT_CLASS =
@@ -273,7 +282,8 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
   onPushBackHistory,
   onRecordCreatedByMe,
   onNotifyAssignedCounselor,
-  onNotifyEarlyDischarge,
+  onNotifyClientDischarged,
+  onUndoClientDischarge,
   onClose,
   onStepSynced,
   onSuccess,
@@ -471,6 +481,8 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
   const openDrivePickerSlotIdRef = useRef<string | null>(null);
   const isSubmittingRef = useRef(false);
   const onCloseRef = useRef(onClose);
+  const formScrollRef = useRef<HTMLFormElement | null>(null);
+  const hasNotifiedDischargeRef = useRef(false);
   const isCompressing =
     photoSlots.some((s) => s.isCompressing) || docPhotoSlots.some((s) => s.isCompressing);
   const photoSlotsDraftSignature = [...photoSlots, ...docPhotoSlots]
@@ -740,6 +752,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
       String(editingClient?.['JML PULANG'] || '').trim() || autoLamaOnInit
     );
     setStepSavedTime(null);
+    hasNotifiedDischargeRef.current = false;
     hasInitializedRef.current = true;
   }, [isOpen, editingClient, initialTab, draftStorageKey, isEditMode, isSuperAdmin]);
 
@@ -1578,6 +1591,14 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     const resolvedNamaSementara =
       String(form['NAMA SEMENTARA'] || editingClient?.['NAMA SEMENTARA'] || trimmedName).trim();
 
+    const manualPulangDate = toDateInputValue(form['TANGGAL KEPULANGAN']);
+    const wasDischargedBefore = isClientDischarged(editingClient);
+    const resolvedStatusKepulangan = isDischargedLocked
+      ? 'DIPULANGKAN'
+      : !wasDischargedBefore && manualPulangDate
+        ? 'DIPULANGKAN'
+        : String(form['STATUS KEPULANGAN'] || '').trim();
+
     const payload: ClientPostPayload = {
       ...form,
       action: isExistingRow ? 'update' : 'create',
@@ -1609,9 +1630,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
       'FOTO KEPULANGAN': resolveSlotColumnUrl('pulang'),
       'FOTO KTP / SIM / PASPOR': resolveSlotColumnUrl('ktp'),
       'FOTO KK': resolveSlotColumnUrl('kk'),
-      'STATUS KEPULANGAN': isDischargedLocked
-        ? 'DIPULANGKAN'
-        : String(form['STATUS KEPULANGAN'] || '').trim(),
+      'STATUS KEPULANGAN': resolvedStatusKepulangan,
       'TANGGAL SEHARUSNYA PULANG': isRegistrationLocked
         ? String(editingClient?.['TANGGAL SEHARUSNYA PULANG'] ?? form['TANGGAL SEHARUSNYA PULANG'] ?? '').trim()
         : String(form['TANGGAL SEHARUSNYA PULANG'] || '').trim(),
@@ -1625,6 +1644,14 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
       lockKonselorForStaff: !isSuperAdmin,
       createdById: editingClient?._createdById || loggedInStaff?.id,
       createdByName: editingClient?._createdByName || loggedInStaff?.name,
+      dischargedById:
+        !wasDischargedBefore && resolvedStatusKepulangan === 'DIPULANGKAN'
+          ? loggedInStaff?.id
+          : undefined,
+      dischargedByName:
+        !wasDischargedBefore && resolvedStatusKepulangan === 'DIPULANGKAN'
+          ? loggedInStaff?.name || String(form['NAMA KONSELOR'] || 'Konselor')
+          : undefined,
     };
 
     if (isExistingRow) {
@@ -1846,6 +1873,55 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     }
   };
 
+  const emitClientDischargeNotification = (
+    payload: ClientPostPayload,
+    savedRowNumber?: number | null
+  ) => {
+    if (hasNotifiedDischargeRef.current) return;
+    const isNowDischarged =
+      String(payload['STATUS KEPULANGAN'] || '').trim().toUpperCase() === 'DIPULANGKAN' ||
+      Boolean(toDateInputValue(payload['TANGGAL KEPULANGAN']));
+    if (!isNowDischarged) return;
+
+    const wasAlreadyDischarged = isClientDischarged(editingClient);
+    if (wasAlreadyDischarged) return;
+
+    hasNotifiedDischargeRef.current = true;
+    const arrivalDate = toDateInputValue(payload['TANGGAL KEDATANGAN'] || form['TANGGAL KEDATANGAN']);
+    const pulangDate = toDateInputValue(payload['TANGGAL KEPULANGAN']);
+    const days =
+      arrivalDate && pulangDate ? calculateDaysBetween(arrivalDate, pulangDate) : null;
+    const lamaPerawatan =
+      String(payload['LAMA PERAWATAN'] || '').trim() ||
+      (days !== null ? `${days} Hari` : '');
+    const status23Hari =
+      String(payload['23 HARI'] || '').trim() ||
+      (arrivalDate && pulangDate ? calculate23HariStatus(arrivalDate, pulangDate) : '');
+    const clientName =
+      String(payload['NAMA LENGKAP'] || payload['NAMA SEMENTARA'] || '').trim();
+    const actorName =
+      String(payload.dischargedByName || loggedInStaff?.name || form['NAMA KONSELOR'] || 'Konselor').trim();
+
+    onNotifyClientDischarged?.({
+      client: editingClient
+        ? { ...editingClient, ...payload }
+        : (payload as ClientRecord),
+      clientName,
+      noRekamMedis: String(payload['NO REKAM MEDIS'] || form['NO REKAM MEDIS'] || '').trim(),
+      tanggalKedatangan: arrivalDate,
+      tanggalKepulangan: pulangDate,
+      lamaPerawatan,
+      actualDays: days,
+      status23Hari,
+      rowNumber:
+        typeof savedRowNumber === 'number' && savedRowNumber >= 2
+          ? savedRowNumber
+          : editingClient?._rowNumber,
+      dischargedById: String(payload.dischargedById || loggedInStaff?.id || '').trim(),
+      dischargedByName: actorName,
+    });
+  };
+
   const openQuickDischargePanel = (toggle = false) => {
     if (isDischargedLocked) return;
     setErrorMsg(null);
@@ -1864,6 +1940,9 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
         const autoLama =
           days !== null ? `${days} Hari` : String(form['LAMA PERAWATAN'] || '').trim();
         setDischargeJmlPulangInput(autoLama || String(form['JML PULANG'] || '').trim());
+        window.requestAnimationFrame(() => {
+          formScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+        });
       }
       return nextOpen;
     });
@@ -1887,6 +1966,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
         ? calculate23HariStatus(arrivalDate, cleanDate)
         : '';
     const nextJmlPulang = dischargeJmlPulangInput.trim() || nextLama;
+    const actorName = loggedInStaff?.name || String(form['NAMA KONSELOR'] || 'Konselor');
 
     setIsSubmitting(true);
     try {
@@ -1898,25 +1978,11 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
         '23 HARI': next23Hari,
         'JML PULANG': nextJmlPulang,
         'STATUS KEPULANGAN': 'DIPULANGKAN',
+        dischargedById: loggedInStaff?.id,
+        dischargedByName: actorName,
       };
       const res = await saveClient(dischargePayload);
-      if (days !== null && days < 23) {
-        onNotifyEarlyDischarge?.({
-          client: editingClient
-            ? { ...editingClient, ...dischargePayload }
-            : (dischargePayload as ClientRecord),
-          clientName: trimmedName,
-          noRekamMedis: String(form['NO REKAM MEDIS'] || '').trim(),
-          tanggalKedatangan: String(arrivalDate || '').trim(),
-          tanggalKepulangan: cleanDate,
-          actualDays: days,
-          rowNumber:
-            typeof res.rowNumber === 'number' && res.rowNumber >= 2
-              ? res.rowNumber
-              : editingClient?._rowNumber,
-          dischargedByName: loggedInStaff?.name || String(form['NAMA KONSELOR'] || 'Konselor'),
-        });
-      }
+      emitClientDischargeNotification(dischargePayload, res.rowNumber);
       const serverPhotoWarnings = Array.isArray(res.photoErrors)
         ? res.photoErrors.filter(Boolean)
         : [];
@@ -1924,9 +1990,12 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
         serverPhotoWarnings.length > 0
           ? `Klien "${trimmedName}" berhasil dipulangkan (${cleanDate}), namun foto gagal diunggah: ${serverPhotoWarnings.join('; ')}.`
           : res.warning || undefined;
+      const dischargeSuccessMsg = isSuperAdmin
+        ? `Klien "${trimmedName}" berhasil dipulangkan (${cleanDate}).`
+        : `Klien "${trimmedName}" berhasil dipulangkan (${cleanDate}) & notifikasi umpan balik dikirim ke Master Admin.`;
       clearDraftStorage();
       setIsConfirmingDischarge(false);
-      onSuccess(trimmedName, true, photoWarning);
+      onSuccess(trimmedName, true, photoWarning, dischargeSuccessMsg);
     } catch (err) {
       setErrorMsg(
         err instanceof Error
@@ -1962,6 +2031,9 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
         'JML PULANG': '',
       };
       await saveClient(undoPayload);
+      if (editingClient) {
+        onUndoClientDischarge?.(editingClient);
+      }
       setForm((prev) => ({
         ...prev,
         'STATUS KEPULANGAN': '',
@@ -2022,6 +2094,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
         });
       }
       maybeNotifyCounselorAfterSave(trimmedName, savedRow);
+      emitClientDischargeNotification(payload, savedRow);
       clearDraftStorage();
       setIsConfirmingSubmit(false);
       onSuccess(trimmedName, isEditMode, photoWarning);
@@ -2050,6 +2123,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
             });
           }
           maybeNotifyCounselorAfterSave(trimmedName, fallbackRow);
+          emitClientDischargeNotification(textOnlyPayload, fallbackRow);
           clearDraftStorage();
           setIsConfirmingSubmit(false);
           onSuccess(
@@ -2072,6 +2146,324 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     } finally {
       setIsSubmitting(false);
     }
+  };
+
+  const renderClientPhotoCard = (
+    slot: ClientPhotoSlot,
+    opts: {
+      idPrefix: string;
+      badgeText?: string;
+      accent?: 'sky' | 'emerald';
+      title: string;
+      subtitle?: string;
+      allowUpload?: boolean;
+      showUrlInput?: boolean;
+      quickAction?: { label: string; onClick: () => void };
+    }
+  ) => {
+    const meta = getPhotoCategoryMeta(slot.category);
+    const labelText = meta.label;
+    const pickerKey = `${opts.idPrefix}-${slot.id}`;
+    const inputId = `m-foto-${opts.idPrefix}-${slot.id}`;
+    const urlInputId = `m-foto-url-${opts.idPrefix}-${slot.id}`;
+    const isEmerald = opts.accent === 'emerald';
+    const allowUpload = opts.allowUpload !== false;
+    const showUrlInput = opts.showUrlInput !== false;
+
+    return (
+      <div
+        key={`${opts.idPrefix}-${slot.id}`}
+        className={`rounded-xl border bg-white p-3.5 space-y-3 ${
+          isEmerald ? 'border-emerald-200' : 'border-sky-200'
+        }`}
+      >
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              {opts.badgeText && (
+                <span
+                  className={`text-[11px] font-mono font-bold px-2 py-0.5 rounded-md tabular-nums ${
+                    isEmerald
+                      ? 'text-emerald-800 bg-emerald-100'
+                      : 'text-sky-800 bg-sky-100'
+                  }`}
+                >
+                  {opts.badgeText}
+                </span>
+              )}
+              <span className="text-xs font-bold text-slate-900">{opts.title}</span>
+              <span className="text-[11px] text-slate-500">({labelText})</span>
+            </div>
+            {opts.subtitle && (
+              <p className="text-[11px] text-slate-500 mt-1">{opts.subtitle}</p>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            {opts.quickAction && (
+              <button
+                type="button"
+                onClick={opts.quickAction.onClick}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition whitespace-nowrap ${
+                  isEmerald
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100'
+                    : 'bg-sky-50 border-sky-200 text-sky-800 hover:bg-sky-100'
+                }`}
+              >
+                <span>{opts.quickAction.label}</span>
+              </button>
+            )}
+            {allowUpload && (
+              <button
+                type="button"
+                onClick={() => handleToggleDrivePicker(pickerKey)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-nawasena-50 border border-nawasena-200 text-[11px] font-semibold text-nawasena-800 hover:bg-nawasena-100 transition whitespace-nowrap"
+              >
+                <FolderOpen className="w-3.5 h-3.5" />
+                <span>
+                  {openDrivePickerSlotId === pickerKey
+                    ? 'Tutup Daftar Drive'
+                    : 'Pilih dari Drive'}
+                </span>
+              </button>
+            )}
+            <a
+              href={`https://drive.google.com/drive/folders/${meta.folderId}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 text-[11px] font-semibold text-nawasena-700 hover:underline whitespace-nowrap"
+            >
+              <span>Folder Drive</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+            {allowUpload && (slot.photoData || slot.existingUrl) && (
+              <button
+                type="button"
+                onClick={() => handleClearSlotPhoto(slot.id)}
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 hover:text-rose-800"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Kosongkan</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {allowUpload && openDrivePickerSlotId === pickerKey && (
+          <div className="rounded-xl border border-nawasena-200 bg-nawasena-50/40 p-3 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold text-nawasena-900">
+                Foto di Folder Drive ({meta.columnKey})
+              </span>
+              <button
+                type="button"
+                disabled={isLoadingDrivePhotos}
+                onClick={() => void loadDrivePhotosList()}
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-nawasena-700 hover:underline disabled:opacity-50"
+              >
+                <RefreshCw
+                  className={`w-3 h-3 ${isLoadingDrivePhotos ? 'animate-spin' : ''}`}
+                />
+                <span>Muat Ulang Drive</span>
+              </button>
+            </div>
+
+            {isLoadingDrivePhotos ? (
+              <div className="flex items-center gap-2 py-3 text-xs text-slate-600">
+                <Loader2 className="w-4 h-4 animate-spin text-nawasena-600" />
+                <span>Mengambil daftar foto dari folder Google Drive...</span>
+              </div>
+            ) : drivePhotosError ? (
+              <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-2">
+                {drivePhotosError}
+              </p>
+            ) : (
+              (() => {
+                const matchingFiles = drivePhotos.filter(
+                  (f) => f.category === slot.category
+                );
+                if (matchingFiles.length === 0) {
+                  return (
+                    <p className="text-[11px] text-slate-500 py-1">
+                      Belum ada file foto di folder Drive {meta.columnKey}.
+                    </p>
+                  );
+                }
+                return (
+                  <div className="max-h-48 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {matchingFiles.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => handlePickDrivePhoto(slot.id, item)}
+                        className="flex items-center gap-2.5 p-2 rounded-lg border border-slate-200 bg-white hover:border-nawasena-500 hover:bg-nawasena-50/40 text-left transition"
+                      >
+                        <ClientAvatar foto={item.url} name={item.name} size="sm" />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-[11px] font-semibold text-slate-900 truncate">
+                            {item.name}
+                          </p>
+                          <p className="text-[10px] font-mono text-nawasena-700 truncate">
+                            {item.url}
+                          </p>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                );
+              })()
+            )}
+          </div>
+        )}
+
+        {slot.error && (
+          <div
+            role="alert"
+            className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800"
+          >
+            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+            <span>{slot.error}</span>
+          </div>
+        )}
+
+        <div
+          className={`grid grid-cols-1 ${
+            allowUpload ? 'sm:grid-cols-2' : ''
+          } gap-3 items-center`}
+        >
+          {allowUpload && (
+            <div>
+              <input
+                id={inputId}
+                type="file"
+                accept="image/*"
+                onChange={(e) => void handleSlotPhotoChange(slot.id, e)}
+                className="sr-only"
+              />
+              <label
+                htmlFor={inputId}
+                className={`flex flex-col items-center justify-center rounded-xl border border-dashed px-4 py-4 text-center cursor-pointer transition ${
+                  isEmerald
+                    ? 'border-emerald-300 bg-emerald-50/35 hover:border-emerald-600'
+                    : 'border-sky-300 bg-sky-50/30 hover:border-nawasena-600'
+                }`}
+              >
+                {slot.isCompressing ? (
+                  <>
+                    <Loader2 className="w-5 h-5 text-nawasena-600 animate-spin mb-1" />
+                    <span className="text-xs font-medium text-slate-700">
+                      Mengompres gambar...
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <Upload
+                      className={`w-5 h-5 mb-1 ${
+                        isEmerald ? 'text-emerald-600' : 'text-sky-600'
+                      }`}
+                    />
+                    <span className="text-xs font-semibold text-slate-800">
+                      Pilih {meta.columnKey}
+                    </span>
+                    <span className="text-[11px] text-slate-500 mt-0.5">
+                      JPG / PNG / WebP · Maks. 800px
+                    </span>
+                  </>
+                )}
+              </label>
+            </div>
+          )}
+
+          <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-2.5">
+            {slot.photoData ? (
+              <div className="flex items-center gap-3">
+                <img
+                  src={slot.photoData.dataUrl}
+                  alt={labelText}
+                  className="w-16 h-16 rounded-xl object-cover border border-slate-200 shrink-0"
+                />
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <p className="text-xs font-semibold text-slate-900 truncate">
+                    {slot.photoData.fileName}
+                  </p>
+                  <p className="text-[11px] text-slate-500 font-mono tabular-nums">
+                    {slot.photoData.width}×{slot.photoData.height}px ·{' '}
+                    {slot.photoData.compressedSizeKB} KB
+                  </p>
+                  {allowUpload && (
+                    <button
+                      type="button"
+                      onClick={() => handleClearSlotPhoto(slot.id)}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 hover:underline"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>Hapus Foto</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : slot.existingUrl ? (
+              <div className="flex items-center gap-3">
+                <ClientAvatar foto={slot.existingUrl} name={labelText} size="md" />
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <p className="text-xs font-semibold text-slate-900 truncate">
+                    {meta.columnKey} tersimpan
+                  </p>
+                  {slot.existingUrl.startsWith('http') && (
+                    <a
+                      href={slot.existingUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-[11px] font-mono text-nawasena-700 hover:underline max-w-full truncate"
+                      title={slot.existingUrl}
+                    >
+                      <span className="truncate">{slot.existingUrl}</span>
+                      <ExternalLink className="w-3 h-3 shrink-0" />
+                    </a>
+                  )}
+                  {allowUpload && (
+                    <div>
+                      <button
+                        type="button"
+                        onClick={() => handleClearSlotPhoto(slot.id)}
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 hover:underline"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        <span>Hapus Tautan</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-center justify-center gap-2 py-4 text-xs text-slate-400">
+                <ImageIcon className="w-4 h-4" />
+                <span>Belum ada {meta.columnKey}</span>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {showUrlInput && allowUpload && (
+          <div>
+            <label htmlFor={urlInputId} className={LABEL_CLASS}>
+              Link Foto Google Drive ({meta.columnKey}){' '}
+              <span className="text-slate-400 font-normal">
+                (otomatis terisi saat upload / bisa tempel link)
+              </span>
+            </label>
+            <input
+              id={urlInputId}
+              type="url"
+              value={slot.existingUrl}
+              onChange={(e) => handleSlotExistingUrlChange(slot.id, e.target.value)}
+              placeholder="https://drive.google.com/file/d/.../view"
+              className={`${INPUT_CLASS} font-mono text-xs`}
+            />
+          </div>
+        )}
+      </div>
+    );
   };
 
   return (
@@ -2211,7 +2603,11 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
             })}
           </div>
 
-          <form onSubmit={handleRequestConfirm} className="p-6 max-h-[75vh] overflow-y-auto space-y-5">
+          <form
+            ref={formScrollRef}
+            onSubmit={handleRequestConfirm}
+            className="p-6 max-h-[75vh] overflow-y-auto space-y-5"
+          >
             {draftNotice && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/90 px-4 py-2.5 text-xs text-emerald-900">
                 <div className="flex items-center gap-2">
@@ -2263,7 +2659,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                       <p className="text-xs text-slate-600 mt-0.5">
                         Atur tanggal pulang asli untuk klien{' '}
                         <strong>{form['NAMA LENGKAP'] || form['NAMA SEMENTARA'] || '-'}</strong>. Status langsung menjadi{' '}
-                        <strong>DIPULANGKAN</strong> dan <strong>dikunci permanen</strong>. Jika kurang dari 23 hari, notifikasi otomatis dikirim ke Master Admin.
+                        <strong>DIPULANGKAN</strong> dan <strong>dikunci permanen</strong>. Notifikasi umpan balik kepulangan otomatis dikirim ke Master Admin.
                       </p>
                     </div>
                   </div>
@@ -2346,9 +2742,37 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                             preview23 ? 'text-amber-700' : 'text-emerald-700'
                           }`}
                         >
-                          {preview23 ? `${preview23} (Notif Admin)` : 'Kosong (>= 23 hari)'}
+                          {preview23 ? `${preview23} (Notif < 23 Hari)` : 'Kosong (>= 23 hari · Notif Admin)'}
                         </span>
                       </div>
+                    </div>
+                  );
+                })()}
+
+                {/* Upload Foto Kepulangan saat memulangkan klien */}
+                {(() => {
+                  const pulangSlot = photoSlots.find((s) => s.category === 'pulang');
+                  if (!pulangSlot) return null;
+                  return (
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <h5 className="text-xs font-bold text-emerald-950">
+                          Upload Foto Kepulangan Klien (Opsional / Dokumentasi Pulang)
+                        </h5>
+                        <span className="text-[11px] text-emerald-800">
+                          Tersimpan ke FOTO KEPULANGAN &amp; tampil di Bag. 5 Riwayat &amp; Foto
+                        </span>
+                      </div>
+                      {renderClientPhotoCard(pulangSlot, {
+                        idPrefix: 'discharge',
+                        badgeText: 'FOTO KEPULANGAN',
+                        accent: 'emerald',
+                        title: 'FOTO KEPULANGAN',
+                        subtitle:
+                          'Unggah foto dokumentasi saat klien dipulangkan. Otomatis tersimpan ke Google Drive saat klik "Ya, Pulangkan Klien Sekarang".',
+                        allowUpload: !isDischargedLocked,
+                        showUrlInput: true,
+                      })}
                     </div>
                   );
                 })()}
@@ -3141,6 +3565,27 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                       />
                     </div>
                   </div>
+
+                  {/* Upload Foto Kepulangan saat mengisi kepulangan di Bagian 2 */}
+                  {(() => {
+                    const pulangSlot = photoSlots.find((s) => s.category === 'pulang');
+                    if (!pulangSlot) return null;
+                    return (
+                      <div className="pt-3 border-t border-slate-100 space-y-2">
+                        {renderClientPhotoCard(pulangSlot, {
+                          idPrefix: 'tab2',
+                          badgeText: 'FOTO KEPULANGAN',
+                          accent: 'emerald',
+                          title: 'FOTO KEPULANGAN',
+                          subtitle: isDischargedLocked
+                            ? 'Dokumentasi foto saat klien dipulangkan (juga dapat dilihat di Bag. 5 Riwayat & Foto).'
+                            : 'Unggah foto kepulangan saat mengisi tanggal kepulangan atau melalui tombol "Pulangkan" di atas. Juga tampil di Bag. 5 Riwayat & Foto.',
+                          allowUpload: !isDischargedLocked || isSuperAdmin,
+                          showUrlInput: !isDischargedLocked || isSuperAdmin,
+                        })}
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
             )}
@@ -3909,6 +4354,33 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                   })}
                 </div>
               </div>
+
+              {/* 18) Foto Kedatangan Klien di Bagian Akhir Identitas */}
+              {(() => {
+                const datangSlot = photoSlots.find((s) => s.category === 'datang');
+                if (!datangSlot) return null;
+                return (
+                  <div className="p-4 bg-sky-50/60 border border-sky-200/80 rounded-xl space-y-3">
+                    <div>
+                      <h4 className="text-xs font-bold text-sky-900">
+                        18. Foto Kedatangan Klien (FOTO KEDATANGAN · Kompresi Maks. 800px &amp; 300KB)
+                      </h4>
+                      <p className="text-[11px] text-slate-600 mt-0.5">
+                        Unggah foto klien saat pertama kali datang di akhir bagian Identitas. Foto akan masuk ke folder Drive &amp; kolom <strong>FOTO KEDATANGAN</strong> serta tampil di Bagian 5 (Riwayat &amp; Foto).
+                      </p>
+                    </div>
+                    {renderClientPhotoCard(datangSlot, {
+                      idPrefix: 'tab3',
+                      badgeText: 'FOTO KEDATANGAN',
+                      accent: 'sky',
+                      title: 'FOTO KEDATANGAN',
+                      subtitle: 'Dokumentasi foto saat klien tiba di yayasan.',
+                      allowUpload: true,
+                      showUrlInput: true,
+                    })}
+                  </div>
+                );
+              })()}
               </div>
             )}
 
@@ -4323,276 +4795,171 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                   </div>
                 </div>
 
-                {/* Upload 3 FOTO Sesuai Kolom Spreadsheet: FOTO KEDATANGAN, FOTO KONSELING, FOTO KEPULANGAN */}
+                {/* Bagian 5: Upload Foto Konseling & Riwayat Lengkap 3 Foto Dokumentasi */}
                 <div className="p-4 bg-sky-50/60 border border-sky-200/80 rounded-xl space-y-4">
                   <div>
                     <h4 className="text-xs font-bold text-sky-900">
-                      Foto Dokumentasi Klien (3 Kolom Spreadsheet · Kompresi Maks. 800px &amp; 300KB)
+                      Foto Konseling &amp; Riwayat Dokumentasi Klien (Kedatangan · Konseling · Kepulangan)
                     </h4>
                     <p className="text-[11px] text-slate-600 mt-0.5">
-                      Masing-masing foto dikompres otomatis maksimal 800px dan 300KB, lalu masuk ke folder Google Drive &amp; kolom Spreadsheet tersendiri: <strong>FOTO KEDATANGAN</strong>, <strong>FOTO KONSELING</strong>, dan <strong>FOTO KEPULANGAN</strong>.
+                      Unggah <strong>FOTO KONSELING</strong> di sini. Ketiga foto (<strong>FOTO KEDATANGAN</strong> dari akhir Bagian Identitas, <strong>FOTO KONSELING</strong>, dan <strong>FOTO KEPULANGAN</strong> saat memulangkan klien) ditampilkan lengkap di bawah untuk melihat riwayat klien.
                     </p>
                   </div>
 
-                  <div className="space-y-3">
-                    {photoSlots.map((slot, slotIdx) => {
-                      const meta = getPhotoCategoryMeta(slot.category);
-                      const labelText = meta.label;
-                      const inputId = `m-foto-${slot.id}`;
-                      const urlInputId = `m-foto-url-${slot.id}`;
-                      return (
-                        <div
-                          key={slot.id}
-                          className="rounded-xl border border-sky-200 bg-white p-3.5 space-y-3"
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex items-center gap-2">
-                              <span className="text-[11px] font-mono font-bold text-sky-800 bg-sky-100 px-2 py-0.5 rounded-md tabular-nums">
-                                {slotIdx + 1}/3
-                              </span>
-                              <span className="text-xs font-bold text-slate-900">
-                                {meta.columnKey}
-                              </span>
-                              <span className="text-[11px] text-slate-500">
-                                ({labelText})
-                              </span>
-                            </div>
+                  {/* Upload Utama: Foto Konseling */}
+                  {(() => {
+                    const konselingSlot = photoSlots.find((s) => s.category === 'konseling');
+                    if (!konselingSlot) return null;
+                    return renderClientPhotoCard(konselingSlot, {
+                      idPrefix: 'tab5-upload',
+                      badgeText: 'UPLOAD KONSELING',
+                      accent: 'sky',
+                      title: 'FOTO KONSELING',
+                      subtitle:
+                        'Unggah foto proses asesmen / konseling klien (kompresi otomatis maks. 800px & 300KB).',
+                      allowUpload: true,
+                      showUrlInput: true,
+                    });
+                  })()}
 
-                            <div className="flex flex-wrap items-center gap-2.5">
-                              <button
-                                type="button"
-                                onClick={() => handleToggleDrivePicker(slot.id)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-nawasena-50 border border-nawasena-200 text-[11px] font-semibold text-nawasena-800 hover:bg-nawasena-100 transition whitespace-nowrap"
-                              >
-                                <FolderOpen className="w-3.5 h-3.5" />
-                                <span>
-                                  {openDrivePickerSlotId === slot.id
-                                    ? 'Tutup Daftar Drive'
-                                    : 'Pilih dari Drive'}
-                                </span>
-                              </button>
-                              <a
-                                href={`https://drive.google.com/drive/folders/${meta.folderId}`}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-nawasena-700 hover:underline whitespace-nowrap"
-                              >
-                                <span>Folder Drive</span>
-                                <ExternalLink className="w-3 h-3" />
-                              </a>
-                              {(slot.photoData || slot.existingUrl) && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleClearSlotPhoto(slot.id)}
-                                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 hover:text-rose-800"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                  <span>Kosongkan</span>
-                                </button>
-                              )}
-                            </div>
-                          </div>
+                  {/* Galeri Riwayat 3 Foto Klien */}
+                  <div className="pt-3 border-t border-sky-200/80 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h5 className="text-xs font-bold text-slate-900">
+                          Riwayat Foto Kedatangan, Konseling &amp; Kepulangan
+                        </h5>
+                        <p className="text-[11px] text-slate-500">
+                          Pratinjau langsung ketiga tahap dokumentasi foto klien.
+                        </p>
+                      </div>
+                      <span className="text-[11px] font-mono font-semibold text-sky-800 bg-sky-100 px-2.5 py-0.5 rounded-md tabular-nums">
+                        {
+                          photoSlots.filter((s) =>
+                            Boolean(s.photoData || s.existingUrl.trim())
+                          ).length
+                        }
+                        /3 Foto Terlampir
+                      </span>
+                    </div>
 
-                          {openDrivePickerSlotId === slot.id && (
-                            <div className="rounded-xl border border-nawasena-200 bg-nawasena-50/40 p-3 space-y-2.5">
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="text-[11px] font-bold text-nawasena-900">
-                                  Foto di Folder Drive ({meta.columnKey})
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                      {photoSlots.map((slot, idx) => {
+                        const meta = getPhotoCategoryMeta(slot.category);
+                        const hasPhoto = Boolean(slot.photoData || slot.existingUrl.trim());
+                        const stageLabel =
+                          slot.category === 'datang'
+                            ? '1. Kedatangan'
+                            : slot.category === 'konseling'
+                              ? '2. Konseling'
+                              : '3. Kepulangan';
+                        const sourceHint =
+                          slot.category === 'datang'
+                            ? 'Diunggah di akhir Bag. 3 Identitas'
+                            : slot.category === 'konseling'
+                              ? 'Diunggah di Bag. 5 Riwayat & Foto'
+                              : 'Diunggah saat memulangkan klien';
+
+                        return (
+                          <div
+                            key={`history-${slot.id}`}
+                            className="rounded-xl border border-slate-200 bg-white p-3 flex flex-col justify-between gap-2.5"
+                          >
+                            <div className="space-y-2">
+                              <div className="flex items-center justify-between gap-1.5">
+                                <span className="text-[11px] font-bold text-slate-900">
+                                  {stageLabel}
                                 </span>
-                                <button
-                                  type="button"
-                                  disabled={isLoadingDrivePhotos}
-                                  onClick={() => void loadDrivePhotosList()}
-                                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-nawasena-700 hover:underline disabled:opacity-50"
+                                <span
+                                  className={`text-[10px] font-semibold px-2 py-0.5 rounded-md ${
+                                    hasPhoto
+                                      ? 'bg-emerald-100 text-emerald-800'
+                                      : 'bg-slate-100 text-slate-500'
+                                  }`}
                                 >
-                                  <RefreshCw
-                                    className={`w-3 h-3 ${isLoadingDrivePhotos ? 'animate-spin' : ''}`}
-                                  />
-                                  <span>Muat Ulang Drive</span>
-                                </button>
+                                  {hasPhoto ? 'Tersedia' : 'Belum Ada'}
+                                </span>
                               </div>
+                              <p className="text-[10px] text-slate-500">{sourceHint}</p>
 
-                              {isLoadingDrivePhotos ? (
-                                <div className="flex items-center gap-2 py-3 text-xs text-slate-600">
-                                  <Loader2 className="w-4 h-4 animate-spin text-nawasena-600" />
-                                  <span>Mengambil daftar foto dari folder Google Drive...</span>
-                                </div>
-                              ) : drivePhotosError ? (
-                                <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-2">
-                                  {drivePhotosError}
-                                </p>
-                              ) : (
-                                (() => {
-                                  const matchingFiles = drivePhotos.filter(
-                                    (f) => f.category === slot.category
-                                  );
-                                  if (matchingFiles.length === 0) {
-                                    return (
-                                      <p className="text-[11px] text-slate-500 py-1">
-                                        Belum ada file foto di folder Drive {meta.columnKey}.
-                                      </p>
-                                    );
-                                  }
-                                  return (
-                                    <div className="max-h-48 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                      {matchingFiles.map((item) => (
-                                        <button
-                                          key={item.id}
-                                          type="button"
-                                          onClick={() => handlePickDrivePhoto(slot.id, item)}
-                                          className="flex items-center gap-2.5 p-2 rounded-lg border border-slate-200 bg-white hover:border-nawasena-500 hover:bg-nawasena-50/40 text-left transition"
-                                        >
-                                          <ClientAvatar foto={item.url} name={item.name} size="sm" />
-                                          <div className="min-w-0 flex-1">
-                                            <p className="text-[11px] font-semibold text-slate-900 truncate">
-                                              {item.name}
-                                            </p>
-                                            <p className="text-[10px] font-mono text-nawasena-700 truncate">
-                                              {item.url}
-                                            </p>
-                                          </div>
-                                        </button>
-                                      ))}
-                                    </div>
-                                  );
-                                })()
-                              )}
-                            </div>
-                          )}
-
-                          {slot.error && (
-                            <div
-                              role="alert"
-                              className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800"
-                            >
-                              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-                              <span>{slot.error}</span>
-                            </div>
-                          )}
-
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
-                            <div>
-                              <input
-                                id={inputId}
-                                type="file"
-                                accept="image/*"
-                                onChange={(e) => void handleSlotPhotoChange(slot.id, e)}
-                                className="sr-only"
-                              />
-                              <label
-                                htmlFor={inputId}
-                                className="flex flex-col items-center justify-center rounded-xl border border-dashed border-sky-300 bg-sky-50/30 px-4 py-4 text-center cursor-pointer hover:border-nawasena-600 transition"
-                              >
-                                {slot.isCompressing ? (
-                                  <>
-                                    <Loader2 className="w-5 h-5 text-nawasena-600 animate-spin mb-1" />
-                                    <span className="text-xs font-medium text-slate-700">
-                                      Mengompres gambar...
+                              <div className="rounded-lg border border-slate-200 bg-slate-50 p-2 min-h-[112px] flex items-center justify-center">
+                                {slot.photoData ? (
+                                  <div className="w-full flex flex-col items-center gap-1.5 text-center">
+                                    <img
+                                      src={slot.photoData.dataUrl}
+                                      alt={meta.label}
+                                      className="w-full h-28 object-cover rounded-lg border border-slate-200"
+                                    />
+                                    <span className="text-[10px] font-mono text-slate-600 truncate max-w-full">
+                                      Siap unggah · {slot.photoData.compressedSizeKB} KB
                                     </span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <Upload className="w-5 h-5 text-sky-600 mb-1" />
-                                    <span className="text-xs font-semibold text-slate-800">
-                                      Pilih {meta.columnKey}
-                                    </span>
-                                    <span className="text-[11px] text-slate-500 mt-0.5">
-                                      JPG / PNG / WebP
-                                    </span>
-                                  </>
-                                )}
-                              </label>
-                            </div>
-
-                            <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-2.5">
-                              {slot.photoData ? (
-                                <div className="flex items-center gap-3">
-                                  <img
-                                    src={slot.photoData.dataUrl}
-                                    alt={labelText}
-                                    className="w-16 h-16 rounded-xl object-cover border border-slate-200 shrink-0"
-                                  />
-                                  <div className="min-w-0 flex-1 space-y-0.5">
-                                    <p className="text-xs font-semibold text-slate-900 truncate">
-                                      {slot.photoData.fileName}
-                                    </p>
-                                    <p className="text-[11px] text-slate-500 font-mono tabular-nums">
-                                      {slot.photoData.width}×{slot.photoData.height}px ·{' '}
-                                      {slot.photoData.compressedSizeKB} KB
-                                    </p>
-                                    <button
-                                      type="button"
-                                      onClick={() => handleClearSlotPhoto(slot.id)}
-                                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 hover:underline"
-                                    >
-                                      <Trash2 className="w-3 h-3" />
-                                      <span>Hapus Foto</span>
-                                    </button>
                                   </div>
-                                </div>
-                              ) : slot.existingUrl ? (
-                                <div className="flex items-center gap-3">
-                                  <ClientAvatar
-                                    foto={slot.existingUrl}
-                                    name={labelText}
-                                    size="md"
-                                  />
-                                  <div className="min-w-0 flex-1 space-y-0.5">
-                                    <p className="text-xs font-semibold text-slate-900 truncate">
-                                      {meta.columnKey} tersimpan
-                                    </p>
+                                ) : slot.existingUrl.trim() ? (
+                                  <div className="w-full flex flex-col items-center gap-2 text-center">
+                                    <ClientAvatar
+                                      foto={slot.existingUrl}
+                                      name={`${idx + 1} ${meta.label}`}
+                                      size="lg"
+                                    />
                                     {slot.existingUrl.startsWith('http') && (
                                       <a
                                         href={slot.existingUrl}
                                         target="_blank"
                                         rel="noopener noreferrer"
-                                        className="inline-flex items-center gap-1 text-[11px] font-mono text-nawasena-700 hover:underline max-w-full truncate"
-                                        title={slot.existingUrl}
+                                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-nawasena-700 hover:underline"
                                       >
-                                        <span className="truncate">{slot.existingUrl}</span>
-                                        <ExternalLink className="w-3 h-3 shrink-0" />
+                                        <span>Buka Foto di Drive</span>
+                                        <ExternalLink className="w-3 h-3" />
                                       </a>
                                     )}
-                                    <div>
-                                      <button
-                                        type="button"
-                                        onClick={() => handleClearSlotPhoto(slot.id)}
-                                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 hover:underline"
-                                      >
-                                        <Trash2 className="w-3 h-3" />
-                                        <span>Hapus Tautan</span>
-                                      </button>
-                                    </div>
                                   </div>
-                                </div>
-                              ) : (
-                                <div className="flex items-center justify-center gap-2 py-4 text-xs text-slate-400">
-                                  <ImageIcon className="w-4 h-4" />
-                                  <span>Belum ada {meta.columnKey}</span>
-                                </div>
+                                ) : (
+                                  <div className="flex flex-col items-center gap-1 text-slate-400 text-center py-2">
+                                    <ImageIcon className="w-5 h-5" />
+                                    <span className="text-[11px]">
+                                      Belum ada {meta.columnKey}
+                                    </span>
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1 border-t border-slate-100">
+                              <span className="text-[10px] font-mono font-semibold text-slate-500">
+                                {meta.columnKey}
+                              </span>
+                              {slot.category === 'datang' && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleNavigateToStep(3)}
+                                  className="text-[11px] font-semibold text-sky-700 hover:underline"
+                                >
+                                  Atur di Bag. Identitas →
+                                </button>
+                              )}
+                              {slot.category === 'pulang' && !isDischargedLocked && isEditMode && (
+                                <button
+                                  type="button"
+                                  onClick={() => openQuickDischargePanel(false)}
+                                  className="text-[11px] font-semibold text-emerald-700 hover:underline"
+                                >
+                                  Upload saat Pulangkan →
+                                </button>
+                              )}
+                              {slot.category === 'pulang' && !isEditMode && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleNavigateToStep(2)}
+                                  className="text-[11px] font-semibold text-emerald-700 hover:underline"
+                                >
+                                  Atur di Bag. Kepulangan →
+                                </button>
                               )}
                             </div>
                           </div>
-
-                          <div>
-                            <label htmlFor={urlInputId} className={LABEL_CLASS}>
-                              Link Foto Google Drive ({meta.columnKey}){' '}
-                              <span className="text-slate-400 font-normal">(otomatis terisi saat upload / bisa tempel link)</span>
-                            </label>
-                            <input
-                              id={urlInputId}
-                              type="url"
-                              value={slot.existingUrl}
-                              onChange={(e) =>
-                                handleSlotExistingUrlChange(slot.id, e.target.value)
-                              }
-                              placeholder="https://drive.google.com/file/d/.../view"
-                              className={`${INPUT_CLASS} font-mono text-xs`}
-                            />
-                          </div>
-                        </div>
-                      );
-                    })}
+                        );
+                      })}
+                    </div>
                   </div>
                 </div>
               </div>

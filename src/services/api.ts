@@ -53,9 +53,26 @@ export const STAFF_PROFILE_DRIVE_FOLDER_ID = '19eVWiEwkHavcXaVfRyp0bK9EBRiZf4ID'
 export const STAFF_PROFILE_DRIVE_FOLDER_URL =
   'https://drive.google.com/drive/folders/19eVWiEwkHavcXaVfRyp0bK9EBRiZf4ID?usp=sharing';
 
+export interface DischargeNotificationServerItem {
+  id: string;
+  clientName: string;
+  noRekamMedis: string;
+  tanggalKedatangan: string;
+  tanggalKepulangan: string;
+  lamaPerawatan?: string;
+  status23Hari?: string;
+  daysCount?: number | null;
+  konselorName?: string;
+  dischargedById?: string;
+  dischargedByName?: string;
+  rowNumber?: number;
+  createdAt?: string;
+}
+
 export interface GetClientsResponse {
   status: string;
   data?: ClientRecord[];
+  dischargeNotifications?: DischargeNotificationServerItem[];
   message?: string;
 }
 
@@ -124,10 +141,12 @@ function hasSubstantiveClientData(row: ClientRecord): boolean {
 }
 
 /**
- * Mengambil seluruh data klien dari Google Apps Script REST API.
- * Mendukung respons berupa array JSON langsung maupun objek { status: 'success', data: [...] }.
+ * Mengambil seluruh data klien beserta notifikasi kepulangan dari Google Apps Script REST API.
  */
-export async function fetchClients(): Promise<ClientRecord[]> {
+export async function fetchClientsWithNotifications(): Promise<{
+  clients: ClientRecord[];
+  dischargeNotifications: DischargeNotificationServerItem[];
+}> {
   let response: Response;
   try {
     const baseUrl = getGasApiUrl();
@@ -161,6 +180,7 @@ export async function fetchClients(): Promise<ClientRecord[]> {
   }
 
   let rawRows: ClientRecord[] = [];
+  let dischargeNotifications: DischargeNotificationServerItem[] = [];
   if (Array.isArray(parsedJson)) {
     rawRows = parsedJson as ClientRecord[];
   } else if (parsedJson && typeof parsedJson === 'object') {
@@ -169,11 +189,14 @@ export async function fetchClients(): Promise<ClientRecord[]> {
       throw new Error(obj.message || 'Server mengembalikan status gagal saat mengambil data.');
     }
     rawRows = Array.isArray(obj.data) ? obj.data : [];
+    if (Array.isArray(obj.dischargeNotifications)) {
+      dischargeNotifications = obj.dischargeNotifications;
+    }
   } else {
     throw new Error('Format data dari server tidak dikenali.');
   }
 
-  return rawRows
+  const clients = rawRows
     .map((row, idx) => ({
       ...row,
       _rowNumber:
@@ -184,6 +207,17 @@ export async function fetchClients(): Promise<ClientRecord[]> {
             : idx + 2,
     }))
     .filter(hasSubstantiveClientData);
+
+  return { clients, dischargeNotifications };
+}
+
+/**
+ * Mengambil seluruh data klien dari Google Apps Script REST API.
+ * Mendukung respons berupa array JSON langsung maupun objek { status: 'success', data: [...] }.
+ */
+export async function fetchClients(): Promise<ClientRecord[]> {
+  const res = await fetchClientsWithNotifications();
+  return res.clients;
 }
 
 /**
@@ -395,7 +429,10 @@ export async function fetchStaffFromGas(): Promise<{
       return {
         supported: true,
         staff: parsed.staff,
-        brandLogoUrl: String(parsed.brandLogoUrl || '').trim() || undefined,
+        brandLogoUrl:
+          typeof parsed.brandLogoUrl === 'string'
+            ? parsed.brandLogoUrl.trim()
+            : undefined,
       };
     }
     return { supported: false, staff: [] };
@@ -641,9 +678,10 @@ export interface UploadStaffAvatarResponse {
 export async function uploadStaffAvatarToGas(params: {
   staffId: string;
   staffName: string;
-  fileName: string;
-  mimeType: string;
-  fotoBase64: string;
+  fileName?: string;
+  mimeType?: string;
+  fotoBase64?: string;
+  remove?: boolean;
 }): Promise<UploadStaffAvatarResponse> {
   const response = await fetch(getGasApiUrl(), {
     method: 'POST',
@@ -656,9 +694,10 @@ export async function uploadStaffAvatarToGas(params: {
       staffId: params.staffId,
       staffName: params.staffName,
       folderId: STAFF_PROFILE_DRIVE_FOLDER_ID,
-      fileName: params.fileName,
-      mimeType: params.mimeType,
-      fotoBase64: params.fotoBase64,
+      fileName: params.fileName || '',
+      mimeType: params.mimeType || '',
+      fotoBase64: params.fotoBase64 || '',
+      remove: Boolean(params.remove),
     }),
   });
 
@@ -686,9 +725,10 @@ export async function uploadStaffAvatarToGas(params: {
   const supported =
     json.avatarSupported === true ||
     json.action === 'staffAvatarUploaded' ||
+    json.action === 'staffAvatarRemoved' ||
     Boolean(json.fotoUrl);
 
-  if (!supported || !json.fotoUrl) {
+  if (!supported || (!params.remove && !json.fotoUrl)) {
     return {
       supported: false,
       fotoUrl: '',
@@ -699,10 +739,12 @@ export async function uploadStaffAvatarToGas(params: {
 
   return {
     supported: true,
-    fotoUrl: json.fotoUrl,
+    fotoUrl: json.fotoUrl || '',
     message:
       json.message ||
-      'Foto profil berhasil diunggah ke Google Drive dan dicatat di tab Data Karyawan Spreadsheet.',
+      (params.remove
+        ? 'Foto profil pegawai berhasil dihapus dan disinkronkan.'
+        : 'Foto profil berhasil diunggah ke Google Drive dan dicatat di tab Data Karyawan Spreadsheet.'),
   };
 }
 

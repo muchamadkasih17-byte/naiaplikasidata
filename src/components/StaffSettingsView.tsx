@@ -236,6 +236,9 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
   const [rolePj, setRolePj] = useState(true);
   const [roleAsst, setRoleAsst] = useState(true);
   const [roleMasterAdmin, setRoleMasterAdmin] = useState(false);
+  const [formAvatarPreview, setFormAvatarPreview] = useState<string | null>(null);
+  const [isUploadingFormAvatar, setIsUploadingFormAvatar] = useState(false);
+  const [uploadingRowStaffId, setUploadingRowStaffId] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [roleFilter, setRoleFilter] = useState<
     'ALL' | 'konselor' | 'pj' | 'asst' | 'masterAdmin'
@@ -347,6 +350,8 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
     setRolePj(true);
     setRoleAsst(true);
     setRoleMasterAdmin(false);
+    setFormAvatarPreview(null);
+    setIsUploadingFormAvatar(false);
     setFormError(null);
   };
 
@@ -394,6 +399,7 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
               ...s,
               name: trimmed,
               password: cleanPassword,
+              fotoProfil: formAvatarPreview || undefined,
               roles: {
                 konselor: roleKonselor,
                 pj: rolePj,
@@ -413,12 +419,15 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
         setFormError(`Karyawan dengan nama "${trimmed}" sudah terdaftar.`);
         return;
       }
+      const newStaffId = `stf-${Date.now()}`;
+      const pendingAvatar = formAvatarPreview;
       const next: StaffMember[] = [
         ...staffMembers,
         {
-          id: `stf-${Date.now()}`,
+          id: newStaffId,
           name: trimmed,
           password: cleanPassword,
+          fotoProfil: pendingAvatar || undefined,
           roles: {
             konselor: roleKonselor,
             pj: rolePj,
@@ -428,6 +437,9 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
         },
       ];
       onSaveStaff(next);
+      if (pendingAvatar) {
+        void onUpdateStaffAvatar?.(newStaffId, pendingAvatar);
+      }
       onNotify(`Karyawan "${trimmed}" berhasil ditambahkan (password awal: ${cleanPassword}).`);
     }
     resetForm();
@@ -445,6 +457,7 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
     setRolePj(staff.roles.pj);
     setRoleAsst(staff.roles.asst);
     setRoleMasterAdmin(staff.roles.masterAdmin);
+    setFormAvatarPreview(staffAvatars[staff.id] || staff.fotoProfil || null);
     setFormError(null);
   };
 
@@ -596,6 +609,68 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
     }
   };
 
+  const handleFormStaffAvatarChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!isMasterAdminVerified) {
+      onNotify('Verifikasi Master Admin terlebih dahulu untuk mengatur foto staff.');
+      return;
+    }
+    setFormError(null);
+    setIsUploadingFormAvatar(true);
+    try {
+      const compressedAvatar = await compressProfileAvatarOnCanvas(file);
+      setFormAvatarPreview(compressedAvatar);
+      if (editId) {
+        await onUpdateStaffAvatar?.(editId, compressedAvatar);
+      }
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Gagal memproses foto staff.');
+    } finally {
+      setIsUploadingFormAvatar(false);
+    }
+  };
+
+  const handleRemoveFormStaffAvatar = async () => {
+    if (!isMasterAdminVerified) return;
+    setFormError(null);
+    setIsUploadingFormAvatar(true);
+    try {
+      setFormAvatarPreview(null);
+      if (editId) {
+        await onUpdateStaffAvatar?.(editId, null);
+      }
+    } finally {
+      setIsUploadingFormAvatar(false);
+    }
+  };
+
+  const handleQuickRowAvatarChange = async (
+    staff: StaffMember,
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!isMasterAdminVerified) {
+      onNotify('Verifikasi Master Admin dulu untuk mengubah foto staff lain.');
+      return;
+    }
+    setUploadingRowStaffId(staff.id);
+    try {
+      const compressedAvatar = await compressProfileAvatarOnCanvas(file);
+      await onUpdateStaffAvatar?.(staff.id, compressedAvatar);
+      if (editId === staff.id) {
+        setFormAvatarPreview(compressedAvatar);
+      }
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Gagal memproses foto staff.');
+    } finally {
+      setUploadingRowStaffId(null);
+    }
+  };
+
   const activeStaffAvatar = activeStaff
     ? staffAvatars[activeStaff.id] || activeStaff.fotoProfil
     : undefined;
@@ -653,7 +728,7 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
               <div>
                 <h3 className="text-sm font-bold text-slate-900">Foto Profil Saya</h3>
                 <p className="text-xs text-slate-500">
-                  Setiap pegawai dapat mengisi atau mengganti foto profilnya sendiri untuk akun yang sedang aktif.
+                  Foto profil yang diunggah atau diubah di sini otomatis disinkronkan dan tampil juga untuk staf lainnya.
                 </p>
               </div>
             </div>
@@ -675,8 +750,8 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
                 <p className="text-sm font-bold text-slate-900">{activeStaff.name}</p>
                 <p className="text-[11px] text-slate-500">
                   {activeStaffAvatar
-                    ? 'Foto profil aktif di bilah atas aplikasi, halaman masuk, & tabel karyawan.'
-                    : 'Belum ada foto profil. Unggah foto JPG, PNG, atau WebP (disimpan ke Google Drive & Spreadsheet).'}
+                    ? 'Foto profil aktif di bilah atas aplikasi, halaman masuk, & daftar staf untuk semua pengguna.'
+                    : 'Belum ada foto profil. Unggah foto JPG, PNG, atau WebP (otomatis sinkron ke Google Drive & staf lainnya).'}
                 </p>
                 <div className="flex flex-wrap items-center gap-3 text-[11px]">
                   {activeStaff.fotoProfil && activeStaff.fotoProfil.startsWith('http') && (
@@ -1050,6 +1125,56 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
             </div>
 
             <div>
+              <span className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Foto Profil Staff{' '}
+                <span className="text-slate-400 font-normal">(tampil di semua akun staf)</span>
+              </span>
+              <div className="flex items-center gap-3 p-2.5 rounded-xl border border-slate-200 bg-slate-50">
+                <StaffAvatar
+                  foto={formAvatarPreview}
+                  name={name || 'Staff'}
+                  sizeClass="w-11 h-11"
+                  textClass="text-xs"
+                  className="border border-white shadow-sm"
+                />
+                <div className="flex flex-wrap items-center gap-1.5 min-w-0 flex-1">
+                  <label
+                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-white bg-nawasena-600 hover:bg-nawasena-700 rounded-lg transition cursor-pointer ${
+                      isUploadingFormAvatar ? 'opacity-60 pointer-events-none' : ''
+                    }`}
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                    <span>
+                      {isUploadingFormAvatar
+                        ? 'Memproses...'
+                        : formAvatarPreview
+                          ? 'Ganti Foto'
+                          : 'Upload Foto'}
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={handleFormStaffAvatarChange}
+                      disabled={isUploadingFormAvatar}
+                      className="hidden"
+                    />
+                  </label>
+                  {formAvatarPreview && (
+                    <button
+                      type="button"
+                      disabled={isUploadingFormAvatar}
+                      onClick={() => void handleRemoveFormStaffAvatar()}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg transition disabled:opacity-50"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>Hapus</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div>
               <label
                 htmlFor="staff-password"
                 className="block text-xs font-semibold text-slate-700 mb-1"
@@ -1243,28 +1368,33 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
                           {idx + 1}
                         </td>
                         <td className="py-2.5 px-4 font-semibold text-slate-900">
-                          <div className="flex items-center gap-2.5">
-                            <StaffAvatar
-                              foto={staffAvatars[s.id] || s.fotoProfil}
-                              name={s.name}
-                              sizeClass="w-7 h-7"
-                              textClass="text-[10px]"
-                            />
-                            <div className="flex items-center gap-1.5">
-                              <span>{s.name}</span>
-                              {s.fotoProfil && s.fotoProfil.startsWith('http') && (
-                                <a
-                                  href={s.fotoProfil}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  title="Buka foto profil di Google Drive"
-                                  className="text-nawasena-600 hover:text-nawasena-800"
-                                >
-                                  <ExternalLink className="w-3 h-3" />
-                                </a>
-                              )}
-                            </div>
-                          </div>
+                          {(() => {
+                            const rowAvatar = staffAvatars[s.id] || s.fotoProfil;
+                            return (
+                              <div className="flex items-center gap-2.5">
+                                <StaffAvatar
+                                  foto={rowAvatar}
+                                  name={s.name}
+                                  sizeClass="w-7 h-7"
+                                  textClass="text-[10px]"
+                                />
+                                <div className="flex items-center gap-1.5">
+                                  <span>{s.name}</span>
+                                  {rowAvatar && rowAvatar.startsWith('http') && (
+                                    <a
+                                      href={rowAvatar}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      title="Buka foto profil di Google Drive"
+                                      className="text-nawasena-600 hover:text-nawasena-800"
+                                    >
+                                      <ExternalLink className="w-3 h-3" />
+                                    </a>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })()}
                         </td>
                         <td className="py-2.5 px-3 text-[11px]">
                           {isDefaultPw ? (
@@ -1319,6 +1449,21 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
                         {isMasterAdminVerified && (
                           <td className="py-2.5 px-4 text-right">
                             <div className="inline-flex items-center gap-1">
+                              <label
+                                title="Upload / Ganti Foto Staff"
+                                className={`p-1.5 text-slate-500 hover:text-nawasena-700 hover:bg-nawasena-50 rounded-lg transition cursor-pointer ${
+                                  uploadingRowStaffId === s.id ? 'opacity-50 pointer-events-none' : ''
+                                }`}
+                              >
+                                <Camera className="w-3.5 h-3.5" />
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  onChange={(e) => void handleQuickRowAvatarChange(s, e)}
+                                  disabled={uploadingRowStaffId === s.id}
+                                  className="hidden"
+                                />
+                              </label>
                               <button
                                 type="button"
                                 onClick={() => handleResetStaffPassword(s)}

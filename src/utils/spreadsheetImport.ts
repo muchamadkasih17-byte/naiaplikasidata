@@ -102,6 +102,10 @@ const HEADER_ALIASES: Record<string, string> = {
   'NAMA': 'NAMA LENGKAP',
   'NAMA KLIEN': 'NAMA LENGKAP',
   'NAMA PASIEN': 'NAMA LENGKAP',
+  'NAMA SESUAI KTP': 'NAMA LENGKAP',
+  'NAMA RESMI': 'NAMA LENGKAP',
+  'NAMA AWAL': 'NAMA SEMENTARA',
+  'NAMA GRUP': 'NAMA SEMENTARA',
   'NO KTP': 'NIK',
   'KTP': 'NIK',
   'IBU': 'NAMA IBU',
@@ -517,7 +521,8 @@ export function buildImportedClients(
 
     const rmKey = String(record['NO REKAM MEDIS'] || '').trim().toUpperCase();
     const namaKey = String(record['NAMA LENGKAP'] || '').trim().toUpperCase();
-    const hasNameOrRm = Boolean(rmKey || namaKey);
+    const namaSementaraKey = String(record['NAMA SEMENTARA'] || '').trim().toUpperCase();
+    const hasNameOrRm = Boolean(rmKey || namaKey || namaSementaraKey);
 
     // Abaikan baris template/sampah yang tidak punya nama maupun rekam medis
     if (!hasNameOrRm && !record['NIK'] && !record['TANGGAL KEDATANGAN']) {

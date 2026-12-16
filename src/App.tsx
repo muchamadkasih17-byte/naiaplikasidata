@@ -23,28 +23,34 @@ import {
 } from 'lucide-react';
 import { ClientRecord } from './types/client';
 import {
-  fetchClients,
+  fetchClientsWithNotifications,
   fetchStaffFromGas,
   saveStaffToGas,
   uploadBrandLogoToGas,
   uploadStaffAvatarToGas,
 } from './services/api';
 import {
+  addDischargeFeedbackNotification,
   addEarlyDischargeNotification,
   addStaffAssignmentNotification,
   canStaffEditClient,
+  dismissDischargeFeedbackNotification,
   dismissEarlyDischargeNotification,
   dismissStaffAssignmentNotification,
   exportClientsToCsv,
   formatCellValue,
+  getDischargeFeedbackAlertsForMasterAdmin,
   getEarlyDischargeAlertsForMasterAdmin,
   getPendingStaffClientTasks,
   getStoredBrandLogo,
   getStoredStaffAvatars,
   isClientFilledByAccount,
   recordLocalClientOwnership,
+  removeDischargeNotificationsForClient,
+  replaceStoredStaffAvatars,
   saveStoredBrandLogo,
   saveStoredStaffAvatar,
+  syncDischargeSnapshotAndDetectNew,
 } from './utils/helpers';
 import { AppLoginScreen } from './components/AppLoginScreen';
 import { BrandLogoImage } from './components/BrandLogoImage';
@@ -177,11 +183,17 @@ export default function App() {
   const lastRootBackRef = useRef<number>(0);
   const hasPushedSentinelRef = useRef<boolean>(false);
   const lastNotifiedLoginRef = useRef<string>('');
+  const prevKnownAlertKeysRef = useRef<Set<string> | null>(null);
+  const lastClientFetchAtRef = useRef<number>(0);
+  const [loadedForStaffId, setLoadedForStaffId] = useState<string>('');
 
   const loggedInStaff = useMemo(
     () => staffMembers.find((s) => s.id === loggedInStaffId) || null,
     [staffMembers, loggedInStaffId]
   );
+
+  const loggedInStaffIdRef = useRef<string>(loggedInStaffId);
+  loggedInStaffIdRef.current = loggedInStaffId;
 
   const isSuperAdmin = Boolean(loggedInStaff?.roles.masterAdmin);
 
@@ -194,6 +206,24 @@ export default function App() {
     () => getEarlyDischargeAlertsForMasterAdmin(loggedInStaff, clients),
     [loggedInStaff, clients, notifTick]
   );
+
+  const earlyDischargeKeySet = useMemo(
+    () => new Set(earlyDischargeAlerts.map((a) => a.clientKey)),
+    [earlyDischargeAlerts]
+  );
+
+  const dischargeFeedbackAlerts = useMemo(
+    () =>
+      getDischargeFeedbackAlertsForMasterAdmin(
+        loggedInStaff,
+        clients,
+        earlyDischargeKeySet
+      ),
+    [loggedInStaff, clients, earlyDischargeKeySet, notifTick]
+  );
+
+  const totalNotificationCount =
+    pendingTasks.length + earlyDischargeAlerts.length + dischargeFeedbackAlerts.length;
 
   const canEditClient = useCallback(
     (client: ClientRecord) => canStaffEditClient(client, loggedInStaff),
@@ -223,6 +253,8 @@ export default function App() {
   deletingCountRef.current = deletingClients.length;
   const isSuperAdminRef = useRef<boolean>(isSuperAdmin);
   isSuperAdminRef.current = isSuperAdmin;
+  const staffMembersRef = useRef<StaffMember[]>(staffMembers);
+  staffMembersRef.current = staffMembers;
 
   const clearAuthSession = useCallback((expired = false) => {
     try {
@@ -233,6 +265,8 @@ export default function App() {
     viewHistoryRef.current = [];
     hasPushedSentinelRef.current = false;
     lastNotifiedLoginRef.current = '';
+    prevKnownAlertKeysRef.current = null;
+    setLoadedForStaffId('');
     setLoggedInStaffId('');
     setSessionExpiredNotice(expired);
     setSelectedClient(null);
@@ -259,6 +293,8 @@ export default function App() {
       }
       viewHistoryRef.current = [];
       lastNotifiedLoginRef.current = '';
+      prevKnownAlertKeysRef.current = null;
+      setLoadedForStaffId('');
       setActiveView('kedatangan');
       setLastStaffId(staff.id);
       setSessionExpiredNotice(false);
@@ -268,74 +304,89 @@ export default function App() {
     [pushBackHistory]
   );
 
-  const loadClients = useCallback(async () => {
-    setIsLoading(true);
-    setError(null);
+  const loadClients = useCallback(async (silent = false) => {
+    const activeStaffAtStart = loggedInStaffIdRef.current;
+    if (!silent) {
+      setIsLoading(true);
+      setError(null);
+    }
     try {
-      const data = await fetchClients();
+      const { clients: data, dischargeNotifications } =
+        await fetchClientsWithNotifications();
+      lastClientFetchAtRef.current = Date.now();
+      syncDischargeSnapshotAndDetectNew(data, dischargeNotifications);
       setClients(data);
+      setNotifTick((v) => v + 1);
+      if (activeStaffAtStart) {
+        setLoadedForStaffId(activeStaffAtStart);
+      }
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Tidak dapat terhubung ke server Google Apps Script.'
-      );
+      if (!silent) {
+        setError(
+          err instanceof Error
+            ? err.message
+            : 'Tidak dapat terhubung ke server Google Apps Script.'
+        );
+      }
     } finally {
-      setIsLoading(false);
+      if (!silent) {
+        setIsLoading(false);
+      }
     }
   }, []);
 
-  const syncStaffWithServer = useCallback(
-    async (pushIfEmpty = false) => {
-      setIsSyncingStaff(true);
-      try {
-        const res = await fetchStaffFromGas();
-        if (!res.supported) {
-          setStaffSyncStatus(
-            'Tersimpan lokal (perbarui Code.gs untuk sinkron tab Data Karyawan)'
-          );
-          return;
-        }
-        if (res.staff.length > 0) {
-          const normalized = normalizeStaffMembers(res.staff);
-          setStaffMembers(normalized);
-          try {
-            localStorage.setItem(STAFF_STORAGE_KEY, JSON.stringify(normalized));
-          } catch {
-            // Abaikan
-          }
-            setStaffAvatars((prev) => {
-              let changed = false;
-              const next = { ...prev };
-              normalized.forEach((s) => {
-                if (s.fotoProfil && next[s.id] !== s.fotoProfil) {
-                  next[s.id] = s.fotoProfil;
-                  changed = true;
-                }
-              });
-              return changed ? next : prev;
-            });
-            if (res.brandLogoUrl) {
-              saveStoredBrandLogo(res.brandLogoUrl);
-              setBrandLogo(res.brandLogoUrl);
-            }
-            setStaffSyncStatus('Tersinkron ke tab Data Karyawan Spreadsheet');
-        } else if (pushIfEmpty) {
-          const saved = await saveStaffToGas(staffMembers);
-          setStaffSyncStatus(
-            saved.synced
-              ? 'Tersinkron ke tab Data Karyawan Spreadsheet'
-              : saved.message
-          );
-        }
-      } catch {
-        setStaffSyncStatus('Gagal menyinkronkan Data Karyawan ke server');
-      } finally {
-        setIsSyncingStaff(false);
+  const syncStaffWithServer = useCallback(async (pushIfEmpty = false) => {
+    setIsSyncingStaff(true);
+    try {
+      const res = await fetchStaffFromGas();
+      if (!res.supported) {
+        setStaffSyncStatus(
+          'Tersimpan lokal (perbarui Code.gs untuk sinkron tab Data Karyawan)'
+        );
+        return;
       }
-    },
-    [staffMembers]
-  );
+      if (res.staff.length > 0) {
+        const normalized = normalizeStaffMembers(res.staff);
+        setStaffMembers(normalized);
+        try {
+          localStorage.setItem(STAFF_STORAGE_KEY, JSON.stringify(normalized));
+        } catch {
+          // Abaikan
+        }
+
+        const syncedAvatars: Record<string, string> = {};
+        normalized.forEach((s) => {
+          if (s.fotoProfil) {
+            syncedAvatars[s.id] = s.fotoProfil;
+          }
+        });
+        replaceStoredStaffAvatars(syncedAvatars);
+        setStaffAvatars(syncedAvatars);
+
+        if (typeof res.brandLogoUrl === 'string') {
+          if (res.brandLogoUrl) {
+            saveStoredBrandLogo(res.brandLogoUrl);
+            setBrandLogo(res.brandLogoUrl);
+          } else {
+            saveStoredBrandLogo(null);
+            setBrandLogo(null);
+          }
+        }
+        setStaffSyncStatus('Tersinkron ke tab Data Karyawan Spreadsheet');
+      } else if (pushIfEmpty) {
+        const saved = await saveStaffToGas(staffMembersRef.current);
+        setStaffSyncStatus(
+          saved.synced
+            ? 'Tersinkron ke tab Data Karyawan Spreadsheet'
+            : saved.message
+        );
+      }
+    } catch {
+      setStaffSyncStatus('Gagal menyinkronkan Data Karyawan ke server');
+    } finally {
+      setIsSyncingStaff(false);
+    }
+  }, []);
 
   const pushStaffNowToServer = useCallback(async () => {
     setIsSyncingStaff(true);
@@ -369,30 +420,134 @@ export default function App() {
   useEffect(() => {
     if (loggedInStaff) {
       void loadClients();
+      void syncStaffWithServer(false);
     }
-  }, [loggedInStaff?.id, loadClients]);
+  }, [loggedInStaff?.id, loadClients, syncStaffWithServer]);
 
-  // Tampilkan notifikasi toast sekali setelah login jika ada tugas konselor atau kepulangan < 23 hari
+  // Sinkronkan data berkala & saat tab kembali aktif agar notifikasi kepulangan dari konselor & foto staf segera muncul
+  useEffect(() => {
+    if (!loggedInStaffId) return;
+
+    const triggerSilentSync = () => {
+      if (isFormModalOpenRef.current) return;
+      if (document.visibilityState === 'hidden') return;
+      if (Date.now() - lastClientFetchAtRef.current < 15000) return;
+      void loadClients(true);
+      void syncStaffWithServer(false);
+    };
+
+    const intervalId = window.setInterval(() => {
+      if (isFormModalOpenRef.current) return;
+      if (document.visibilityState === 'hidden') return;
+      void loadClients(true);
+      void syncStaffWithServer(false);
+    }, 30000);
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        triggerSilentSync();
+      }
+    };
+
+    window.addEventListener('focus', triggerSilentSync);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', triggerSilentSync);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [loggedInStaffId, loadClients]);
+
+  // Tampilkan notifikasi toast saat login dan secara real-time saat ada kepulangan klien / tugas baru
   useEffect(() => {
     if (!loggedInStaff || isLoading) return;
-    if (lastNotifiedLoginRef.current === loggedInStaff.id) return;
-    lastNotifiedLoginRef.current = loggedInStaff.id;
-    if (earlyDischargeAlerts.length > 0) {
-      setToastVariant('warning');
-      setToastMessage(
-        `Perhatian Master Admin: Terdapat ${earlyDischargeAlerts.length} klien pulang kurang dari 23 hari (${earlyDischargeAlerts[0].clientName}: ${earlyDischargeAlerts[0].status23Hari}).`
-      );
+    if (loadedForStaffId !== loggedInStaff.id) return;
+
+    const currentAlertKeys = new Set<string>([
+      ...earlyDischargeAlerts.map((a) => `early:${a.clientKey}`),
+      ...dischargeFeedbackAlerts.map((a) => `fb:${a.clientKey}`),
+      ...pendingTasks.map((t) => `task:${t.notificationId}`),
+    ]);
+
+    if (lastNotifiedLoginRef.current !== loggedInStaff.id) {
+      lastNotifiedLoginRef.current = loggedInStaff.id;
+      prevKnownAlertKeysRef.current = currentAlertKeys;
+
+      const totalDischargeAlerts =
+        earlyDischargeAlerts.length + dischargeFeedbackAlerts.length;
+      if (totalDischargeAlerts > 0) {
+        const firstEarly = earlyDischargeAlerts[0];
+        const firstFb = dischargeFeedbackAlerts[0];
+        setToastVariant(firstEarly ? 'warning' : 'success');
+        if (firstEarly && firstFb) {
+          setToastMessage(
+            `Notifikasi Master Admin: ${earlyDischargeAlerts.length} klien pulang < 23 hari (${firstEarly.clientName}) & ${dischargeFeedbackAlerts.length} klien baru dipulangkan (${firstFb.clientName} oleh ${firstFb.dischargedByName}).`
+          );
+        } else if (firstEarly) {
+          setToastMessage(
+            `Perhatian Master Admin: Terdapat ${earlyDischargeAlerts.length} klien pulang kurang dari 23 hari (${firstEarly.clientName}: ${firstEarly.status23Hari} · oleh ${firstEarly.dischargedByName}).`
+          );
+        } else if (firstFb) {
+          setToastMessage(
+            `Umpan Balik Kepulangan: ${dischargeFeedbackAlerts.length} klien dipulangkan konselor (${firstFb.clientName} oleh ${firstFb.dischargedByName}${
+              dischargeFeedbackAlerts.length > 1
+                ? ` & ${dischargeFeedbackAlerts.length - 1} lainnya`
+                : ''
+            }).`
+          );
+        }
+        return;
+      }
+
+      if (pendingTasks.length > 0) {
+        setToastVariant('warning');
+        setToastMessage(
+          `Anda memiliki ${pendingTasks.length} klien baru yang perlu dilengkapi datanya (${pendingTasks[0].clientName}${
+            pendingTasks.length > 1 ? ` & ${pendingTasks.length - 1} lainnya` : ''
+          }).`
+        );
+      }
       return;
     }
-    if (pendingTasks.length > 0) {
+
+    const prevKeys = prevKnownAlertKeysRef.current;
+    prevKnownAlertKeysRef.current = currentAlertKeys;
+    if (!prevKeys) return;
+
+    const newlyAddedEarly = earlyDischargeAlerts.find(
+      (a) => !prevKeys.has(`early:${a.clientKey}`)
+    );
+    const newlyAddedFb = dischargeFeedbackAlerts.find(
+      (a) => !prevKeys.has(`fb:${a.clientKey}`)
+    );
+    const newlyAddedTask = pendingTasks.find(
+      (t) => !prevKeys.has(`task:${t.notificationId}`)
+    );
+
+    if (newlyAddedEarly) {
       setToastVariant('warning');
       setToastMessage(
-        `Anda memiliki ${pendingTasks.length} klien baru yang perlu dilengkapi datanya (${pendingTasks[0].clientName}${
-          pendingTasks.length > 1 ? ` & ${pendingTasks.length - 1} lainnya` : ''
-        }).`
+        `Klien Pulang < 23 Hari: "${newlyAddedEarly.clientName}" (${newlyAddedEarly.status23Hari}) dipulangkan oleh ${newlyAddedEarly.dischargedByName}.`
+      );
+    } else if (newlyAddedFb) {
+      setToastVariant('success');
+      setToastMessage(
+        `Umpan Balik Kepulangan: Klien "${newlyAddedFb.clientName}" baru saja dipulangkan oleh ${newlyAddedFb.dischargedByName}.`
+      );
+    } else if (newlyAddedTask) {
+      setToastVariant('warning');
+      setToastMessage(
+        `Tugas Klien Baru: "${newlyAddedTask.clientName}" ditugaskan kepada Anda oleh ${newlyAddedTask.assignedBy}.`
       );
     }
-  }, [loggedInStaff, isLoading, pendingTasks, earlyDischargeAlerts]);
+  }, [
+    loggedInStaff,
+    isLoading,
+    loadedForStaffId,
+    pendingTasks,
+    earlyDischargeAlerts,
+    dischargeFeedbackAlerts,
+  ]);
 
   // Pastikan Staf biasa tidak bisa membuka tab khusus Super Admin
   useEffect(() => {
@@ -602,6 +757,7 @@ export default function App() {
 
   const handleSaveStaff = (next: StaffMember[]) => {
     const normalized = normalizeStaffMembers(next);
+    staffMembersRef.current = normalized;
     setStaffMembers(normalized);
     try {
       localStorage.setItem(STAFF_STORAGE_KEY, JSON.stringify(normalized));
@@ -713,7 +869,12 @@ export default function App() {
     await loadClients();
   };
 
-  const handleFormSuccess = async (savedName: string, isEdit = false, photoWarning?: string) => {
+  const handleFormSuccess = async (
+    savedName: string,
+    isEdit = false,
+    photoWarning?: string,
+    customSuccessMessage?: string
+  ) => {
     setIsFormModalOpen(false);
     setEditingClient(null);
     setFormInitialTab(undefined);
@@ -723,9 +884,10 @@ export default function App() {
     } else {
       setToastVariant('success');
       setToastMessage(
-        isEdit
-          ? `Perubahan data klien "${savedName}" berhasil disimpan ke Google Spreadsheet.`
-          : `Data klien "${savedName}" berhasil disimpan ke Google Spreadsheet.`
+        customSuccessMessage ||
+          (isEdit
+            ? `Perubahan data klien "${savedName}" berhasil disimpan ke Google Spreadsheet.`
+            : `Data klien "${savedName}" berhasil disimpan ke Google Spreadsheet.`)
       );
     }
     await loadClients();
@@ -785,7 +947,8 @@ export default function App() {
   };
 
   const handleUpdateStaffAvatar = async (staffId: string, nextAvatar: string | null) => {
-    const targetStaff = staffMembers.find((s) => s.id === staffId);
+    const currentList = staffMembersRef.current;
+    const targetStaff = currentList.find((s) => s.id === staffId);
     const staffName = targetStaff?.name || 'Pegawai';
 
     if (!nextAvatar) {
@@ -795,12 +958,21 @@ export default function App() {
       } catch {
         // Abaikan error hapus cache lokal
       }
-      const nextStaffList = staffMembers.map((s) =>
+      const nextStaffList = currentList.map((s) =>
         s.id === staffId ? { ...s, fotoProfil: undefined } : s
       );
       handleSaveStaff(nextStaffList);
+      try {
+        await uploadStaffAvatarToGas({
+          staffId,
+          staffName,
+          remove: true,
+        });
+      } catch {
+        // Penghapusan tetap disinkronkan via saveStaffToGas di handleSaveStaff
+      }
       setToastVariant('success');
-      setToastMessage('Foto profil pegawai berhasil dihapus.');
+      setToastMessage(`Foto profil "${staffName}" berhasil dihapus untuk semua akun staf.`);
       return;
     }
 
@@ -814,6 +986,28 @@ export default function App() {
       );
       return;
     }
+
+    // Perbarui state lokal & daftar staff dulu agar langsung terlihat & tersinkron
+    const applyAvatarToStaffList = (photoValue: string, alsoSaveSheet: boolean) => {
+      setStaffMembers((prev) => {
+        const nextList = normalizeStaffMembers(
+          prev.map((s) => (s.id === staffId ? { ...s, fotoProfil: photoValue } : s))
+        );
+        try {
+          localStorage.setItem(STAFF_STORAGE_KEY, JSON.stringify(nextList));
+        } catch {
+          // Abaikan
+        }
+        if (alsoSaveSheet) {
+          void saveStaffToGas(nextList).catch(() => {
+            // Abaikan error latar belakang
+          });
+        }
+        return nextList;
+      });
+    };
+
+    applyAvatarToStaffList(nextAvatar, false);
 
     try {
       const safeName =
@@ -830,16 +1024,7 @@ export default function App() {
       });
 
       if (uploadRes.supported && uploadRes.fotoUrl) {
-        const nextStaffList = staffMembers.map((s) =>
-          s.id === staffId ? { ...s, fotoProfil: uploadRes.fotoUrl } : s
-        );
-        const normalized = normalizeStaffMembers(nextStaffList);
-        setStaffMembers(normalized);
-        try {
-          localStorage.setItem(STAFF_STORAGE_KEY, JSON.stringify(normalized));
-        } catch {
-          // Abaikan
-        }
+        applyAvatarToStaffList(uploadRes.fotoUrl, true);
         try {
           const syncedAvatars = saveStoredStaffAvatar(staffId, uploadRes.fotoUrl);
           setStaffAvatars(syncedAvatars);
@@ -847,17 +1032,22 @@ export default function App() {
           // Abaikan
         }
         setToastVariant('success');
-        setToastMessage(uploadRes.message);
+        setToastMessage(`${uploadRes.message} Foto langsung tampil untuk staf lainnya.`);
       } else {
-        setToastVariant('warning');
-        setToastMessage(uploadRes.message);
+        // Tetap simpan avatar terkompresi ke tab Data Karyawan agar staf lain tetap melihatnya
+        applyAvatarToStaffList(nextAvatar, true);
+        setToastVariant('success');
+        setToastMessage(
+          `Foto profil "${staffName}" tersimpan & disinkronkan ke tab Data Karyawan untuk staf lainnya.`
+        );
       }
     } catch (err) {
+      applyAvatarToStaffList(nextAvatar, true);
       setToastVariant('warning');
       setToastMessage(
         err instanceof Error
-          ? `Foto tampil di perangkat ini, namun gagal unggah ke Drive: ${err.message}`
-          : 'Foto tampil di perangkat ini, namun gagal sinkron ke Google Drive.'
+          ? `Foto tersimpan, namun unggah ke Drive gagal (${err.message}).`
+          : 'Foto tersimpan, namun gagal unggah ke Drive.'
       );
     }
   };
@@ -958,7 +1148,7 @@ export default function App() {
 
             {/* Action Buttons */}
             <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
-              {pendingTasks.length + earlyDischargeAlerts.length > 0 && (
+              {totalNotificationCount > 0 && (
                 <button
                   type="button"
                   onClick={() => {
@@ -967,7 +1157,9 @@ export default function App() {
                       const targetId =
                         earlyDischargeAlerts.length > 0
                           ? 'early-discharge-alerts-banner'
-                          : 'pending-staff-tasks-banner';
+                          : dischargeFeedbackAlerts.length > 0
+                            ? 'discharge-feedback-alerts-banner'
+                            : 'pending-staff-tasks-banner';
                       document
                         .getElementById(targetId)
                         ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -977,9 +1169,7 @@ export default function App() {
                   className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-amber-800 bg-amber-50 border border-amber-300 rounded-xl hover:bg-amber-100 transition shadow-xs whitespace-nowrap shrink-0"
                 >
                   <Bell className="w-4 h-4 text-amber-600" />
-                  <span>
-                    {pendingTasks.length + earlyDischargeAlerts.length} Notifikasi
-                  </span>
+                  <span>{totalNotificationCount} Notifikasi</span>
                 </button>
               )}
 
@@ -1023,7 +1213,10 @@ export default function App() {
 
               <button
                 type="button"
-                onClick={() => void loadClients()}
+                onClick={() => {
+                  void loadClients();
+                  void syncStaffWithServer(false);
+                }}
                 disabled={isLoading}
                 className="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 text-sm font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl hover:bg-emerald-100 transition shadow-sm disabled:opacity-50 whitespace-nowrap shrink-0"
               >
@@ -1092,7 +1285,10 @@ export default function App() {
             </span>
             <button
               type="button"
-              onClick={() => void loadClients()}
+              onClick={() => {
+                void loadClients();
+                void syncStaffWithServer(false);
+              }}
               className="text-emerald-700 font-semibold hover:underline ml-2 whitespace-nowrap"
             >
               Muat Ulang Data
@@ -1145,7 +1341,7 @@ export default function App() {
                           {formatCellValue(alert.tanggalKepulangan, true) || alert.tanggalKepulangan}
                         </p>
                         <p className="text-[11px] text-slate-500 mt-0.5 truncate">
-                          Konselor: {alert.konselorName || '-'}
+                          Dipulangkan oleh: <strong>{alert.dischargedByName || '-'}</strong> · Konselor: {alert.konselorName || '-'}
                         </p>
                       </div>
 
@@ -1160,13 +1356,95 @@ export default function App() {
                         <button
                           type="button"
                           onClick={() => {
-                            dismissEarlyDischargeNotification(alert.client);
+                            dismissEarlyDischargeNotification(alert.client, loggedInStaff.id);
                             setNotifTick((v) => v + 1);
                           }}
                           title="Tutup notifikasi ini"
                           className="px-2.5 py-1.5 text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl transition whitespace-nowrap"
                         >
                           Tutup
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {dischargeFeedbackAlerts.length > 0 && (
+              <section
+                id="discharge-feedback-alerts-banner"
+                aria-label="Umpan balik kepulangan klien oleh konselor"
+                className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 sm:p-5 shadow-xs space-y-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+                      <CheckCircle2 className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h2 className="text-sm font-bold text-emerald-950">
+                        Umpan Balik Kepulangan Klien oleh Konselor ({dischargeFeedbackAlerts.length})
+                      </h2>
+                      <p className="text-xs text-emerald-800">
+                        Klien berikut telah berstatus <strong>DIPULANGKAN</strong> dan dikunci datanya oleh konselor.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {dischargeFeedbackAlerts.map((alert) => (
+                    <div
+                      key={alert.id}
+                      className="bg-white border border-emerald-200 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="text-sm font-bold text-slate-900 truncate">
+                            {alert.clientName}
+                          </p>
+                          <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 text-[10px] font-bold shrink-0">
+                            DIPULANGKAN
+                          </span>
+                          {alert.lamaPerawatan && (
+                            <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-mono text-[10px] font-semibold shrink-0">
+                              {alert.lamaPerawatan}
+                            </span>
+                          )}
+                          {alert.status23Hari && (
+                            <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-900 font-mono text-[10px] font-bold shrink-0">
+                              {alert.status23Hari}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-slate-600 font-mono tabular-nums mt-0.5 truncate">
+                          {alert.noRekamMedis || 'Tanpa No. RM'} · Pulang:{' '}
+                          {formatCellValue(alert.tanggalKepulangan, true) || alert.tanggalKepulangan || '-'}
+                        </p>
+                        <p className="text-[11px] text-slate-500 mt-0.5 truncate">
+                          Dipulangkan oleh: <strong>{alert.dischargedByName || '-'}</strong> · Konselor: {alert.konselorName || '-'}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenDetailClient(alert.client)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-nawasena-600 hover:bg-nawasena-700 rounded-xl transition whitespace-nowrap"
+                        >
+                          <span>Lihat Detail</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            dismissDischargeFeedbackNotification(loggedInStaff.id, alert.client);
+                            setNotifTick((v) => v + 1);
+                          }}
+                          title="Tandai sudah dibaca & tutup notifikasi ini"
+                          className="px-2.5 py-1.5 text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl transition whitespace-nowrap"
+                        >
+                          Tandai Dibaca
                         </button>
                       </div>
                     </div>
@@ -1369,16 +1647,37 @@ export default function App() {
           });
           setNotifTick((v) => v + 1);
         }}
-        onNotifyEarlyDischarge={(info) => {
-          addEarlyDischargeNotification({
+        onNotifyClientDischarged={(info) => {
+          addDischargeFeedbackNotification({
             clientName: info.clientName,
             noRekamMedis: info.noRekamMedis,
             tanggalKedatangan: info.tanggalKedatangan,
             tanggalKepulangan: info.tanggalKepulangan,
+            lamaPerawatan: info.lamaPerawatan,
             daysCount: info.actualDays,
-            konselorName: info.dischargedByName,
+            status23Hari: info.status23Hari,
+            konselorName: String(info.client['NAMA KONSELOR'] || info.dischargedByName),
+            dischargedById: info.dischargedById,
+            dischargedByName: info.dischargedByName,
             rowNumber: info.rowNumber,
           });
+          if (info.actualDays !== null && info.actualDays < 23) {
+            addEarlyDischargeNotification({
+              clientName: info.clientName,
+              noRekamMedis: info.noRekamMedis,
+              tanggalKedatangan: info.tanggalKedatangan,
+              tanggalKepulangan: info.tanggalKepulangan,
+              daysCount: info.actualDays,
+              konselorName: String(info.client['NAMA KONSELOR'] || info.dischargedByName),
+              dischargedById: info.dischargedById,
+              dischargedByName: info.dischargedByName,
+              rowNumber: info.rowNumber,
+            });
+          }
+          setNotifTick((v) => v + 1);
+        }}
+        onUndoClientDischarge={(client) => {
+          removeDischargeNotificationsForClient(client);
           setNotifTick((v) => v + 1);
         }}
         onClose={() => {
@@ -1387,8 +1686,8 @@ export default function App() {
           setFormInitialTab(undefined);
         }}
         onStepSynced={() => void loadClients()}
-        onSuccess={(name, isEdit, photoWarning) =>
-          void handleFormSuccess(name, isEdit, photoWarning)
+        onSuccess={(name, isEdit, photoWarning, customSuccessMessage) =>
+          void handleFormSuccess(name, isEdit, photoWarning, customSuccessMessage)
         }
       />
 

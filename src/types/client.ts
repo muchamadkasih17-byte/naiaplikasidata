@@ -177,6 +177,8 @@ export interface ClientPostPayload extends ClientRecord {
   skipResequence?: boolean;
   createdById?: string;
   createdByName?: string;
+  dischargedById?: string;
+  dischargedByName?: string;
 }
 
 export interface ColumnDefinition {
@@ -205,14 +207,14 @@ export const SECTION_METADATA: Array<{
     title: 'Konselor, Penjemputan & Kepulangan',
     shortTitle: 'Konselor',
     description:
-      'Info nama sementara dari Admin, konselor (dikunci sesuai pilihan Admin), asisten konselor, PJ penjemputan 1 & 2, koneksi PJ, status kepulangan, dan tgl seharusnya pulang.',
+      'Info nama sementara dari Admin, konselor (dikunci sesuai pilihan Admin), asisten konselor, PJ penjemputan 1 & 2, koneksi PJ, status kepulangan, upload foto kepulangan saat memulangkan klien, dan tgl seharusnya pulang.',
   },
   {
     id: 3,
     title: 'Identitas, Keluarga & Dokumen Klien',
     shortTitle: 'Identitas',
     description:
-      'Nama sesuai KTP, jenis perawatan, TAT, NIK, orang tua, tanggal lahir, kontak keluarga, serta upload foto KTP / SIM / Paspor dan Foto KK.',
+      'Nama sesuai KTP, jenis perawatan, TAT, NIK, orang tua, tanggal lahir, kontak keluarga, foto KTP / SIM / Paspor, Foto KK, serta upload Foto Kedatangan di akhir bagian identitas.',
   },
   {
     id: 4,
@@ -225,11 +227,11 @@ export const SECTION_METADATA: Array<{
     title: 'Riwayat Klien & Foto',
     shortTitle: 'Riwayat & Foto',
     description:
-      'Riwayat penggunaan zat, kesehatan, perawatan sebelumnya, serta foto dokumentasi klien.',
+      'Riwayat penggunaan zat, kesehatan, perawatan sebelumnya, upload Foto Konseling, serta tampilan riwayat lengkap 3 foto klien (Kedatangan, Konseling, dan Kepulangan).',
   },
 ];
 
-// Seluruh 61 kolom resmi sesuai tab Data Klien di Google Spreadsheet
+// Seluruh kolom resmi sesuai tab Data Klien di Google Spreadsheet
 export const ALL_55_COLUMNS: ColumnDefinition[] = [
   { key: 'NO', label: 'NO', section: 1 },
   { key: 'NO. 2', label: 'NO. 2', section: 1 },
@@ -243,7 +245,8 @@ export const ALL_55_COLUMNS: ColumnDefinition[] = [
   { key: 'NOMOR REKOM', label: 'NOMOR REKOM', section: 3 },
   { key: 'JENIS PERAWATAN', label: 'JENIS PERAWATAN', section: 3 },
 
-  { key: 'NAMA LENGKAP', label: 'NAMA LENGKAP', section: 3 },
+  { key: 'NAMA SEMENTARA', label: 'NAMA SEMENTARA', section: 1 },
+  { key: 'NAMA LENGKAP', label: 'NAMA SESUAI KTP', section: 3 },
   { key: 'NIK', label: 'NIK', section: 3 },
   { key: 'NAMA IBU', label: 'NAMA IBU', section: 3 },
   { key: 'NAMA AYAH', label: 'NAMA AYAH', section: 3 },
@@ -298,7 +301,6 @@ export const ALL_55_COLUMNS: ColumnDefinition[] = [
   { key: 'FOTO KEPULANGAN', label: 'FOTO KEPULANGAN', section: 5, isPhoto: true },
 
   // Kolom Tambahan (Appended)
-  { key: 'NAMA SEMENTARA', label: 'NAMA SEMENTARA', section: 1 },
   { key: 'PENJELASAN DARI GRUP', label: 'PENJELASAN DARI GRUP', section: 1 },
   { key: 'FOTO KTP / SIM / PASPOR', label: 'FOTO KTP / SIM / PASPOR', section: 3, isPhoto: true },
   { key: 'FOTO KK', label: 'FOTO KK', section: 3, isPhoto: true },

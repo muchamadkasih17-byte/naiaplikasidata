@@ -1376,13 +1376,37 @@ export function getStoredStaffAvatars(): Record<string, string> {
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
     const clean: Record<string, string> = {};
     for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
-      if (typeof value === 'string' && value.startsWith('data:image/')) {
+      if (
+        typeof value === 'string' &&
+        (value.startsWith('data:image/') ||
+          value.startsWith('https://') ||
+          value.startsWith('http://'))
+      ) {
         clean[key] = value;
       }
     }
     return clean;
   } catch {
     return {};
+  }
+}
+
+export function replaceStoredStaffAvatars(nextMap: Record<string, string>): void {
+  try {
+    const clean: Record<string, string> = {};
+    for (const [key, value] of Object.entries(nextMap)) {
+      if (
+        typeof value === 'string' &&
+        (value.startsWith('data:image/') ||
+          value.startsWith('https://') ||
+          value.startsWith('http://'))
+      ) {
+        clean[key] = value;
+      }
+    }
+    localStorage.setItem(STAFF_AVATARS_STORAGE_KEY, JSON.stringify(clean));
+  } catch {
+    // Abaikan jika localStorage penuh
   }
 }
 
@@ -1449,7 +1473,7 @@ export async function compressProfileAvatarOnCanvas(file: File): Promise<string>
   const cropSide = Math.min(srcW, srcH);
   const sx = Math.max(0, Math.round((srcW - cropSide) / 2));
   const sy = Math.max(0, Math.round((srcH - cropSide) / 2));
-  const targetSize = Math.min(256, cropSide);
+  const targetSize = Math.min(224, cropSide);
 
   const canvas = document.createElement('canvas');
   canvas.width = targetSize;
@@ -1463,14 +1487,14 @@ export async function compressProfileAvatarOnCanvas(file: File): Promise<string>
   ctx.fillRect(0, 0, targetSize, targetSize);
   ctx.drawImage(img, sx, sy, cropSide, cropSide, 0, 0, targetSize, targetSize);
 
-  const webpUrl = canvas.toDataURL('image/webp', 0.84);
-  if (webpUrl.startsWith('data:image/webp') && webpUrl.length <= 95_000) {
+  const webpUrl = canvas.toDataURL('image/webp', 0.8);
+  if (webpUrl.startsWith('data:image/webp') && webpUrl.length <= 42_000) {
     return webpUrl;
   }
 
-  let quality = 0.84;
+  let quality = 0.8;
   let jpegUrl = canvas.toDataURL('image/jpeg', quality);
-  while (jpegUrl.length > 95_000 && quality > 0.4) {
+  while (jpegUrl.length > 42_000 && quality > 0.3) {
     quality -= 0.1;
     jpegUrl = canvas.toDataURL('image/jpeg', quality);
   }
@@ -1691,9 +1715,13 @@ export function getPendingStaffClientTasks(
 
 const EARLY_DISCHARGE_NOTIF_KEY = 'nawasena_early_discharge_notif_v1';
 const EARLY_DISCHARGE_DISMISSED_KEY = 'nawasena_early_discharge_dismissed_v1';
+const DISCHARGE_FEEDBACK_NOTIF_KEY = 'nawasena_discharge_feedback_notif_v1';
+const DISCHARGE_FEEDBACK_DISMISSED_KEY = 'nawasena_discharge_feedback_dismissed_v1';
+const DISCHARGE_SNAPSHOT_KEY = 'nawasena_client_discharge_snapshot_v1';
 
 export interface EarlyDischargeAlert {
   id: string;
+  clientKey: string;
   client: ClientRecord;
   clientName: string;
   noRekamMedis: string;
@@ -1702,6 +1730,7 @@ export interface EarlyDischargeAlert {
   daysCount: number;
   status23Hari: string;
   konselorName: string;
+  dischargedByName: string;
 }
 
 interface StoredEarlyDischargeEntry {
@@ -1713,7 +1742,109 @@ interface StoredEarlyDischargeEntry {
   daysCount: number;
   status23Hari: string;
   konselorName: string;
+  dischargedById?: string;
+  dischargedByName?: string;
   createdAt: string;
+}
+
+export interface DischargeFeedbackAlert {
+  id: string;
+  clientKey: string;
+  client: ClientRecord;
+  clientName: string;
+  noRekamMedis: string;
+  tanggalKedatangan: string;
+  tanggalKepulangan: string;
+  lamaPerawatan: string;
+  daysCount: number | null;
+  status23Hari: string;
+  konselorName: string;
+  dischargedById: string;
+  dischargedByName: string;
+  createdAt: string;
+}
+
+export interface StoredDischargeFeedbackEntry {
+  id: string;
+  clientKey: string;
+  clientName: string;
+  noRekamMedis: string;
+  tanggalKedatangan: string;
+  tanggalKepulangan: string;
+  lamaPerawatan: string;
+  daysCount: number | null;
+  status23Hari: string;
+  konselorName: string;
+  dischargedById: string;
+  dischargedByName: string;
+  rowNumber?: number;
+  createdAt: string;
+}
+
+interface DischargeSnapshotState {
+  initialized: boolean;
+  statuses: Record<string, boolean>;
+}
+
+function readStoredEarlyEntries(): StoredEarlyDischargeEntry[] {
+  try {
+    const raw = localStorage.getItem(EARLY_DISCHARGE_NOTIF_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as StoredEarlyDischargeEntry[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function readStoredFeedbackEntries(): StoredDischargeFeedbackEntry[] {
+  try {
+    const raw = localStorage.getItem(DISCHARGE_FEEDBACK_NOTIF_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as StoredDischargeFeedbackEntry[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeStoredFeedbackEntries(entries: StoredDischargeFeedbackEntry[]): void {
+  try {
+    localStorage.setItem(DISCHARGE_FEEDBACK_NOTIF_KEY, JSON.stringify(entries.slice(-200)));
+  } catch {
+    // Abaikan jika localStorage penuh
+  }
+}
+
+function readDischargeSnapshot(): DischargeSnapshotState {
+  try {
+    const raw = localStorage.getItem(DISCHARGE_SNAPSHOT_KEY);
+    if (!raw) return { initialized: false, statuses: {} };
+    const parsed = JSON.parse(raw) as Partial<DischargeSnapshotState>;
+    if (parsed && typeof parsed.statuses === 'object' && parsed.statuses !== null) {
+      return {
+        initialized: Boolean(parsed.initialized),
+        statuses: parsed.statuses as Record<string, boolean>,
+      };
+    }
+  } catch {
+    // Abaikan
+  }
+  return { initialized: false, statuses: {} };
+}
+
+function writeDischargeSnapshot(snapshot: DischargeSnapshotState): void {
+  try {
+    localStorage.setItem(DISCHARGE_SNAPSHOT_KEY, JSON.stringify(snapshot));
+  } catch {
+    // Abaikan
+  }
+}
+
+function isClientCurrentlyDischarged(client: ClientRecord): boolean {
+  const status = String(client['STATUS KEPULANGAN'] || '').trim().toUpperCase();
+  const pulang = toDateInputValue(client['TANGGAL KEPULANGAN']);
+  return status === 'DIPULANGKAN' || Boolean(pulang);
 }
 
 export function addEarlyDischargeNotification(params: {
@@ -1723,6 +1854,8 @@ export function addEarlyDischargeNotification(params: {
   tanggalKepulangan: string;
   daysCount: number;
   konselorName: string;
+  dischargedById?: string;
+  dischargedByName?: string;
   rowNumber?: number;
 }): void {
   if (params.daysCount >= 23 || params.daysCount < 0) return;
@@ -1732,9 +1865,7 @@ export function addEarlyDischargeNotification(params: {
       params.clientName,
       params.rowNumber
     );
-    const raw = localStorage.getItem(EARLY_DISCHARGE_NOTIF_KEY);
-    const list: StoredEarlyDischargeEntry[] = raw ? JSON.parse(raw) : [];
-    const safeList = Array.isArray(list) ? list : [];
+    const safeList = readStoredEarlyEntries();
     const filtered = safeList.filter((item) => item.clientKey !== clientKey);
     filtered.push({
       clientKey,
@@ -1745,6 +1876,9 @@ export function addEarlyDischargeNotification(params: {
       daysCount: params.daysCount,
       status23Hari: `${params.daysCount}/23`,
       konselorName: params.konselorName.trim() || 'Konselor',
+      dischargedById: String(params.dischargedById || '').trim(),
+      dischargedByName:
+        String(params.dischargedByName || params.konselorName || 'Konselor').trim(),
       createdAt: new Date().toISOString(),
     });
     localStorage.setItem(EARLY_DISCHARGE_NOTIF_KEY, JSON.stringify(filtered.slice(-200)));
@@ -1764,7 +1898,135 @@ export function addEarlyDischargeNotification(params: {
   }
 }
 
-export function dismissEarlyDischargeNotification(client: ClientRecord): void {
+export function addDischargeFeedbackNotification(params: {
+  clientName: string;
+  noRekamMedis: string;
+  tanggalKedatangan: string;
+  tanggalKepulangan: string;
+  lamaPerawatan?: string;
+  daysCount: number | null;
+  status23Hari?: string;
+  konselorName: string;
+  dischargedById?: string;
+  dischargedByName?: string;
+  rowNumber?: number;
+  createdAt?: string;
+  id?: string;
+}): void {
+  const clientName = params.clientName.trim();
+  if (!clientName && !params.noRekamMedis.trim()) return;
+
+  const clientKey = buildClientNotificationKey(
+    params.noRekamMedis,
+    clientName,
+    params.rowNumber
+  );
+  const days = params.daysCount;
+  const computed23 =
+    String(params.status23Hari || '').trim() ||
+    (days !== null && days >= 0 && days < 23 ? `${days}/23` : '');
+  const computedLama =
+    String(params.lamaPerawatan || '').trim() ||
+    (days !== null && days >= 0 ? `${days} Hari` : '');
+
+  try {
+    const safeList = readStoredFeedbackEntries();
+    const filtered = safeList.filter((item) => item.clientKey !== clientKey);
+    filtered.push({
+      id: params.id || `dchg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      clientKey,
+      clientName: clientName || 'Klien',
+      noRekamMedis: params.noRekamMedis.trim(),
+      tanggalKedatangan: params.tanggalKedatangan.trim(),
+      tanggalKepulangan: params.tanggalKepulangan.trim(),
+      lamaPerawatan: computedLama,
+      daysCount: days,
+      status23Hari: computed23,
+      konselorName: params.konselorName.trim() || 'Konselor',
+      dischargedById: String(params.dischargedById || '').trim(),
+      dischargedByName:
+        String(params.dischargedByName || params.konselorName || 'Konselor').trim(),
+      rowNumber: params.rowNumber,
+      createdAt: params.createdAt || new Date().toISOString(),
+    });
+    writeStoredFeedbackEntries(filtered);
+
+    // Pastikan jika klien dipulangkan ulang, status dismissed sebelumnya direset
+    const dismissedRaw = localStorage.getItem(DISCHARGE_FEEDBACK_DISMISSED_KEY);
+    if (dismissedRaw) {
+      const dismissedMap = JSON.parse(dismissedRaw) as Record<string, string[]>;
+      if (dismissedMap && typeof dismissedMap === 'object' && !Array.isArray(dismissedMap)) {
+        let changed = false;
+        Object.keys(dismissedMap).forEach((k) => {
+          if (Array.isArray(dismissedMap[k]) && dismissedMap[k].includes(clientKey)) {
+            dismissedMap[k] = dismissedMap[k].filter((x) => x !== clientKey);
+            changed = true;
+          }
+        });
+        if (changed) {
+          localStorage.setItem(DISCHARGE_FEEDBACK_DISMISSED_KEY, JSON.stringify(dismissedMap));
+        }
+      }
+    }
+
+    const snapshot = readDischargeSnapshot();
+    snapshot.statuses[clientKey] = true;
+    writeDischargeSnapshot(snapshot);
+  } catch {
+    // Abaikan jika localStorage penuh
+  }
+}
+
+export function removeDischargeNotificationsForClient(client: ClientRecord): void {
+  const clientKey = buildClientNotificationKey(
+    client['NO REKAM MEDIS'],
+    getClientDisplayName(client),
+    client._rowNumber
+  );
+  try {
+    const earlyList = readStoredEarlyEntries().filter((e) => e.clientKey !== clientKey);
+    localStorage.setItem(EARLY_DISCHARGE_NOTIF_KEY, JSON.stringify(earlyList));
+
+    const feedbackList = readStoredFeedbackEntries().filter((e) => e.clientKey !== clientKey);
+    writeStoredFeedbackEntries(feedbackList);
+
+    const snapshot = readDischargeSnapshot();
+    if (snapshot.statuses[clientKey]) {
+      snapshot.statuses[clientKey] = false;
+      writeDischargeSnapshot(snapshot);
+    }
+  } catch {
+    // Abaikan
+  }
+}
+
+export function dismissDischargeFeedbackNotification(
+  staffId: string,
+  client: ClientRecord
+): void {
+  const keyScope = staffId.trim().toLowerCase() || 'global';
+  const clientKey = buildClientNotificationKey(
+    client['NO REKAM MEDIS'],
+    getClientDisplayName(client),
+    client._rowNumber
+  );
+  try {
+    const raw = localStorage.getItem(DISCHARGE_FEEDBACK_DISMISSED_KEY);
+    const dismissedMap: Record<string, string[]> = raw ? JSON.parse(raw) : {};
+    const existing = Array.isArray(dismissedMap[keyScope]) ? dismissedMap[keyScope] : [];
+    if (!existing.includes(clientKey)) {
+      dismissedMap[keyScope] = [...existing, clientKey].slice(-250);
+      localStorage.setItem(DISCHARGE_FEEDBACK_DISMISSED_KEY, JSON.stringify(dismissedMap));
+    }
+  } catch {
+    // Abaikan
+  }
+}
+
+export function dismissEarlyDischargeNotification(
+  client: ClientRecord,
+  staffId?: string
+): void {
   const clientKey = buildClientNotificationKey(
     client['NO REKAM MEDIS'],
     getClientDisplayName(client),
@@ -1783,6 +2045,148 @@ export function dismissEarlyDischargeNotification(client: ClientRecord): void {
   } catch {
     // Abaikan
   }
+  if (staffId) {
+    dismissDischargeFeedbackNotification(staffId, client);
+  }
+}
+
+export function syncDischargeSnapshotAndDetectNew(
+  clients: ClientRecord[],
+  serverNotifs: Array<{
+    id: string;
+    clientName: string;
+    noRekamMedis: string;
+    tanggalKedatangan: string;
+    tanggalKepulangan: string;
+    lamaPerawatan?: string;
+    status23Hari?: string;
+    daysCount?: number | null;
+    konselorName?: string;
+    dischargedById?: string;
+    dischargedByName?: string;
+    rowNumber?: number;
+    createdAt?: string;
+  }> = []
+): void {
+  const clientByKey = new Map<string, ClientRecord>();
+  const nextStatuses: Record<string, boolean> = {};
+
+  clients.forEach((c) => {
+    const key = buildClientNotificationKey(
+      c['NO REKAM MEDIS'],
+      getClientDisplayName(c),
+      c._rowNumber
+    );
+    clientByKey.set(key, c);
+    nextStatuses[key] = isClientCurrentlyDischarged(c);
+  });
+
+  const snapshot = readDischargeSnapshot();
+  const existingEntries = readStoredFeedbackEntries();
+  const entryMap = new Map<string, StoredDischargeFeedbackEntry>();
+  existingEntries.forEach((entry) => {
+    const matchedClient = clientByKey.get(entry.clientKey);
+    // Hapus entri lama jika klien sudah dibatalkan kepulangannya di Spreadsheet
+    if (clients.length > 0 && matchedClient && !isClientCurrentlyDischarged(matchedClient)) {
+      return;
+    }
+    entryMap.set(entry.clientKey, entry);
+  });
+
+  // 1. Gabungkan notifikasi resmi dari server (jika Code.gs sudah mendukung)
+  serverNotifs.forEach((srv) => {
+    const key = buildClientNotificationKey(srv.noRekamMedis, srv.clientName, srv.rowNumber);
+    const matchedClient = clientByKey.get(key);
+    if (clients.length > 0 && matchedClient && !isClientCurrentlyDischarged(matchedClient)) {
+      return;
+    }
+    if (!entryMap.has(key)) {
+      const days =
+        typeof srv.daysCount === 'number'
+          ? srv.daysCount
+          : srv.tanggalKedatangan && srv.tanggalKepulangan
+            ? calculateDaysBetween(srv.tanggalKedatangan, srv.tanggalKepulangan)
+            : null;
+      entryMap.set(key, {
+        id: srv.id || `dchg-srv-${key}`,
+        clientKey: key,
+        clientName: String(srv.clientName || 'Klien').trim(),
+        noRekamMedis: String(srv.noRekamMedis || '').trim(),
+        tanggalKedatangan: String(srv.tanggalKedatangan || '').trim(),
+        tanggalKepulangan: String(srv.tanggalKepulangan || '').trim(),
+        lamaPerawatan:
+          String(srv.lamaPerawatan || '').trim() ||
+          (days !== null ? `${days} Hari` : ''),
+        daysCount: days,
+        status23Hari:
+          String(srv.status23Hari || '').trim() ||
+          (days !== null && days < 23 ? `${days}/23` : ''),
+        konselorName: String(srv.konselorName || '').trim() || 'Konselor',
+        dischargedById: String(srv.dischargedById || '').trim(),
+        dischargedByName:
+          String(srv.dischargedByName || srv.konselorName || 'Konselor').trim(),
+        rowNumber: srv.rowNumber,
+        createdAt: srv.createdAt || new Date().toISOString(),
+      });
+    }
+  });
+
+  // 2. Deteksi perubahan status aktif -> dipulangkan dari Spreadsheet (lintas perangkat)
+  const todayIso = new Date().toISOString().slice(0, 10);
+  clients.forEach((client) => {
+    const key = buildClientNotificationKey(
+      client['NO REKAM MEDIS'],
+      getClientDisplayName(client),
+      client._rowNumber
+    );
+    if (!nextStatuses[key]) return;
+
+    const wasDischargedBefore = snapshot.initialized ? Boolean(snapshot.statuses[key]) : false;
+    const arrival = toDateInputValue(getTanggalKedatanganRaw(client));
+    const pulang = toDateInputValue(client['TANGGAL KEPULANGAN']);
+    const days = arrival && pulang ? calculateDaysBetween(arrival, pulang) : null;
+    const daysSincePulang = pulang ? calculateDaysBetween(pulang, todayIso) : null;
+
+    const shouldCreateOnFirstLoad =
+      !snapshot.initialized &&
+      daysSincePulang !== null &&
+      daysSincePulang >= 0 &&
+      daysSincePulang <= 7;
+
+    const transitionedToDischarged = snapshot.initialized && !wasDischargedBefore;
+
+    if ((transitionedToDischarged || shouldCreateOnFirstLoad) && !entryMap.has(key)) {
+      const konselor = String(client['NAMA KONSELOR'] || '').trim() || 'Konselor';
+      const lama =
+        String(client['LAMA PERAWATAN'] || '').trim() ||
+        (days !== null ? `${days} Hari` : '');
+      const status23 =
+        getClient23HariDisplay(client) ||
+        (days !== null && days < 23 ? `${days}/23` : '');
+      entryMap.set(key, {
+        id: `dchg-sync-${key}`,
+        clientKey: key,
+        clientName: getClientDisplayName(client) || 'Klien',
+        noRekamMedis: String(client['NO REKAM MEDIS'] || '').trim(),
+        tanggalKedatangan: arrival,
+        tanggalKepulangan: pulang,
+        lamaPerawatan: lama,
+        daysCount: days,
+        status23Hari: status23,
+        konselorName: konselor,
+        dischargedById: '',
+        dischargedByName: konselor,
+        rowNumber: client._rowNumber,
+        createdAt: new Date().toISOString(),
+      });
+    }
+  });
+
+  writeStoredFeedbackEntries(Array.from(entryMap.values()));
+  writeDischargeSnapshot({
+    initialized: true,
+    statuses: nextStatuses,
+  });
 }
 
 export function getEarlyDischargeAlertsForMasterAdmin(
@@ -1804,6 +2208,11 @@ export function getEarlyDischargeAlertsForMasterAdmin(
     // Abaikan
   }
 
+  const storedEarlyByKey = new Map<string, StoredEarlyDischargeEntry>();
+  readStoredEarlyEntries().forEach((e) => storedEarlyByKey.set(e.clientKey, e));
+  const storedFeedbackByKey = new Map<string, StoredDischargeFeedbackEntry>();
+  readStoredFeedbackEntries().forEach((e) => storedFeedbackByKey.set(e.clientKey, e));
+
   const alerts: EarlyDischargeAlert[] = [];
   const seenKeys = new Set<string>();
 
@@ -1817,7 +2226,7 @@ export function getEarlyDischargeAlertsForMasterAdmin(
     const days = calculateDaysBetween(arrival, pulang);
     if (days === null || days >= 23) return;
 
-    // Jika Master Admin sudah mengisi Tanggal Seharusnya Pulang, notifikasi dianggap selesai
+    // Jika Master Admin sudah mengisi Tanggal Seharusnya Pulang, notifikasi pengisian tanggal dianggap selesai
     if (String(client['TANGGAL SEHARUSNYA PULANG'] || '').trim()) return;
 
     const key = buildClientNotificationKey(
@@ -1828,8 +2237,15 @@ export function getEarlyDischargeAlertsForMasterAdmin(
     if (dismissedKeys.has(key) || seenKeys.has(key)) return;
     seenKeys.add(key);
 
+    const earlyMeta = storedEarlyByKey.get(key);
+    const fbMeta = storedFeedbackByKey.get(key);
+    const konselor = String(client['NAMA KONSELOR'] || '').trim() || 'Konselor';
+    const dischargedByName =
+      fbMeta?.dischargedByName || earlyMeta?.dischargedByName || konselor;
+
     alerts.push({
       id: `early-${key}`,
+      clientKey: key,
       client,
       clientName: getClientDisplayName(client),
       noRekamMedis: String(client['NO REKAM MEDIS'] || '').trim(),
@@ -1837,9 +2253,98 @@ export function getEarlyDischargeAlertsForMasterAdmin(
       tanggalKepulangan: pulang,
       daysCount: days,
       status23Hari: `${days}/23`,
-      konselorName: String(client['NAMA KONSELOR'] || '').trim() || 'Konselor',
+      konselorName: konselor,
+      dischargedByName,
     });
   });
 
   return alerts;
 }
+
+export function getDischargeFeedbackAlertsForMasterAdmin(
+  staff: { id: string; name: string; roles: { masterAdmin: boolean } } | null | undefined,
+  clients: ClientRecord[],
+  excludeClientKeys?: Set<string>
+): DischargeFeedbackAlert[] {
+  if (!staff || !staff.roles.masterAdmin) return [];
+
+  const keyScope = staff.id.trim().toLowerCase() || 'global';
+  let dismissedKeys = new Set<string>();
+  try {
+    const raw = localStorage.getItem(DISCHARGE_FEEDBACK_DISMISSED_KEY);
+    if (raw) {
+      const map = JSON.parse(raw) as Record<string, string[]>;
+      if (map && typeof map === 'object' && Array.isArray(map[keyScope])) {
+        dismissedKeys = new Set(map[keyScope].map(String));
+      }
+    }
+  } catch {
+    // Abaikan
+  }
+
+  const clientByKey = new Map<string, ClientRecord>();
+  clients.forEach((c) => {
+    const key = buildClientNotificationKey(
+      c['NO REKAM MEDIS'],
+      getClientDisplayName(c),
+      c._rowNumber
+    );
+    clientByKey.set(key, c);
+  });
+
+  const stored = readStoredFeedbackEntries();
+  const alerts: DischargeFeedbackAlert[] = [];
+  const seenKeys = new Set<string>();
+
+  for (let i = stored.length - 1; i >= 0; i--) {
+    const entry = stored[i];
+    const key = entry.clientKey;
+    if (!key || seenKeys.has(key) || dismissedKeys.has(key)) continue;
+    if (excludeClientKeys?.has(key)) continue;
+
+    // Jika dipulangkan sendiri oleh Master Admin yang sedang login (dan tidak ada staf lain), tidak perlu notif diri sendiri
+    if (entry.dischargedById && entry.dischargedById === staff.id) continue;
+
+    const matchedClient = clientByKey.get(key);
+    if (!matchedClient || !isClientCurrentlyDischarged(matchedClient)) continue;
+
+    seenKeys.add(key);
+    const arrival = toDateInputValue(getTanggalKedatanganRaw(matchedClient)) || entry.tanggalKedatangan;
+    const pulang = toDateInputValue(matchedClient['TANGGAL KEPULANGAN']) || entry.tanggalKepulangan;
+    const days =
+      arrival && pulang
+        ? calculateDaysBetween(arrival, pulang)
+        : entry.daysCount;
+    const status23 =
+      getClient23HariDisplay(matchedClient) ||
+      entry.status23Hari ||
+      (days !== null && days < 23 ? `${days}/23` : '');
+    const lama =
+      String(matchedClient['LAMA PERAWATAN'] || '').trim() ||
+      entry.lamaPerawatan ||
+      (days !== null ? `${days} Hari` : '');
+
+    alerts.push({
+      id: entry.id || `fb-${key}`,
+      clientKey: key,
+      client: matchedClient,
+      clientName: getClientDisplayName(matchedClient) || entry.clientName,
+      noRekamMedis: String(matchedClient['NO REKAM MEDIS'] || '').trim() || entry.noRekamMedis,
+      tanggalKedatangan: arrival,
+      tanggalKepulangan: pulang,
+      lamaPerawatan: lama,
+      daysCount: days,
+      status23Hari: status23,
+      konselorName: String(matchedClient['NAMA KONSELOR'] || '').trim() || entry.konselorName,
+      dischargedById: entry.dischargedById,
+      dischargedByName:
+        entry.dischargedByName ||
+        String(matchedClient['NAMA KONSELOR'] || '').trim() ||
+        'Konselor',
+      createdAt: entry.createdAt,
+    });
+  }
+
+  return alerts;
+}
+
