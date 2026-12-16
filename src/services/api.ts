@@ -1,7 +1,7 @@
 import { ClientPostPayload, ClientRecord, createEmptyClientForm } from '../types/client';
 
 export const API_URL =
-  'https://script.google.com/macros/s/AKfycbyCdCrGgV0eZCfOjQQxwiuj620ZZR22nObPX2qTMxXccGHe7EwLQfWZkQT6PRoxuRvEKg/exec';
+  'https://script.google.com/macros/s/AKfycby1cbxHmlWW56hDhVBAg8ArKVCJyr-Afg_xmL8dcStkb87Iuwz4D1uYodFfM_DP6lr9/exec';
 
 export const DEFAULT_GAS_API_URL = API_URL;
 
@@ -9,6 +9,8 @@ const LEGACY_GAS_API_URLS = new Set<string>([
   'https://script.google.com/macros/s/AKfycbzkgifFDdrwj52jPThDM4rwUraNtGSmWMUUx0Upl7Glh2exzf0FgAeTGBwItp_blafq/exec',
   'https://script.google.com/macros/s/AKfycbzX7KSR2p9rB1YD3iACRWEoAJ_1vTaiC6pVAQzYr2TIv0v50Hujp84VqKTnAVuO8V8/exec',
   'https://script.google.com/macros/s/AKfycbx2-L0AfTMvZU4zDm2RhlpgRDrAZ2OWgN_qfH2a02OVJya_D1LeKkaM1saHRxwMbbjO9Q/exec',
+  'https://script.google.com/macros/s/AKfycbyCdCrGgV0eZCfOjQQxwiuj620ZZR22nObPX2qTMxXccGHe7EwLQfWZkQT6PRoxuRvEKg/exec',
+  'https://script.google.com/macros/s/AKfycby_xXZUF-HUPXrU9bDMOyB-rFol38MJpxABGTrBAflfA_Px0Xs0cxIFneFXN6UqDSKz/exec',
 ]);
 
 export const GAS_URL_STORAGE_KEY = 'nawasena_gas_api_url_v1';
@@ -207,6 +209,18 @@ export async function fetchClientsWithNotifications(): Promise<{
             : idx + 2,
     }))
     .filter(hasSubstantiveClientData);
+
+  if (rawRows.length > 0 && clients.length === 0) {
+    const firstKeys = Object.keys((rawRows[0] || {}) as Record<string, unknown>);
+    const hasKopKey = firstKeys.some((k) =>
+      k.toUpperCase().includes('YAYASAN REHABILITASI NAWASENA')
+    );
+    if (hasKopKey) {
+      throw new Error(
+        'URL Web App terhubung, tetapi kode Code.gs di Google Apps Script masih versi lama (membaca Baris 1 Kop Yayasan sebagai header). Tempel kode Code.gs terbaru ke Apps Script, jalankan rapikanTampilanSpreadsheet, lalu klik Deploy -> New version.'
+      );
+    }
+  }
 
   return { clients, dischargeNotifications };
 }

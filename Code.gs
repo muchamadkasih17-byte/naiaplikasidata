@@ -22,6 +22,10 @@
  * 10. Laporan bulanan PDF & Excel ke Drive (1_5iGGZvpeX2oy5ej5JS8DGLCuL3n8rWg)
  */
 
+// Opsional: kosongkan ('') jika Code.gs dibuat lewat Extensions -> Apps Script di dalam Google Spreadsheet.
+// Jika membuat proyek Apps Script terpisah di script.google.com, isi ID Spreadsheet dari URL Google Sheets Anda.
+var SPREADSHEET_ID = '';
+
 var SHEET_CLIENTS = 'Data Klien';
 var SHEET_STAFF = 'Data Karyawan';
 var SHEET_SUMMARY = 'Ringkasan Durasi & Pulang';
@@ -94,6 +98,22 @@ var BULAN_NAMES = [
   'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
   'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
 ];
+
+function getTargetSpreadsheet() {
+  var ss = null;
+  try {
+    ss = SpreadsheetApp.getActiveSpreadsheet();
+  } catch (e) {}
+  if (!ss && SPREADSHEET_ID && String(SPREADSHEET_ID).trim()) {
+    ss = SpreadsheetApp.openById(String(SPREADSHEET_ID).trim());
+  }
+  if (!ss) {
+    throw new Error(
+      'Spreadsheet tidak ditemukan. Pastikan Code.gs ditempel melalui menu Extensions -> Apps Script di dalam Google Spreadsheet Anda, atau isi variabel SPREADSHEET_ID di baris atas Code.gs.'
+    );
+  }
+  return ss;
+}
 
 function jsonOut(obj) {
   return ContentService
@@ -197,7 +217,7 @@ function renderSheetKop(sheet, totalCols, titleText, subtitleText, primaryHex, s
 }
 
 function getClientsSheet() {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var ss = getTargetSpreadsheet();
   var sheet = findSheetByNameInsensitive(ss, SHEET_CLIENTS);
   if (!sheet) {
     var sheets = ss.getSheets();
@@ -857,7 +877,7 @@ function parseDaysNumber(val) {
  * Tanggal Rekomendasi Pulang, Jumlah Hari Efektif, dan Jumlah Hari Rekomendasi.
  */
 function refreshDurationSummarySheet() {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var ss = getTargetSpreadsheet();
   var clientSheet = getClientsSheet();
   var headers = ensureClientHeaders(clientSheet);
   var headerRow = findClientHeaderRow(clientSheet) || CLIENT_HEADER_ROW;
@@ -1307,7 +1327,7 @@ function rapikanTampilanSpreadsheet() {
   refreshDurationSummarySheet();
   SpreadsheetApp.flush();
   try {
-    SpreadsheetApp.getActiveSpreadsheet().toast(
+    getTargetSpreadsheet().toast(
       'Kop Yayasan & tampilan berwarna "' + sheet.getName() + '", "' + SHEET_STAFF + '", serta "' + SHEET_SUMMARY + '" selesai diperbarui.',
       'Nawasena Admin',
       5
@@ -1556,7 +1576,7 @@ function getNormalizedStaffHeaderMap(rawHeaders) {
 }
 
 function getStaffSheet(skipAutoSeed) {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var ss = getTargetSpreadsheet();
   var sheet = findSheetByNameInsensitive(ss, SHEET_STAFF);
   if (!sheet) {
     sheet = ss.insertSheet(SHEET_STAFF);

@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Cloud,
   Copy,
+  Download,
   Edit2,
   ExternalLink,
   Eye,
@@ -575,6 +576,23 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
       window.setTimeout(() => setCopiedCodeGs(false), 3000);
     } catch {
       onNotify('Gagal menyalin otomatis. Silakan sorot lalu salin manual dari kotak kode di bawah.');
+    }
+  };
+
+  const handleDownloadCodeGs = () => {
+    try {
+      const blob = new Blob([CODE_GS_TEMPLATE], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'Code.gs';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      onNotify('File Code.gs terbaru berhasil diunduh.');
+    } catch {
+      onNotify('Gagal mengunduh file Code.gs. Silakan gunakan tombol Salin Kode Code.gs.');
     }
   };
 
@@ -1695,6 +1713,14 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
                     <span>Salin Kode Code.gs</span>
                   </>
                 )}
+              </button>
+              <button
+                type="button"
+                onClick={handleDownloadCodeGs}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-nawasena-800 bg-nawasena-50 border border-nawasena-200 hover:bg-nawasena-100 rounded-xl transition"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Unduh Code.gs</span>
               </button>
               <button
                 type="button"
