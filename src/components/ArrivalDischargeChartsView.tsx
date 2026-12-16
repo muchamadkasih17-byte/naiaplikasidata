@@ -5,18 +5,22 @@ import {
   Calendar,
   CheckCircle2,
   Clock,
+  Filter,
   HeartPulse,
   PieChart,
+  RotateCcw,
+  Search,
   TrendingUp,
   Users,
-  X,
 } from 'lucide-react';
 import { ClientRecord, TAT_OPTIONS } from '../types/client';
 import {
+  calculateAgeFromBirthDate,
   calculateDaysBetween,
   formatCellValue,
   getClient23HariDisplay,
   getClientDisplayName,
+  getMonthNameFromDate,
   getTanggalKedatanganRaw,
   isClientDischarged,
   toDateInputValue,
@@ -66,6 +70,30 @@ function parseDaysInt(val: unknown): number | null {
   return match ? parseInt(match[0], 10) : null;
 }
 
+function getClientNumericAge(client: ClientRecord): number | null {
+  const rawUmur = String(client['UMUR'] ?? '').trim();
+  if (rawUmur) {
+    const numMatch = rawUmur.match(/\d{1,3}/);
+    if (numMatch) {
+      const parsed = parseInt(numMatch[0], 10);
+      if (!Number.isNaN(parsed) && parsed >= 0 && parsed <= 130) {
+        return parsed;
+      }
+    }
+  }
+  const birthIso = toDateInputValue(client['TANGGAL LAHIR']);
+  if (birthIso) {
+    const calc = calculateAgeFromBirthDate(birthIso);
+    if (calc) {
+      const parsed = parseInt(calc, 10);
+      if (!Number.isNaN(parsed) && parsed >= 0 && parsed <= 130) {
+        return parsed;
+      }
+    }
+  }
+  return null;
+}
+
 export const ArrivalDischargeChartsView: React.FC<ArrivalDischargeChartsViewProps> = ({
   clients,
   isLoading,
@@ -73,8 +101,19 @@ export const ArrivalDischargeChartsView: React.FC<ArrivalDischargeChartsViewProp
   canEditClient,
   onSelectClient,
 }) => {
-  const [selectedYear, setSelectedYear] = useState<string>('ALL');
+  const [filterRm, setFilterRm] = useState<string>('');
+  const [filterNama, setFilterNama] = useState<string>('');
+  const [filterKonselor, setFilterKonselor] = useState<string>('ALL');
+  const [filterTglDatang, setFilterTglDatang] = useState<string>('');
+  const [filterTglPulang, setFilterTglPulang] = useState<string>('');
   const [selectedTat, setSelectedTat] = useState<string>('ALL');
+  const [selectedYear, setSelectedYear] = useState<string>('ALL');
+  const [selectedMonth, setSelectedMonth] = useState<string>('ALL');
+  const [filterAsal, setFilterAsal] = useState<string>('ALL');
+  const [filterBiaya, setFilterBiaya] = useState<string>('ALL');
+  const [filterNik, setFilterNik] = useState<string>('');
+  const [filterOrtu, setFilterOrtu] = useState<string>('');
+  const [filterUmurKategori, setFilterUmurKategori] = useState<'ALL' | 'DEWASA' | 'ANAK'>('ALL');
   const [selectedStatus, setSelectedStatus] = useState<
     'ALL' | 'AKTIF' | 'PULANG' | 'UNDER23'
   >('ALL');
@@ -91,15 +130,153 @@ export const ArrivalDischargeChartsView: React.FC<ArrivalDischargeChartsViewProp
     return Array.from(set).sort().reverse();
   }, [clients]);
 
-  const filteredByTat = useMemo(() => {
-    if (selectedTat === 'ALL') return clients;
-    return clients.filter(
-      (c) => String(c['TAT / TAT MEDIS'] || '').trim().toUpperCase() === selectedTat.toUpperCase()
-    );
-  }, [clients, selectedTat]);
+  const konselorOptions = useMemo(() => {
+    const set = new Set<string>();
+    clients.forEach((c) => {
+      const k = String(c['NAMA KONSELOR'] || '').trim();
+      if (k) set.add(k);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [clients]);
 
-  // Untuk diagram bulanan (Jan - Des): kedatangan dihitung dari Tgl Kedatangan pada tahun terpilih,
-  // kepulangan dihitung dari Tgl Kepulangan pada tahun terpilih.
+  const tatOptions = useMemo(() => {
+    const set = new Set<string>(TAT_OPTIONS);
+    clients.forEach((c) => {
+      const val = String(c['TAT / TAT MEDIS'] || '').trim();
+      if (val) set.add(val);
+    });
+    return Array.from(set);
+  }, [clients]);
+
+  const asalOptions = useMemo(() => {
+    const set = new Set<string>();
+    clients.forEach((c) => {
+      const val = String(c['SUMBER PASIEN'] || '').trim();
+      if (val) set.add(val);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [clients]);
+
+  const biayaOptions = useMemo(() => {
+    const set = new Set<string>();
+    clients.forEach((c) => {
+      const val = String(c['SUMBER BIAYA'] || '').trim();
+      if (val) set.add(val);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [clients]);
+
+  const baseFilteredClients = useMemo(() => {
+    const rmQ = filterRm.trim().toLowerCase();
+    const namaQ = filterNama.trim().toLowerCase();
+    const nikQ = filterNik.trim().toLowerCase();
+    const ortuQ = filterOrtu.trim().toLowerCase();
+    const konselorQ = filterKonselor === 'ALL' ? '' : filterKonselor.trim().toLowerCase();
+    const asalQ = filterAsal === 'ALL' ? '' : filterAsal.trim().toLowerCase();
+    const biayaQ = filterBiaya === 'ALL' ? '' : filterBiaya.trim().toLowerCase();
+
+    return clients.filter((c) => {
+      if (rmQ) {
+        const rm = String(c['NO REKAM MEDIS'] || '').toLowerCase();
+        if (!rm.includes(rmQ)) return false;
+      }
+
+      if (namaQ) {
+        const namaSementara = String(c['NAMA SEMENTARA'] || '').toLowerCase();
+        const namaLengkap = String(c['NAMA LENGKAP'] || '').toLowerCase();
+        const display = getClientDisplayName(c).toLowerCase();
+        if (
+          !namaSementara.includes(namaQ) &&
+          !namaLengkap.includes(namaQ) &&
+          !display.includes(namaQ)
+        ) {
+          return false;
+        }
+      }
+
+      if (konselorQ) {
+        const k = String(c['NAMA KONSELOR'] || '').trim().toLowerCase();
+        const asst = String(c['ASST. KONSELOR'] || '').trim().toLowerCase();
+        if (k !== konselorQ && !asst.includes(konselorQ)) return false;
+      }
+
+      if (filterTglDatang) {
+        const inIso = toDateInputValue(getTanggalKedatanganRaw(c));
+        if (inIso !== filterTglDatang) return false;
+      }
+
+      if (filterTglPulang) {
+        const outIso = toDateInputValue(c['TANGGAL KEPULANGAN']);
+        if (outIso !== filterTglPulang) return false;
+      }
+
+      if (selectedTat !== 'ALL') {
+        const tat = String(c['TAT / TAT MEDIS'] || '').trim().toUpperCase();
+        if (tat !== selectedTat.toUpperCase()) return false;
+      }
+
+      if (asalQ) {
+        const asal = String(c['SUMBER PASIEN'] || '').trim().toLowerCase();
+        if (asal !== asalQ) return false;
+      }
+
+      if (biayaQ) {
+        const biaya = String(c['SUMBER BIAYA'] || '').trim().toLowerCase();
+        if (biaya !== biayaQ) return false;
+      }
+
+      if (nikQ) {
+        const nik = String(c['NIK'] || '').trim().toLowerCase();
+        if (!nik.includes(nikQ)) return false;
+      }
+
+      if (ortuQ) {
+        const ayah = String(c['NAMA AYAH'] || '').toLowerCase();
+        const ibu = String(c['NAMA IBU'] || '').toLowerCase();
+        if (!ayah.includes(ortuQ) && !ibu.includes(ortuQ)) return false;
+      }
+
+      if (filterUmurKategori !== 'ALL') {
+        const age = getClientNumericAge(c);
+        if (age === null) return false;
+        if (filterUmurKategori === 'DEWASA' && age < 18) return false;
+        if (filterUmurKategori === 'ANAK' && age >= 18) return false;
+      }
+
+      const discharged =
+        Boolean(formatCellValue(c['TANGGAL KEPULANGAN'])) || isClientDischarged(c);
+      const isUnder23 = getClient23HariDisplay(c).includes('/23');
+
+      if (selectedStatus === 'AKTIF' && discharged) return false;
+      if (selectedStatus === 'PULANG' && !discharged) return false;
+      if (selectedStatus === 'UNDER23' && !isUnder23) return false;
+
+      return true;
+    });
+  }, [
+    clients,
+    filterRm,
+    filterNama,
+    filterKonselor,
+    filterTglDatang,
+    filterTglPulang,
+    selectedTat,
+    filterAsal,
+    filterBiaya,
+    filterNik,
+    filterOrtu,
+    filterUmurKategori,
+    selectedStatus,
+  ]);
+
+  const selectedMonthIdx = selectedMonth === 'ALL' ? null : parseInt(selectedMonth, 10) - 1;
+  const selectedMonthName =
+    selectedMonthIdx !== null && selectedMonthIdx >= 0 && selectedMonthIdx < 12
+      ? FULL_MONTHS[selectedMonthIdx]
+      : '';
+
+  // Untuk diagram bulanan (Jan - Des): kedatangan dihitung dari Tgl Kedatangan pada tahun/bulan terpilih,
+  // kepulangan dihitung dari Tgl Kepulangan pada tahun/bulan terpilih.
   const monthlyStats = useMemo(() => {
     const rows = SHORT_MONTHS.map((shortName, idx) => ({
       idx,
@@ -110,12 +287,17 @@ export const ArrivalDischargeChartsView: React.FC<ArrivalDischargeChartsViewProp
       under23: 0,
     }));
 
-    filteredByTat.forEach((c) => {
+    baseFilteredClients.forEach((c) => {
       const inIso = toDateInputValue(getTanggalKedatanganRaw(c));
       if (inIso && /^\d{4}-\d{2}/.test(inIso)) {
         const yIn = inIso.slice(0, 4);
         const mIn = parseInt(inIso.slice(5, 7), 10) - 1;
-        if ((selectedYear === 'ALL' || yIn === selectedYear) && mIn >= 0 && mIn < 12) {
+        if (
+          (selectedYear === 'ALL' || yIn === selectedYear) &&
+          (selectedMonthIdx === null || mIn === selectedMonthIdx) &&
+          mIn >= 0 &&
+          mIn < 12
+        ) {
           rows[mIn].datang++;
         }
       }
@@ -124,7 +306,12 @@ export const ArrivalDischargeChartsView: React.FC<ArrivalDischargeChartsViewProp
       if (outIso && /^\d{4}-\d{2}/.test(outIso)) {
         const yOut = outIso.slice(0, 4);
         const mOut = parseInt(outIso.slice(5, 7), 10) - 1;
-        if ((selectedYear === 'ALL' || yOut === selectedYear) && mOut >= 0 && mOut < 12) {
+        if (
+          (selectedYear === 'ALL' || yOut === selectedYear) &&
+          (selectedMonthIdx === null || mOut === selectedMonthIdx) &&
+          mOut >= 0 &&
+          mOut < 12
+        ) {
           rows[mOut].pulang++;
           if (getClient23HariDisplay(c).includes('/23')) {
             rows[mOut].under23++;
@@ -134,30 +321,39 @@ export const ArrivalDischargeChartsView: React.FC<ArrivalDischargeChartsViewProp
     });
 
     return rows;
-  }, [filteredByTat, selectedYear]);
+  }, [baseFilteredClients, selectedYear, selectedMonthIdx]);
 
-  // Daftar klien yang cocok dengan tahun (berdasarkan datang atau pulang) & TAT untuk KPI, Donut & Tabel Durasi
+  // Daftar klien yang cocok dengan tahun, bulan, dan seluruh filter pencarian untuk KPI, Donut & Tabel Durasi
   const scopedClients = useMemo(() => {
-    return filteredByTat.filter((c) => {
+    return baseFilteredClients.filter((c) => {
+      const inIso = toDateInputValue(getTanggalKedatanganRaw(c));
+      const outIso = toDateInputValue(c['TANGGAL KEPULANGAN']);
+
       if (selectedYear !== 'ALL') {
-        const inIso = toDateInputValue(getTanggalKedatanganRaw(c));
-        const outIso = toDateInputValue(c['TANGGAL KEPULANGAN']);
         const matchYear =
           (inIso && inIso.startsWith(selectedYear)) ||
           (outIso && outIso.startsWith(selectedYear));
         if (!matchYear) return false;
       }
 
-      const discharged =
-        Boolean(formatCellValue(c['TANGGAL KEPULANGAN'])) || isClientDischarged(c);
-      const isUnder23 = getClient23HariDisplay(c).includes('/23');
+      if (selectedMonth !== 'ALL') {
+        const inMonth = inIso && /^\d{4}-\d{2}/.test(inIso) ? inIso.slice(5, 7) : '';
+        const outMonth = outIso && /^\d{4}-\d{2}/.test(outIso) ? outIso.slice(5, 7) : '';
+        const resolvedInMonthName = inIso ? getMonthNameFromDate(inIso) : '';
+        const bulanCol = String(c['BULAN'] || '').trim().toLowerCase();
+        const targetMonthLower = selectedMonthName.toLowerCase();
+        const matchMonth =
+          inMonth === selectedMonth ||
+          outMonth === selectedMonth ||
+          (targetMonthLower &&
+            (bulanCol === targetMonthLower ||
+              resolvedInMonthName.toLowerCase() === targetMonthLower));
+        if (!matchMonth) return false;
+      }
 
-      if (selectedStatus === 'AKTIF' && discharged) return false;
-      if (selectedStatus === 'PULANG' && !discharged) return false;
-      if (selectedStatus === 'UNDER23' && !isUnder23) return false;
       return true;
     });
-  }, [filteredByTat, selectedYear, selectedStatus]);
+  }, [baseFilteredClients, selectedYear, selectedMonth, selectedMonthName]);
 
   const kpi = useMemo(() => {
     const totalDatang = monthlyStats.reduce((sum, r) => sum + r.datang, 0);
@@ -295,6 +491,10 @@ export const ArrivalDischargeChartsView: React.FC<ArrivalDischargeChartsViewProp
         nama: getClientDisplayName(client) || '-',
         namaSementara: formatCellValue(client['NAMA SEMENTARA']),
         konselor: formatCellValue(client['NAMA KONSELOR']) || '-',
+        tat: formatCellValue(client['TAT / TAT MEDIS']) || '-',
+        asal: formatCellValue(client['SUMBER PASIEN']) || '-',
+        biaya: formatCellValue(client['SUMBER BIAYA']) || '-',
+        umurNum: getClientNumericAge(client),
         tglDatang: formatCellValue(getTanggalKedatanganRaw(client), true) || '-',
         tglRekom: formatCellValue(client['TANGGAL SEHARUSNYA PULANG'], true) || '-',
         jmlRekom: rekomDays !== null ? `${rekomDays} Hari` : '-',
@@ -322,12 +522,46 @@ export const ArrivalDischargeChartsView: React.FC<ArrivalDischargeChartsViewProp
     [monthlyStats]
   );
 
-  const hasFilter = selectedYear !== 'ALL' || selectedTat !== 'ALL' || selectedStatus !== 'ALL';
+  const activeFilterCount = [
+    filterRm.trim(),
+    filterNama.trim(),
+    filterKonselor !== 'ALL' ? filterKonselor : '',
+    filterTglDatang,
+    filterTglPulang,
+    selectedTat !== 'ALL' ? selectedTat : '',
+    selectedYear !== 'ALL' ? selectedYear : '',
+    selectedMonth !== 'ALL' ? selectedMonth : '',
+    filterAsal !== 'ALL' ? filterAsal : '',
+    filterBiaya !== 'ALL' ? filterBiaya : '',
+    filterNik.trim(),
+    filterOrtu.trim(),
+    filterUmurKategori !== 'ALL' ? filterUmurKategori : '',
+    selectedStatus !== 'ALL' ? selectedStatus : '',
+  ].filter(Boolean).length;
+
+  const hasFilter = activeFilterCount > 0;
+
+  const resetAllFilters = () => {
+    setFilterRm('');
+    setFilterNama('');
+    setFilterKonselor('ALL');
+    setFilterTglDatang('');
+    setFilterTglPulang('');
+    setSelectedTat('ALL');
+    setSelectedYear('ALL');
+    setSelectedMonth('ALL');
+    setFilterAsal('ALL');
+    setFilterBiaya('ALL');
+    setFilterNik('');
+    setFilterOrtu('');
+    setFilterUmurKategori('ALL');
+    setSelectedStatus('ALL');
+  };
 
   if (isLoading) {
     return (
       <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-500">
-        Memuat diagram kedatangan &amp; kepulangan klien...
+        Memuat laporan kedatangan &amp; kepulangan klien...
       </div>
     );
   }
@@ -344,81 +578,301 @@ export const ArrivalDischargeChartsView: React.FC<ArrivalDischargeChartsViewProp
 
   return (
     <div className="space-y-6">
-      {/* Header & Filter Bar */}
-      <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
-        <div className="flex items-start gap-3">
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-teal-600 to-emerald-700 text-white flex items-center justify-center shadow-sm shrink-0">
-            <TrendingUp className="w-5 h-5" />
+      {/* Header & Filter Pencarian Lengkap Laporan */}
+      <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-teal-900 text-white flex items-center justify-center shadow-sm shrink-0">
+              <TrendingUp className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-base sm:text-lg font-bold text-slate-900">
+                Laporan Kedatangan, Kepulangan &amp; Durasi Klien
+              </h2>
+              <p className="text-xs text-slate-500">
+                Filter data laporan lengkap untuk menampilkan diagram dan daftar ringkasan sesuai kriteria pencarian.
+              </p>
+            </div>
           </div>
-          <div>
-            <h2 className="text-base sm:text-lg font-bold text-slate-900">
-              Diagram Kedatangan, Kepulangan &amp; Durasi Klien
-            </h2>
-            <p className="text-xs text-slate-500">
-              Visualisasi lengkap arus kedatangan, kepulangan, indikator &lt; 23 hari, serta perbandingan durasi efektif dan rekomendasi (sinkron dengan tab Spreadsheet).
-            </p>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-semibold tabular-nums">
+              <Filter className="w-3.5 h-3.5 text-teal-700" />
+              <span>{scopedClients.length} Klien Cocok</span>
+            </span>
+            {hasFilter && (
+              <button
+                type="button"
+                onClick={resetAllFilters}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-xl transition min-h-[36px]"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Reset ({activeFilterCount})</span>
+              </button>
+            )}
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
-          <select
-            value={selectedYear}
-            onChange={(e) => setSelectedYear(e.target.value)}
-            aria-label="Filter Tahun Diagram"
-            className="text-sm border border-slate-300 rounded-xl px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-nawasena-500"
-          >
-            <option value="ALL">Semua Tahun</option>
-            {availableYears.map((y) => (
-              <option key={y} value={y}>
-                Tahun {y}
-              </option>
-            ))}
-          </select>
+        {/* Grid Filter Pencarian Lengkap */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5 gap-3 pt-3 border-t border-slate-100">
+          {/* 1. No. RM */}
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+              No. RM
+            </label>
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={filterRm}
+                onChange={(e) => setFilterRm(e.target.value)}
+                placeholder="Cari No. RM..."
+                aria-label="Filter No. RM"
+                className="w-full text-xs sm:text-sm border border-slate-300 rounded-xl pl-8 pr-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-teal-500 font-mono"
+              />
+            </div>
+          </div>
 
-          <select
-            value={selectedTat}
-            onChange={(e) => setSelectedTat(e.target.value)}
-            aria-label="Filter Jenis TAT Diagram"
-            className="text-sm border border-slate-300 rounded-xl px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-nawasena-500"
-          >
-            <option value="ALL">Semua Jenis TAT</option>
-            {TAT_OPTIONS.map((t) => (
-              <option key={t} value={t}>
-                {t}
-              </option>
-            ))}
-          </select>
+          {/* 2. Nama Klien */}
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+              Nama Klien
+            </label>
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={filterNama}
+                onChange={(e) => setFilterNama(e.target.value)}
+                placeholder="Nama KTP / Sementara..."
+                aria-label="Filter Nama Klien"
+                className="w-full text-xs sm:text-sm border border-slate-300 rounded-xl pl-8 pr-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+              />
+            </div>
+          </div>
 
-          <select
-            value={selectedStatus}
-            onChange={(e) =>
-              setSelectedStatus(
-                e.target.value as 'ALL' | 'AKTIF' | 'PULANG' | 'UNDER23'
-              )
-            }
-            aria-label="Filter Status Klien"
-            className="text-sm border border-slate-300 rounded-xl px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-nawasena-500"
-          >
-            <option value="ALL">Semua Status</option>
-            <option value="AKTIF">Aktif Dirawat</option>
-            <option value="PULANG">Sudah Dipulangkan</option>
-            <option value="UNDER23">Pulang &lt; 23 Hari</option>
-          </select>
-
-          {hasFilter && (
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedYear('ALL');
-                setSelectedTat('ALL');
-                setSelectedStatus('ALL');
-              }}
-              className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 rounded-xl transition"
+          {/* 3. Konselor */}
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+              Konselor
+            </label>
+            <select
+              value={filterKonselor}
+              onChange={(e) => setFilterKonselor(e.target.value)}
+              aria-label="Filter Konselor Laporan"
+              className="w-full text-xs sm:text-sm border border-slate-300 rounded-xl px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
             >
-              <X className="w-3.5 h-3.5" />
-              <span>Reset</span>
-            </button>
-          )}
+              <option value="ALL">Semua Konselor</option>
+              {konselorOptions.map((k) => (
+                <option key={k} value={k}>
+                  {k}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* 4. Tanggal Kedatangan */}
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+              Tanggal Kedatangan
+            </label>
+            <input
+              type="date"
+              value={filterTglDatang}
+              onChange={(e) => setFilterTglDatang(e.target.value)}
+              aria-label="Filter Tanggal Kedatangan"
+              className="w-full text-xs sm:text-sm border border-slate-300 rounded-xl px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-teal-500 font-mono tabular-nums"
+            />
+          </div>
+
+          {/* 5. Tanggal Kepulangan */}
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+              Tanggal Kepulangan
+            </label>
+            <input
+              type="date"
+              value={filterTglPulang}
+              onChange={(e) => setFilterTglPulang(e.target.value)}
+              aria-label="Filter Tanggal Kepulangan"
+              className="w-full text-xs sm:text-sm border border-slate-300 rounded-xl px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-teal-500 font-mono tabular-nums"
+            />
+          </div>
+
+          {/* 6. Jenis TAT */}
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+              Jenis TAT
+            </label>
+            <select
+              value={selectedTat}
+              onChange={(e) => setSelectedTat(e.target.value)}
+              aria-label="Filter Jenis TAT"
+              className="w-full text-xs sm:text-sm border border-slate-300 rounded-xl px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+            >
+              <option value="ALL">Semua Jenis TAT</option>
+              {tatOptions.map((t) => (
+                <option key={t} value={t}>
+                  {t}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* 7. Tahun */}
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+              Tahun
+            </label>
+            <select
+              value={selectedYear}
+              onChange={(e) => setSelectedYear(e.target.value)}
+              aria-label="Filter Tahun Laporan"
+              className="w-full text-xs sm:text-sm border border-slate-300 rounded-xl px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-teal-500 tabular-nums"
+            >
+              <option value="ALL">Semua Tahun</option>
+              {availableYears.map((y) => (
+                <option key={y} value={y}>
+                  Tahun {y}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* 8. Bulan */}
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+              Bulan
+            </label>
+            <select
+              value={selectedMonth}
+              onChange={(e) => setSelectedMonth(e.target.value)}
+              aria-label="Filter Bulan Laporan"
+              className="w-full text-xs sm:text-sm border border-slate-300 rounded-xl px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+            >
+              <option value="ALL">Semua Bulan</option>
+              {FULL_MONTHS.map((mName, idx) => {
+                const mCode = String(idx + 1).padStart(2, '0');
+                return (
+                  <option key={mCode} value={mCode}>
+                    {mName}
+                  </option>
+                );
+              })}
+            </select>
+          </div>
+
+          {/* 9. Asal Kedatangan */}
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+              Asal Kedatangan
+            </label>
+            <select
+              value={filterAsal}
+              onChange={(e) => setFilterAsal(e.target.value)}
+              aria-label="Filter Asal Kedatangan"
+              className="w-full text-xs sm:text-sm border border-slate-300 rounded-xl px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+            >
+              <option value="ALL">Semua Asal Kedatangan</option>
+              {asalOptions.map((a) => (
+                <option key={a} value={a}>
+                  {a}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* 10. Sumber Biaya */}
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+              Sumber Biaya
+            </label>
+            <select
+              value={filterBiaya}
+              onChange={(e) => setFilterBiaya(e.target.value)}
+              aria-label="Filter Sumber Biaya"
+              className="w-full text-xs sm:text-sm border border-slate-300 rounded-xl px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+            >
+              <option value="ALL">Semua Sumber Biaya</option>
+              {biayaOptions.map((b) => (
+                <option key={b} value={b}>
+                  {b}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* 11. NIK */}
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+              NIK
+            </label>
+            <input
+              type="text"
+              inputMode="numeric"
+              value={filterNik}
+              onChange={(e) => setFilterNik(e.target.value)}
+              placeholder="Cari 16 digit NIK..."
+              aria-label="Filter NIK"
+              className="w-full text-xs sm:text-sm border border-slate-300 rounded-xl px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-teal-500 font-mono tabular-nums"
+            />
+          </div>
+
+          {/* 12. Nama Ayah / Ibu */}
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+              Nama Ayah / Ibu
+            </label>
+            <input
+              type="text"
+              value={filterOrtu}
+              onChange={(e) => setFilterOrtu(e.target.value)}
+              placeholder="Cari nama ayah atau ibu..."
+              aria-label="Filter Nama Ayah atau Ibu"
+              className="w-full text-xs sm:text-sm border border-slate-300 rounded-xl px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+            />
+          </div>
+
+          {/* 13. Umur (Dewasa atau Anak) */}
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+              Kategori Umur
+            </label>
+            <select
+              value={filterUmurKategori}
+              onChange={(e) =>
+                setFilterUmurKategori(e.target.value as 'ALL' | 'DEWASA' | 'ANAK')
+              }
+              aria-label="Filter Kategori Umur Dewasa atau Anak"
+              className="w-full text-xs sm:text-sm border border-slate-300 rounded-xl px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+            >
+              <option value="ALL">Semua Umur</option>
+              <option value="DEWASA">Dewasa (≥ 18 Thn)</option>
+              <option value="ANAK">Anak (&lt; 18 Thn)</option>
+            </select>
+          </div>
+
+          {/* Status Perawatan */}
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+              Status Perawatan
+            </label>
+            <select
+              value={selectedStatus}
+              onChange={(e) =>
+                setSelectedStatus(
+                  e.target.value as 'ALL' | 'AKTIF' | 'PULANG' | 'UNDER23'
+                )
+              }
+              aria-label="Filter Status Klien"
+              className="w-full text-xs sm:text-sm border border-slate-300 rounded-xl px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+            >
+              <option value="ALL">Semua Status</option>
+              <option value="AKTIF">Aktif Dirawat</option>
+              <option value="PULANG">Sudah Dipulangkan</option>
+              <option value="UNDER23">Pulang &lt; 23 Hari</option>
+            </select>
+          </div>
         </div>
       </div>
 
@@ -854,7 +1308,10 @@ export const ArrivalDischargeChartsView: React.FC<ArrivalDischargeChartsViewProp
                 <th className="py-3 px-3 text-center">No</th>
                 <th className="py-3 px-3">No. RM</th>
                 <th className="py-3 px-3">Nama Klien</th>
+                <th className="py-3 px-3">Umur</th>
                 <th className="py-3 px-3">Konselor</th>
+                <th className="py-3 px-3">TAT</th>
+                <th className="py-3 px-3">Asal &amp; Biaya</th>
                 <th className="py-3 px-3 text-center bg-emerald-800">Tgl Kedatangan</th>
                 <th className="py-3 px-3 text-center bg-violet-800">Tgl Rekomendasi</th>
                 <th className="py-3 px-3 text-center bg-violet-800">Jml Rekomendasi</th>
@@ -867,7 +1324,7 @@ export const ArrivalDischargeChartsView: React.FC<ArrivalDischargeChartsViewProp
             <tbody className="divide-y divide-slate-100">
               {durationRows.length === 0 ? (
                 <tr>
-                  <td colSpan={11} className="py-8 text-center text-slate-400">
+                  <td colSpan={14} className="py-8 text-center text-slate-400">
                     Tidak ada data klien pada filter yang dipilih.
                   </td>
                 </tr>
@@ -911,7 +1368,30 @@ export const ArrivalDischargeChartsView: React.FC<ArrivalDischargeChartsViewProp
                           </span>
                         )}
                       </td>
+                      <td className="py-2.5 px-3 text-slate-700 tabular-nums">
+                        {r.umurNum !== null ? (
+                          <span className="inline-flex items-center gap-1">
+                            <span className="font-mono font-semibold">{r.umurNum} Thn</span>
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                r.umurNum < 18
+                                  ? 'bg-amber-100 text-amber-800'
+                                  : 'bg-slate-100 text-slate-700'
+                              }`}
+                            >
+                              {r.umurNum < 18 ? 'Anak' : 'Dewasa'}
+                            </span>
+                          </span>
+                        ) : (
+                          '-'
+                        )}
+                      </td>
                       <td className="py-2.5 px-3 text-slate-600">{r.konselor}</td>
+                      <td className="py-2.5 px-3 text-slate-700 font-medium">{r.tat}</td>
+                      <td className="py-2.5 px-3 text-slate-600">
+                        <span className="block text-slate-700 font-medium">{r.asal}</span>
+                        <span className="block text-[10px] text-slate-500">{r.biaya}</span>
+                      </td>
                       <td className="py-2.5 px-3 text-center font-mono font-semibold text-emerald-800 bg-emerald-50/40 tabular-nums">
                         {r.tglDatang}
                       </td>

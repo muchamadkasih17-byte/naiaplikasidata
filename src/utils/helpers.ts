@@ -994,28 +994,39 @@ export function composeAlamatRumah(record: {
   return parts.join(', ');
 }
 
-export function isClientFilledByAccount(
+function matchesStaffNameInField(fieldVal: string, staffNameLower: string): boolean {
+  if (!fieldVal || !staffNameLower) return false;
+  const normalized = fieldVal.trim().toLowerCase();
+  if (normalized === staffNameLower) return true;
+  return normalized
+    .split(/[,;/]+/)
+    .some((part) => part.trim() === staffNameLower);
+}
+
+export function getStaffAssignmentRoleForClient(
   client: ClientRecord,
   staff: { id: string; name: string } | null | undefined
-): boolean {
-  if (!staff) return false;
+): 'KONSELOR' | 'ASISTEN' | null {
+  if (!staff) return null;
 
   const staffId = staff.id.trim().toLowerCase();
   const staffName = staff.name.trim().toLowerCase();
-  const konselor = String(client['NAMA KONSELOR'] || '').trim().toLowerCase();
-  const asst = String(client['ASST. KONSELOR'] || '').trim().toLowerCase();
+  const konselor = String(client['NAMA KONSELOR'] || '').trim();
+  const asst = String(client['ASST. KONSELOR'] || '').trim();
 
-  // Fitur 2: Konselor yang dipilih Master Admin & Asisten Konselor yang dipilih Konselor sendiri
-  if (staffName && (konselor === staffName || asst === staffName)) {
-    return true;
+  if (matchesStaffNameInField(konselor, staffName)) {
+    return 'KONSELOR';
+  }
+  if (matchesStaffNameInField(asst, staffName)) {
+    return 'ASISTEN';
   }
 
   // Jika Master Admin belum menentukan konselor, pembuat baris awal tetap memiliki akses
   if (!konselor) {
     const serverCreatorId = String(client._createdById || '').trim().toLowerCase();
     const serverCreatorName = String(client._createdByName || '').trim().toLowerCase();
-    if (serverCreatorId && serverCreatorId === staffId) return true;
-    if (serverCreatorName && serverCreatorName === staffName) return true;
+    if (serverCreatorId && serverCreatorId === staffId) return 'KONSELOR';
+    if (serverCreatorName && serverCreatorName === staffName) return 'KONSELOR';
 
     const rowNum = typeof client._rowNumber === 'number' ? client._rowNumber : undefined;
     const rm = String(client['NO REKAM MEDIS'] || '').trim().toLowerCase();
@@ -1040,10 +1051,17 @@ export function isClientFilledByAccount(
       }
       return false;
     });
-    if (matchedLocal) return true;
+    if (matchedLocal) return 'KONSELOR';
   }
 
-  return false;
+  return null;
+}
+
+export function isClientFilledByAccount(
+  client: ClientRecord,
+  staff: { id: string; name: string } | null | undefined
+): boolean {
+  return getStaffAssignmentRoleForClient(client, staff) !== null;
 }
 
 export function canStaffEditClient(

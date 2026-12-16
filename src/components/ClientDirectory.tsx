@@ -43,6 +43,7 @@ interface ClientDirectoryProps {
   canEditClient: (client: ClientRecord) => boolean;
   canViewDetailClient?: (client: ClientRecord) => boolean;
   isClientInCardsView?: (client: ClientRecord) => boolean;
+  getStaffRoleForClient?: (client: ClientRecord) => 'KONSELOR' | 'ASISTEN' | null;
   onRetry: () => void;
   onSelectClient: (client: ClientRecord) => void;
   onEditClient: (client: ClientRecord) => void;
@@ -128,6 +129,7 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
   canEditClient,
   canViewDetailClient,
   isClientInCardsView,
+  getStaffRoleForClient,
   onRetry,
   onSelectClient,
   onEditClient,
@@ -137,6 +139,7 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
   onOpenForm,
   onOpenUpload,
 }) => {
+  const [staffScope, setStaffScope] = useState<'MINE' | 'ALL'>('MINE');
   const [cardFilter, setCardFilter] = useState<CardFilter>('ALL');
   const [filterNama, setFilterNama] = useState('');
   const [filterRm, setFilterRm] = useState('');
@@ -146,6 +149,24 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
   const [selectedSet, setSelectedSet] = useState<Set<ClientRecord>>(() => new Set());
 
   const todayIso = useMemo(() => getTodayIso(), []);
+
+  const isOwnedByStaff = useMemo(() => {
+    return (client: ClientRecord): boolean => {
+      if (getStaffRoleForClient) return getStaffRoleForClient(client) !== null;
+      if (isClientInCardsView) return isClientInCardsView(client);
+      return canEditClient(client);
+    };
+  }, [getStaffRoleForClient, isClientInCardsView, canEditClient]);
+
+  const mineClientsCount = useMemo(() => {
+    if (isSuperAdmin) return clients.length;
+    return clients.filter(isOwnedByStaff).length;
+  }, [clients, isSuperAdmin, isOwnedByStaff]);
+
+  const scopedClients = useMemo(() => {
+    if (isSuperAdmin || staffScope === 'ALL') return clients;
+    return clients.filter(isOwnedByStaff);
+  }, [clients, isSuperAdmin, staffScope, isOwnedByStaff]);
 
   useEffect(() => {
     setSelectedSet((prev) => {
@@ -166,7 +187,7 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
     let pulangCepat = 0;
     let klienBaru = 0;
 
-    clients.forEach((c) => {
+    scopedClients.forEach((c) => {
       const info = getClientStatusInfo(c, todayIso);
       if (info.key === 'AKTIF' || info.key === 'OBSERVASI') aktif++;
       if (info.key === 'PULANG_CEPAT') pulangCepat++;
@@ -174,12 +195,12 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
     });
 
     return {
-      total: clients.length,
+      total: scopedClients.length,
       aktif,
       pulangCepat,
       klienBaru,
     };
-  }, [clients, todayIso]);
+  }, [scopedClients, todayIso]);
 
   const konselorOptions = useMemo(() => {
     const set = new Set<string>();
@@ -195,7 +216,7 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
     const rmQ = filterRm.trim().toLowerCase();
     const konselorQ = filterKonselor.trim().toLowerCase();
 
-    return clients.filter((client) => {
+    return scopedClients.filter((client) => {
       const statusInfo = getClientStatusInfo(client, todayIso);
 
       if (cardFilter === 'AKTIF' && statusInfo.key !== 'AKTIF' && statusInfo.key !== 'OBSERVASI') {
@@ -238,7 +259,7 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
       return true;
     });
   }, [
-    clients,
+    scopedClients,
     todayIso,
     cardFilter,
     filterStatus,
@@ -248,13 +269,7 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
     filterTanggal,
   ]);
 
-  const mobileCardClients = useMemo(
-    () =>
-      !isSuperAdmin && isClientInCardsView
-        ? filteredClients.filter(isClientInCardsView)
-        : filteredClients,
-    [isSuperAdmin, filteredClients, isClientInCardsView]
-  );
+  const mobileCardClients = filteredClients;
 
   const hasActiveFilter = Boolean(
     cardFilter !== 'ALL' ||
@@ -321,12 +336,12 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-lg sm:text-xl font-bold text-slate-900">
-            Dashboard Data Klien
+            Data Klien
           </h2>
           <p className="text-xs text-slate-500">
             {isSuperAdmin
               ? 'Kelola registrasi, pembagian konselor, dan pemantauan status klien.'
-              : `Daftar klien aktif dan catatan yang ditangani oleh ${loggedInStaffName || 'Konselor'}.`}
+              : `Daftar klien untuk akun ${loggedInStaffName || 'Konselor'} (Konselor & Asisten Konselor tetap bisa mengedit).`}
           </p>
         </div>
 
@@ -366,6 +381,49 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Pilihan Tampilan Khusus Staf: Milik Akun Saya vs Keseluruhan + Keterangan Warna Peran */}
+      {!isSuperAdmin && (
+        <div className="bg-white p-3 sm:p-3.5 rounded-2xl border border-slate-200 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="inline-flex flex-wrap items-center gap-1.5 bg-slate-100 p-1 rounded-xl w-full sm:w-auto">
+            <button
+              type="button"
+              onClick={() => setStaffScope('MINE')}
+              className={`flex-1 sm:flex-initial min-h-[40px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs sm:text-sm rounded-lg transition tabular-nums ${
+                staffScope === 'MINE'
+                  ? 'bg-teal-900 text-white font-bold shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900 font-semibold'
+              }`}
+            >
+              <UserCheck className="w-4 h-4 shrink-0" />
+              <span>Milik Akun Saya ({mineClientsCount})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setStaffScope('ALL')}
+              className={`flex-1 sm:flex-initial min-h-[40px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs sm:text-sm rounded-lg transition tabular-nums ${
+                staffScope === 'ALL'
+                  ? 'bg-teal-900 text-white font-bold shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900 font-semibold'
+              }`}
+            >
+              <Users className="w-4 h-4 shrink-0" />
+              <span>Keseluruhan ({clients.length})</span>
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-teal-50 text-teal-800 border border-teal-200">
+              <span className="w-2.5 h-2.5 rounded-full bg-teal-600" />
+              Konselor
+            </span>
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-violet-50 text-violet-800 border border-violet-200">
+              <span className="w-2.5 h-2.5 rounded-full bg-violet-600" />
+              Asisten Konselor
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* 4 Kartu Statistik Atas */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
@@ -663,21 +721,47 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
                   'Tanpa Nama';
                 const rm = formatCellValue(client['NO REKAM MEDIS']) || 'Belum ada No. RM';
                 const konselor = formatCellValue(client['NAMA KONSELOR']) || 'Belum ditentukan';
+                const asstKonselor = formatCellValue(client['ASST. KONSELOR']);
                 const statusInfo = getClientStatusInfo(client, todayIso);
                 const discharged = isClientDischarged(client);
-                const canView = isSuperAdmin || (canViewDetailClient ? canViewDetailClient(client) : canEditClient(client));
+                const staffRole =
+                  !isSuperAdmin && getStaffRoleForClient
+                    ? getStaffRoleForClient(client)
+                    : null;
+                const canView =
+                  isSuperAdmin ||
+                  (canViewDetailClient ? canViewDetailClient(client) : canEditClient(client));
                 const canEdit = !discharged && canEditClient(client);
+
+                const cardSurfaceClass =
+                  staffRole === 'ASISTEN'
+                    ? 'bg-violet-50/75 border-violet-300'
+                    : staffRole === 'KONSELOR'
+                      ? 'bg-teal-50/55 border-teal-300'
+                      : 'bg-white border-slate-200';
 
                 return (
                   <article
                     key={`${rm}-${namaSementara}-${idx}`}
-                    className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs space-y-3"
+                    className={`rounded-2xl border p-4 shadow-xs space-y-3 ${cardSurfaceClass}`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <h4 className="text-sm font-bold text-slate-900 truncate">
-                          {namaSementara}
-                        </h4>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <h4 className="text-sm font-bold text-slate-900 truncate">
+                            {namaSementara}
+                          </h4>
+                          {staffRole === 'KONSELOR' && (
+                            <span className="px-2 py-0.5 text-[10px] font-bold rounded-md bg-teal-100 text-teal-800 border border-teal-200">
+                              Konselor
+                            </span>
+                          )}
+                          {staffRole === 'ASISTEN' && (
+                            <span className="px-2 py-0.5 text-[10px] font-bold rounded-md bg-violet-100 text-violet-800 border border-violet-200">
+                              Asisten Konselor
+                            </span>
+                          )}
+                        </div>
                         <p className="text-xs font-mono font-semibold text-teal-800 tabular-nums mt-0.5">
                           {rm}
                         </p>
@@ -689,28 +773,35 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
                       </span>
                     </div>
 
-                    <div className="flex items-center justify-between text-xs text-slate-600 pt-2 border-t border-slate-100">
+                    <div className="flex flex-col gap-0.5 text-xs text-slate-600 pt-2 border-t border-slate-200/70">
                       <span className="truncate">
                         Konselor: <strong className="text-slate-800">{konselor}</strong>
                       </span>
+                      {asstKonselor && (
+                        <span className="truncate text-[11px] text-violet-800 font-medium">
+                          Asisten: <strong>{asstKonselor}</strong>
+                        </span>
+                      )}
                     </div>
 
                     <div className="flex items-center justify-end gap-2">
-                      {canView && (
+                      {canView ? (
                         <button
                           type="button"
                           onClick={() => onSelectClient(client)}
-                          className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 rounded-xl transition"
+                          className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-teal-800 bg-white border border-teal-200 hover:bg-teal-50 rounded-xl transition"
                         >
                           <Eye className="w-3.5 h-3.5" />
                           <span>Lihat</span>
                         </button>
+                      ) : (
+                        <span className="text-[11px] text-slate-400 px-2 py-1">Nama saja</span>
                       )}
                       {canEdit && (
                         <button
                           type="button"
                           onClick={() => onEditClient(client)}
-                          className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 rounded-xl transition"
+                          className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 hover:bg-amber-100 rounded-xl transition"
                         >
                           <Pencil className="w-3.5 h-3.5" />
                           <span>Edit</span>
@@ -758,7 +849,7 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
                   )}
                   <th className="py-3.5 px-4">Nama Sementara</th>
                   <th className="py-3.5 px-4">No. RM</th>
-                  <th className="py-3.5 px-4">Konselor</th>
+                  <th className="py-3.5 px-4">Konselor &amp; Asisten</th>
                   <th className="py-3.5 px-4">Status</th>
                   <th className="py-3.5 px-4">Tanggal Kedatangan</th>
                   <th className="py-3.5 px-4 text-right">Aksi</th>
@@ -772,22 +863,30 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
                     'Tanpa Nama';
                   const rm = formatCellValue(client['NO REKAM MEDIS']) || '-';
                   const konselor = formatCellValue(client['NAMA KONSELOR']) || '-';
+                  const asstKonselor = formatCellValue(client['ASST. KONSELOR']);
                   const tglDatang = formatCellValue(getTanggalKedatanganRaw(client), true) || '-';
                   const statusInfo = getClientStatusInfo(client, todayIso);
                   const discharged = isClientDischarged(client);
-                  const canView = isSuperAdmin || (canViewDetailClient ? canViewDetailClient(client) : canEditClient(client));
+                  const staffRole =
+                    !isSuperAdmin && getStaffRoleForClient
+                      ? getStaffRoleForClient(client)
+                      : null;
+                  const canView =
+                    isSuperAdmin ||
+                    (canViewDetailClient ? canViewDetailClient(client) : canEditClient(client));
                   const canEdit = !discharged && canEditClient(client);
                   const isSelected = selectedSet.has(client);
 
+                  const rowClass = isSelected
+                    ? 'bg-teal-50/60 hover:bg-teal-50'
+                    : staffRole === 'ASISTEN'
+                      ? 'bg-violet-50/65 hover:bg-violet-100/60 transition-colors'
+                      : staffRole === 'KONSELOR'
+                        ? 'bg-teal-50/45 hover:bg-teal-100/50 transition-colors'
+                        : 'hover:bg-slate-50/80 transition-colors';
+
                   return (
-                    <tr
-                      key={`${rm}-${namaSementara}-${idx}`}
-                      className={
-                        isSelected
-                          ? 'bg-teal-50/60 hover:bg-teal-50'
-                          : 'hover:bg-slate-50/80 transition-colors'
-                      }
-                    >
+                    <tr key={`${rm}-${namaSementara}-${idx}`} className={rowClass}>
                       {isSuperAdmin && (
                         <td className="py-3 px-4 text-center">
                           <input
@@ -815,7 +914,26 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
                       <td className="py-3 px-4 font-mono text-xs font-semibold text-teal-800 tabular-nums">
                         {rm}
                       </td>
-                      <td className="py-3 px-4 text-slate-700">{konselor}</td>
+                      <td className="py-3 px-4 text-slate-700">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-medium text-slate-800">{konselor}</span>
+                          {staffRole === 'KONSELOR' && (
+                            <span className="px-2 py-0.5 text-[10px] font-bold rounded-md bg-teal-100 text-teal-800 border border-teal-200">
+                              Konselor
+                            </span>
+                          )}
+                          {staffRole === 'ASISTEN' && (
+                            <span className="px-2 py-0.5 text-[10px] font-bold rounded-md bg-violet-100 text-violet-800 border border-violet-200">
+                              Asisten Konselor
+                            </span>
+                          )}
+                        </div>
+                        {asstKonselor && (
+                          <span className="block text-[11px] text-violet-800 font-medium mt-0.5">
+                            Asst: {asstKonselor}
+                          </span>
+                        )}
+                      </td>
                       <td className="py-3 px-4">
                         <span
                           className={`inline-flex px-2.5 py-0.5 text-xs font-bold rounded-lg whitespace-nowrap ${statusInfo.badgeClass}`}
@@ -832,7 +950,7 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
                             <button
                               type="button"
                               onClick={() => onSelectClient(client)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-teal-800 bg-teal-50 hover:bg-teal-800 hover:text-white rounded-lg transition"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-teal-800 bg-white border border-teal-200 hover:bg-teal-800 hover:text-white rounded-lg transition"
                             >
                               <Eye className="w-3.5 h-3.5" />
                               <span>Lihat</span>
@@ -844,7 +962,7 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
                             <button
                               type="button"
                               onClick={() => onEditClient(client)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-amber-800 bg-amber-50 hover:bg-amber-600 hover:text-white rounded-lg transition"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 hover:bg-amber-600 hover:text-white rounded-lg transition"
                             >
                               <Pencil className="w-3.5 h-3.5" />
                               <span>Edit</span>

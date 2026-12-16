@@ -29,6 +29,8 @@ export interface ImportedRowCandidate {
   sourceRowIndex: number; // 1-based row number in source spreadsheet
   record: ClientRecord;
   hasNameOrRm: boolean;
+  lookupName: string;
+  lookupRm: string;
   matchedExistingClient: ClientRecord | null;
 }
 
@@ -550,17 +552,26 @@ export function buildImportedClients(
   headerRowIndex: number,
   columnMapping: Record<number, string>,
   existingClients: ClientRecord[],
-  selectedGroups?: Set<ImportGroupKey>
+  selectedGroups?: Set<ImportGroupKey>,
+  selectedColumns?: Set<string>
 ): ImportedRowCandidate[] {
   const byRm = new Map<string, ClientRecord>();
   const byNama = new Map<string, ClientRecord>();
+  const byNamaSementara = new Map<string, ClientRecord>();
 
   existingClients.forEach((c) => {
     const rm = String(c['NO REKAM MEDIS'] || '').trim().toUpperCase();
     const nama = String(c['NAMA LENGKAP'] || '').trim().toUpperCase();
+    const namaSem = String(c['NAMA SEMENTARA'] || '').trim().toUpperCase();
     if (rm) byRm.set(rm, c);
     if (nama) byNama.set(nama, c);
+    if (namaSem) byNamaSementara.set(namaSem, c);
   });
+
+  const isColumnAllowed = (targetKey: string): boolean => {
+    if (selectedColumns) return selectedColumns.has(targetKey);
+    return isTargetKeyAllowedByGroups(targetKey, selectedGroups);
+  };
 
   const candidates: ImportedRowCandidate[] = [];
 
@@ -568,13 +579,22 @@ export function buildImportedClients(
     const row = rawRows[r] || [];
     const record = createEmptyClientForm();
     let hasAnyRawValue = false;
+    let rawLookupRm = '';
+    let rawLookupNama = '';
+    let rawLookupNamaSementara = '';
 
     Object.entries(columnMapping).forEach(([colIdxStr, targetKey]) => {
       if (!targetKey) return;
-      if (!isTargetKeyAllowedByGroups(targetKey, selectedGroups)) return;
       const colIdx = Number(colIdxStr);
       const rawCell = row[colIdx];
       if (rawCell === undefined || rawCell === null || String(rawCell).trim() === '') return;
+
+      const trimmedVal = String(rawCell).trim();
+      if (targetKey === 'NO REKAM MEDIS') rawLookupRm = trimmedVal;
+      if (targetKey === 'NAMA LENGKAP') rawLookupNama = trimmedVal;
+      if (targetKey === 'NAMA SEMENTARA') rawLookupNamaSementara = trimmedVal;
+
+      if (!isColumnAllowed(targetKey)) return;
 
       hasAnyRawValue = true;
 
@@ -583,24 +603,27 @@ export function buildImportedClients(
       } else if (BOOLEAN_FIELD_KEYS.has(targetKey)) {
         record[targetKey] = isAffirmative(rawCell) ? 'Ya' : 'Tidak';
       } else {
-        record[targetKey] = String(rawCell).trim();
+        record[targetKey] = trimmedVal;
       }
     });
 
-    if (!hasAnyRawValue) continue;
+    const hasIdentifier = Boolean(rawLookupRm || rawLookupNama || rawLookupNamaSementara);
+    if (!hasAnyRawValue && !hasIdentifier) continue;
 
-    // Auto-lengkapi field turunan jika kosong
-    if (!record['BULAN'] && record['TANGGAL KEDATANGAN']) {
-      const m = getMonthNameFromDate(record['TANGGAL KEDATANGAN']);
-      if (m) record['BULAN'] = m;
-    } else if (record['BULAN']) {
-      const matchedBulan = BULAN_OPTIONS.find(
-        (b) => b.toLowerCase() === String(record['BULAN']).trim().toLowerCase()
-      );
-      if (matchedBulan) record['BULAN'] = matchedBulan;
+    // Auto-lengkapi field turunan hanya jika kolom targetnya ikut dipilih
+    if (isColumnAllowed('BULAN')) {
+      if (!record['BULAN'] && record['TANGGAL KEDATANGAN']) {
+        const m = getMonthNameFromDate(record['TANGGAL KEDATANGAN']);
+        if (m) record['BULAN'] = m;
+      } else if (record['BULAN']) {
+        const matchedBulan = BULAN_OPTIONS.find(
+          (b) => b.toLowerCase() === String(record['BULAN']).trim().toLowerCase()
+        );
+        if (matchedBulan) record['BULAN'] = matchedBulan;
+      }
     }
 
-    if (!record['UMUR'] && record['TANGGAL LAHIR']) {
+    if (isColumnAllowed('UMUR') && !record['UMUR'] && record['TANGGAL LAHIR']) {
       const age = calculateAgeFromBirthDate(record['TANGGAL LAHIR']);
       if (age) record['UMUR'] = age;
     }
@@ -611,51 +634,59 @@ export function buildImportedClients(
         record['TANGGAL KEPULANGAN']
       );
       if (days !== null) {
-        if (!record['LAMA PERAWATAN']) {
+        if (isColumnAllowed('LAMA PERAWATAN') && !record['LAMA PERAWATAN']) {
           record['LAMA PERAWATAN'] = `${days} Hari`;
         }
-        if (!record['JML PULANG']) {
-          record['JML PULANG'] = record['LAMA PERAWATAN'];
+        if (isColumnAllowed('JML PULANG') && !record['JML PULANG']) {
+          record['JML PULANG'] = record['LAMA PERAWATAN'] || `${days} Hari`;
         }
-        if (!record['23 HARI']) {
+        if (isColumnAllowed('23 HARI') && !record['23 HARI']) {
           record['23 HARI'] = calculate23HariStatus(
             record['TANGGAL KEDATANGAN'],
             record['TANGGAL KEPULANGAN']
           );
         }
       }
-    } else if (record['LAMA PERAWATAN'] && !record['JML PULANG']) {
+    } else if (isColumnAllowed('JML PULANG') && record['LAMA PERAWATAN'] && !record['JML PULANG']) {
       record['JML PULANG'] = record['LAMA PERAWATAN'];
     }
 
-    if (record['NAMA KELUARGA (BS DIHUB)']) {
+    if (isColumnAllowed('NAMA KELUARGA (BS DIHUB)') && record['NAMA KELUARGA (BS DIHUB)']) {
       const parsedFamily = parseFamilyContactsString(record['NAMA KELUARGA (BS DIHUB)']);
       const extractedPhones = extractPhonesFromFamilyContacts(parsedFamily);
       if (extractedPhones) {
         record['NAMA KELUARGA (BS DIHUB)'] = formatFamilyContactsNamesOnly(parsedFamily);
-        if (!String(record['NO TELEPON/ HP'] || '').trim()) {
+        if (
+          isColumnAllowed('NO TELEPON/ HP') &&
+          !String(record['NO TELEPON/ HP'] || '').trim()
+        ) {
           record['NO TELEPON/ HP'] = extractedPhones;
         }
       }
     }
 
-    const rmKey = String(record['NO REKAM MEDIS'] || '').trim().toUpperCase();
-    const namaKey = String(record['NAMA LENGKAP'] || '').trim().toUpperCase();
-    const namaSementaraKey = String(record['NAMA SEMENTARA'] || '').trim().toUpperCase();
+    const rmKey = rawLookupRm.toUpperCase();
+    const namaKey = rawLookupNama.toUpperCase();
+    const namaSementaraKey = rawLookupNamaSementara.toUpperCase();
     const hasNameOrRm = Boolean(rmKey || namaKey || namaSementaraKey);
 
-    // Abaikan baris template/sampah yang tidak punya nama maupun rekam medis
-    if (!hasNameOrRm && !record['NIK'] && !record['TANGGAL KEDATANGAN']) {
+    // Abaikan baris template/sampah yang tidak punya nama maupun rekam medis maupun data terpilih
+    if (!hasNameOrRm && !record['NIK'] && !record['TANGGAL KEDATANGAN'] && !hasAnyRawValue) {
       continue;
     }
 
     const matchedExistingClient =
-      (rmKey && byRm.get(rmKey)) || (namaKey && byNama.get(namaKey)) || null;
+      (rmKey && byRm.get(rmKey)) ||
+      (namaKey && byNama.get(namaKey)) ||
+      (namaSementaraKey && byNamaSementara.get(namaSementaraKey)) ||
+      null;
 
     candidates.push({
       sourceRowIndex: r + 1,
       record,
       hasNameOrRm,
+      lookupName: rawLookupNama || rawLookupNamaSementara,
+      lookupRm: rawLookupRm,
       matchedExistingClient,
     });
   }

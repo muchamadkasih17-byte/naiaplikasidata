@@ -38,6 +38,7 @@ import {
   formatCellValue,
   getEarlyDischargeAlertsForMasterAdmin,
   getPendingStaffClientTasks,
+  getStaffAssignmentRoleForClient,
   getStoredBrandLogo,
   getStoredStaffAvatars,
   isClientDischarged,
@@ -51,6 +52,7 @@ import {
 import { AppLoginScreen } from './components/AppLoginScreen';
 import { BrandLogoImage } from './components/BrandLogoImage';
 import { StaffAvatar } from './components/StaffAvatar';
+import { DashboardView } from './components/DashboardView';
 import { ClientDirectory } from './components/ClientDirectory';
 import { ClientFormModal } from './components/ClientFormModal';
 import { ClientDetailModal } from './components/ClientDetailModal';
@@ -762,7 +764,11 @@ export default function App() {
   };
 
   const handleOpenDetailClient = (client: ClientRecord) => {
-    if (!isSuperAdmin && !canEditClient(client)) {
+    if (
+      !isSuperAdmin &&
+      !canEditClient(client) &&
+      !isClientFilledByAccount(client, loggedInStaff)
+    ) {
       setToastVariant('warning');
       setToastMessage(
         'Akses terbatas: Hanya Master Admin, Konselor terpilih, atau Asisten Konselor terpilih yang dapat melihat detail klien ini.'
@@ -1238,29 +1244,19 @@ export default function App() {
       {/* Main Content Area */}
       <div className="md:pl-60 pb-20 md:pb-8">
         <main className="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-5">
-          {/* Screen 1: Dashboard */}
+          {/* Screen 1: Dashboard (Statistik + Diagram Kedatangan Klien, tanpa daftar klien) */}
           {activeView === 'dashboard' && (
-            <ClientDirectory
+            <DashboardView
               clients={clients}
               isLoading={isLoading}
               error={error}
               isSuperAdmin={isSuperAdmin}
               loggedInStaffName={loggedInStaff.name}
-              canEditClient={canEditClient}
-              canViewDetailClient={(client) =>
-                isSuperAdmin ||
-                canEditClient(client) ||
-                isClientFilledByAccount(client, loggedInStaff)
-              }
-              isClientInCardsView={(client) => isClientFilledByAccount(client, loggedInStaff)}
               onRetry={() => void loadClients()}
-              onSelectClient={handleOpenDetailClient}
-              onEditClient={handleEditClient}
-              onDeleteClient={handleRequestDeleteClient}
-              onBulkDeleteClients={handleBulkDeleteClients}
-              onNotify={(msg) => setToastMessage(msg)}
               onOpenForm={handleOpenCreateForm}
               onOpenUpload={isSuperAdmin ? () => handleSelectView('impor') : undefined}
+              onOpenKlien={() => handleSelectView('klien')}
+              onNotify={(msg) => setToastMessage(msg)}
             />
           )}
 
@@ -1310,6 +1306,9 @@ export default function App() {
                     isClientFilledByAccount(client, loggedInStaff)
                   }
                   isClientInCardsView={(client) => isClientFilledByAccount(client, loggedInStaff)}
+                  getStaffRoleForClient={(client) =>
+                    getStaffAssignmentRoleForClient(client, loggedInStaff)
+                  }
                   onRetry={() => void loadClients()}
                   onSelectClient={handleOpenDetailClient}
                   onEditClient={handleEditClient}
