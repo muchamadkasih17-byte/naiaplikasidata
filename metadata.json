@@ -1,6 +1,8 @@
 {
-  "name": "Sistem Pendataan & Rekap Klien Rehabilitasi",
+  "name": "Remix Sistem Pendataan \u0026 Rekap Klien Rehabilitasi",
   "description": "Aplikasi web pendataan, rekapitulasi, dan manajemen rekam medis klien rehabilitasi terintegrasi Google Apps Script.",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }
