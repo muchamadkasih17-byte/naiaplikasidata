@@ -81,6 +81,8 @@ export interface ClientRecord {
   'STATUS KEPULANGAN'?: string;
   'TANGGAL SEHARUSNYA PULANG'?: string;
   'JUMLAH HARI SEHARUSNYA'?: string;
+  'ALASAN PULANG'?: string;
+  'CATATAN KEPULANGAN'?: string;
 
   _rowNumber?: number;
   _createdById?: string;
@@ -212,10 +214,10 @@ export const SECTION_METADATA: Array<{
   },
   {
     id: 3,
-    title: 'Identitas, Keluarga & Dokumen Klien',
+    title: 'Identitas & Keluarga Klien',
     shortTitle: 'Identitas',
     description:
-      'Nama sesuai KTP, jenis perawatan, TAT, NIK, orang tua, tanggal lahir, kontak keluarga, foto KTP / SIM / Paspor, Foto KK, serta upload Foto Kedatangan di akhir bagian identitas.',
+      'Nama sesuai KTP, jenis perawatan, TAT, NIK, orang tua, tanggal lahir, pendidikan, pekerjaan, dan kontak keluarga.',
   },
   {
     id: 4,
@@ -225,10 +227,10 @@ export const SECTION_METADATA: Array<{
   },
   {
     id: 5,
-    title: 'Riwayat Klien & Foto',
+    title: 'Riwayat & Foto',
     shortTitle: 'Riwayat & Foto',
     description:
-      'Riwayat penggunaan zat, kesehatan, perawatan sebelumnya, upload Foto Konseling, serta tampilan riwayat lengkap 3 foto klien (Kedatangan, Konseling, dan Kepulangan).',
+      'Riwayat penggunaan zat, kesehatan, perawatan sebelumnya, serta upload Foto Klien, Foto KTP, dan Foto KK.',
   },
 ];
 
@@ -308,6 +310,8 @@ export const ALL_55_COLUMNS: ColumnDefinition[] = [
   { key: 'STATUS KEPULANGAN', label: 'STATUS KEPULANGAN', section: 2 },
   { key: 'TANGGAL SEHARUSNYA PULANG', label: 'TANGGAL SEHARUSNYA PULANG', section: 2, isDate: true },
   { key: 'JUMLAH HARI SEHARUSNYA', label: 'JUMLAH HARI SEHARUSNYA', section: 2 },
+  { key: 'ALASAN PULANG', label: 'ALASAN PULANG', section: 2 },
+  { key: 'CATATAN KEPULANGAN', label: 'CATATAN KEPULANGAN', section: 2 },
 ];
 
 export const TEMPLATE_SINGKAT_HEADERS: readonly string[] = [
@@ -444,5 +448,7 @@ export function createEmptyClientForm(): ClientRecord {
     'STATUS KEPULANGAN': '',
     'TANGGAL SEHARUSNYA PULANG': '',
     'JUMLAH HARI SEHARUSNYA': '',
+    'ALASAN PULANG': '',
+    'CATATAN KEPULANGAN': '',
   };
 }

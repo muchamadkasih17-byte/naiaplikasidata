@@ -91,7 +91,9 @@ var EXTRA_HEADERS = [
   'FOTO KK',
   'STATUS KEPULANGAN',
   'TANGGAL SEHARUSNYA PULANG',
-  'JUMLAH HARI SEHARUSNYA'
+  'JUMLAH HARI SEHARUSNYA',
+  'ALASAN PULANG',
+  'CATATAN KEPULANGAN'
 ];
 
 var BULAN_NAMES = [
@@ -2608,7 +2610,9 @@ function doPost(e) {
         hKey === 'TANGGAL KEPULANGAN' ||
         hKey === '23 HARI' ||
         hKey === 'LAMA PERAWATAN' ||
-        hKey === 'JML PULANG'
+        hKey === 'JML PULANG' ||
+        hKey === 'ALASAN PULANG' ||
+        hKey === 'CATATAN KEPULANGAN'
       )) {
         continue; // Pertahankan nilai kepulangan yang sudah dikunci
       }
@@ -2626,6 +2630,8 @@ function doPost(e) {
       if (map['23 HARI'] !== undefined) rowOut[map['23 HARI']] = '';
       if (map['LAMA PERAWATAN'] !== undefined) rowOut[map['LAMA PERAWATAN']] = '';
       if (map['JML PULANG'] !== undefined) rowOut[map['JML PULANG']] = '';
+      if (map['ALASAN PULANG'] !== undefined) rowOut[map['ALASAN PULANG']] = '';
+      if (map['CATATAN KEPULANGAN'] !== undefined) rowOut[map['CATATAN KEPULANGAN']] = '';
     }
 
     // Set URL foto hasil upload ke kolom masing-masing

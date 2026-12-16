@@ -10,6 +10,7 @@ import {
   RotateCcw,
   SlidersHorizontal,
   Upload,
+  X,
 } from 'lucide-react';
 import { ALL_55_COLUMNS, ClientPostPayload, ClientRecord } from '../types/client';
 import {
@@ -27,7 +28,10 @@ import {
   buildImportedClients,
   detectHeaderRowIndex,
   downloadSpreadsheetTemplateXlsx,
+  IMPORT_GROUP_OPTIONS,
   ImportedRowCandidate,
+  ImportGroupKey,
+  isTargetKeyAllowedByGroups,
   ParsedWorkbookData,
   parseGoogleSheetUrl,
   parseSpreadsheetFile,
@@ -42,12 +46,14 @@ interface SpreadsheetImportViewProps {
   existingClients: ClientRecord[];
   onImportComplete: (summaryText: string) => void;
   onNotify: (message: string) => void;
+  onCancel?: () => void;
 }
 
 export const SpreadsheetImportView: React.FC<SpreadsheetImportViewProps> = ({
   existingClients,
   onImportComplete,
   onNotify,
+  onCancel,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const cancelImportRef = useRef(false);
@@ -59,6 +65,10 @@ export const SpreadsheetImportView: React.FC<SpreadsheetImportViewProps> = ({
   const [headerRowIndex, setHeaderRowIndex] = useState<number>(0);
   const [columnMapping, setColumnMapping] = useState<Record<number, string>>({});
   const [showMappingPanel, setShowMappingPanel] = useState(false);
+
+  const [selectedGroups, setSelectedGroups] = useState<Set<ImportGroupKey>>(
+    () => new Set<ImportGroupKey>(['data_diri', 'identitas', 'alamat', 'riwayat', 'konselor'])
+  );
 
   const [duplicateMode, setDuplicateMode] = useState<DuplicateMode>('skip');
   const [selectedRows, setSelectedRows] = useState<Set<number>>(() => new Set());
@@ -90,14 +100,31 @@ export const SpreadsheetImportView: React.FC<SpreadsheetImportViewProps> = ({
       workbookData.rawRows,
       headerRowIndex,
       columnMapping,
-      existingClients
+      existingClients,
+      selectedGroups
     );
-  }, [workbookData, headerRowIndex, columnMapping, existingClients]);
+  }, [workbookData, headerRowIndex, columnMapping, existingClients, selectedGroups]);
 
   const mappedColumnCount = useMemo(
-    () => Object.values(columnMapping).filter(Boolean).length,
-    [columnMapping]
+    () =>
+      Object.values(columnMapping).filter(
+        (key) => Boolean(key) && isTargetKeyAllowedByGroups(key, selectedGroups)
+      ).length,
+    [columnMapping, selectedGroups]
   );
+
+  const toggleGroup = (group: ImportGroupKey) => {
+    setSelectedGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(group)) {
+        if (next.size === 1) return prev; // Minimal 1 kelompok aktif
+        next.delete(group);
+      } else {
+        next.add(group);
+      }
+      return next;
+    });
+  };
 
   const applyParsedWorkbook = (parsed: ParsedWorkbookData) => {
     const detectedHeaderIdx = detectHeaderRowIndex(parsed.rawRows);
@@ -107,7 +134,8 @@ export const SpreadsheetImportView: React.FC<SpreadsheetImportViewProps> = ({
       parsed.rawRows,
       detectedHeaderIdx,
       suggestedMap,
-      existingClients
+      existingClients,
+      selectedGroups
     );
 
     setWorkbookData(parsed);
@@ -203,7 +231,8 @@ export const SpreadsheetImportView: React.FC<SpreadsheetImportViewProps> = ({
       workbookData.rawRows,
       idx,
       suggestedMap,
-      existingClients
+      existingClients,
+      selectedGroups
     );
     setHeaderRowIndex(idx);
     setColumnMapping(suggestedMap);
@@ -216,7 +245,6 @@ export const SpreadsheetImportView: React.FC<SpreadsheetImportViewProps> = ({
       if (!targetKey) {
         delete next[colIdx];
       } else {
-        // Pastikan 1 kolom sistem hanya dipetakan dari 1 kolom sumber
         Object.keys(next).forEach((k) => {
           if (next[Number(k)] === targetKey) {
             delete next[Number(k)];
@@ -268,10 +296,11 @@ export const SpreadsheetImportView: React.FC<SpreadsheetImportViewProps> = ({
     if (selectedCandidates.length === 0 || isImporting) return;
 
     const hasNameMapping = Object.values(columnMapping).includes('NAMA LENGKAP');
+    const hasTempNameMapping = Object.values(columnMapping).includes('NAMA SEMENTARA');
     const hasRmMapping = Object.values(columnMapping).includes('NO REKAM MEDIS');
-    if (!hasNameMapping && !hasRmMapping) {
+    if (!hasNameMapping && !hasTempNameMapping && !hasRmMapping) {
       setParseError(
-        'Minimal kolom "NAMA LENGKAP" atau "NO REKAM MEDIS" harus dipetakan sebelum mengimpor data.'
+        'Minimal kolom "NAMA LENGKAP", "NAMA SEMENTARA", atau "NO REKAM MEDIS" harus dipetakan sebelum menyimpan data.'
       );
       setShowMappingPanel(true);
       return;
@@ -294,8 +323,12 @@ export const SpreadsheetImportView: React.FC<SpreadsheetImportViewProps> = ({
 
       const item = selectedCandidates[i];
       const displayName =
-        String(item.record['NAMA LENGKAP'] || item.record['NO REKAM MEDIS'] || '').trim() ||
-        `Baris ${item.sourceRowIndex}`;
+        String(
+          item.record['NAMA LENGKAP'] ||
+            item.record['NAMA SEMENTARA'] ||
+            item.record['NO REKAM MEDIS'] ||
+            ''
+        ).trim() || `Baris ${item.sourceRowIndex}`;
 
       setImportProgress({
         current: i + 1,
@@ -339,14 +372,20 @@ export const SpreadsheetImportView: React.FC<SpreadsheetImportViewProps> = ({
         skipResequence: true,
       };
 
+      // Bila update dan suatu kelompok tidak dicentang, pertahankan data lama untuk kelompok tersebut
       if (useUpdate && item.matchedExistingClient) {
-        payload.rowNumber = item.matchedExistingClient._rowNumber;
-        payload.originalNoRekamMedis = String(
-          item.matchedExistingClient['NO REKAM MEDIS'] || ''
-        ).trim();
-        payload.originalNamaLengkap = String(
-          item.matchedExistingClient['NAMA LENGKAP'] || ''
-        ).trim();
+        const existing = item.matchedExistingClient;
+        ALL_55_COLUMNS.forEach((col) => {
+          if (!isTargetKeyAllowedByGroups(col.key, selectedGroups)) {
+            const oldVal = existing[col.key];
+            if (oldVal !== undefined) {
+              payload[col.key] = oldVal;
+            }
+          }
+        });
+        payload.rowNumber = existing._rowNumber;
+        payload.originalNoRekamMedis = String(existing['NO REKAM MEDIS'] || '').trim();
+        payload.originalNamaLengkap = String(existing['NAMA LENGKAP'] || '').trim();
       }
 
       try {
@@ -386,206 +425,261 @@ export const SpreadsheetImportView: React.FC<SpreadsheetImportViewProps> = ({
       if (created > 0) parts.push(`${created} data baru ditambahkan`);
       if (updated > 0) parts.push(`${updated} data diperbarui`);
       if (skipped > 0) parts.push(`${skipped} duplikat dilewati`);
-      onImportComplete(`Impor selesai: ${parts.join(', ')}.${reseqNote}`);
+      onImportComplete(`Upload data selesai: ${parts.join(', ')}.${reseqNote}`);
     } else if (skipped > 0 && failed.length === 0) {
       onNotify(`${skipped} baris dilewati karena sudah ada di Spreadsheet.`);
     }
   };
 
   return (
-    <div className="space-y-6">
-      {/* Header & Template Download */}
-      <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+    <div className="space-y-5">
+      {/* Header */}
+      <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div className="flex items-center gap-3.5 min-w-0">
-          <div className="w-11 h-11 rounded-xl bg-nawasena-50 text-nawasena-700 flex items-center justify-center shrink-0">
-            <FileSpreadsheet className="w-6 h-6" />
+          <div className="w-11 h-11 rounded-xl bg-teal-900 text-white flex items-center justify-center shrink-0">
+            <FileSpreadsheet className="w-5 h-5" />
           </div>
           <div className="min-w-0">
-            <h2 className="text-base font-bold text-slate-900">
-              Impor Data dari File Spreadsheet yang Sudah Ada
+            <h2 className="text-base sm:text-lg font-bold text-slate-900">
+              Upload Data Dari Luar / Tarik Data
             </h2>
             <p className="text-xs text-slate-500">
-              Unggah file Excel (.xlsx / .xls), CSV, atau ambil langsung dari tautan Google Spreadsheet untuk digabungkan ke database klien.
+              Pilih file Excel atau CSV, tentukan kelompok data yang ditarik, lalu periksa tabel pratinjau sebelum menyimpan.
             </p>
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={downloadSpreadsheetTemplateXlsx}
-          className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-nawasena-700 bg-nawasena-50 hover:bg-nawasena-100 border border-teal-200 rounded-xl transition whitespace-nowrap shrink-0"
-        >
-          <Download className="w-4 h-4" />
-          <span>Unduh Template Excel (.xlsx)</span>
-        </button>
-      </div>
-
-      {/* Pilihan Sumber Input (File Lokal vs Tautan Google Sheets) */}
-      <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
-          <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-xl">
+        <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto justify-end">
+          <button
+            type="button"
+            onClick={downloadSpreadsheetTemplateXlsx}
+            className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-xl transition whitespace-nowrap"
+          >
+            <Download className="w-4 h-4" />
+            <span>Template Excel</span>
+          </button>
+          {onCancel && (
             <button
               type="button"
+              onClick={onCancel}
               disabled={isImporting}
-              onClick={() => {
-                setSourceMode('file');
-                setParseError(null);
-              }}
-              className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg transition whitespace-nowrap shrink-0 ${
-                sourceMode === 'file'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition whitespace-nowrap disabled:opacity-50"
             >
-              <Upload className="w-3.5 h-3.5" />
-              <span>Unggah File Excel / CSV</span>
-            </button>
-            <button
-              type="button"
-              disabled={isImporting}
-              onClick={() => {
-                setSourceMode('url');
-                setParseError(null);
-              }}
-              className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg transition whitespace-nowrap shrink-0 ${
-                sourceMode === 'url'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Link2 className="w-3.5 h-3.5" />
-              <span>Dari Tautan Google Sheets</span>
-            </button>
-          </div>
-
-          {workbookData && (
-            <button
-              type="button"
-              disabled={isImporting}
-              onClick={handleResetImport}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition whitespace-nowrap shrink-0"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Ganti File / Reset</span>
+              <X className="w-4 h-4" />
+              <span>Batal</span>
             </button>
           )}
         </div>
-
-        {sourceMode === 'file' ? (
-          <div>
-            <input
-              ref={fileInputRef}
-              id="spreadsheet-file-input"
-              type="file"
-              accept=".xlsx,.xls,.csv,.ods"
-              onChange={handleFileInputChange}
-              className="sr-only"
-            />
-            <div
-              onDragOver={(e) => {
-                e.preventDefault();
-                setIsDragging(true);
-              }}
-              onDragLeave={() => setIsDragging(false)}
-              onDrop={handleDrop}
-              onClick={() => !isParsing && !isImporting && fileInputRef.current?.click()}
-              role="button"
-              tabIndex={0}
-              onKeyDown={(e) => {
-                if ((e.key === 'Enter' || e.key === ' ') && !isParsing && !isImporting) {
-                  e.preventDefault();
-                  fileInputRef.current?.click();
-                }
-              }}
-              className={`rounded-2xl border-2 border-dashed px-6 py-8 text-center cursor-pointer transition ${
-                isDragging
-                  ? 'border-nawasena-600 bg-nawasena-50/70'
-                  : 'border-slate-300 bg-slate-50/60 hover:border-nawasena-500 hover:bg-nawasena-50/30'
-              }`}
-            >
-              {isParsing ? (
-                <div className="flex flex-col items-center gap-2 text-slate-600">
-                  <Loader2 className="w-8 h-8 text-nawasena-600 animate-spin" />
-                  <p className="text-sm font-semibold text-slate-800">
-                    Membaca isi spreadsheet...
-                  </p>
-                </div>
-              ) : (
-                <div className="flex flex-col items-center gap-2">
-                  <div className="w-12 h-12 rounded-2xl bg-nawasena-100 text-nawasena-700 flex items-center justify-center">
-                    <Upload className="w-6 h-6" />
-                  </div>
-                  <p className="text-sm font-bold text-slate-900">
-                    {workbookData
-                      ? `File dimuat: ${workbookData.fileName}`
-                      : 'Pilih atau seret file spreadsheet ke sini'}
-                  </p>
-                  <p className="text-xs text-slate-500 max-w-xl">
-                    Mendukung file <strong className="text-slate-700">.xlsx, .xls, .csv,</strong> dan{' '}
-                    <strong className="text-slate-700">.ods</strong> hasil unduhan dari Google Sheets maupun Microsoft Excel.
-                  </p>
-                </div>
-              )}
-            </div>
-          </div>
-        ) : (
-          <form onSubmit={(e) => void handleFetchGoogleSheetUrl(e)} className="space-y-3">
-            <label
-              htmlFor="gsheet-url-input"
-              className="block text-xs font-semibold text-slate-700"
-            >
-              Tempel Tautan Google Spreadsheet
-            </label>
-            <div className="flex flex-col sm:flex-row gap-2.5">
-              <input
-                id="gsheet-url-input"
-                type="url"
-                value={sheetUrlInput}
-                onChange={(e) => setSheetUrlInput(e.target.value)}
-                placeholder="https://docs.google.com/spreadsheets/d/1AbC.../edit#gid=0"
-                className="flex-1 px-3.5 py-2.5 text-xs font-mono border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-nawasena-500 focus:border-nawasena-500"
-              />
-              <button
-                type="submit"
-                disabled={isParsing || isImporting}
-                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-nawasena-600 hover:bg-nawasena-700 rounded-xl transition whitespace-nowrap shrink-0 disabled:opacity-60"
-              >
-                {isParsing ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Mengambil Data...</span>
-                  </>
-                ) : (
-                  <>
-                    <RefreshCw className="w-4 h-4" />
-                    <span>Muat Spreadsheet</span>
-                  </>
-                )}
-              </button>
-            </div>
-            <p className="text-[11px] text-slate-500">
-              Agar dapat dibaca langsung dari tautan, pastikan izin berbagi Google Sheets disetel ke{' '}
-              <strong>Siapa saja yang memiliki tautan (Lihat)</strong>. Jika bersifat privat, unduh dulu sebagai <strong>Excel (.xlsx)</strong> lalu unggah di tab sebelah.
-            </p>
-          </form>
-        )}
-
-        {parseError && (
-          <div
-            role="alert"
-            className="flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800"
-          >
-            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-            <span>{parseError}</span>
-          </div>
-        )}
       </div>
 
-      {/* Konfigurasi Sheet, Pemetaan Kolom & Pratinjau Data */}
+      {/* Pilihan Sumber File & Kelompok Data */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
+        {/* Kiri: Sumber File Excel / CSV atau Tautan */}
+        <div className="xl:col-span-7 bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+            <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-xl">
+              <button
+                type="button"
+                disabled={isImporting}
+                onClick={() => {
+                  setSourceMode('file');
+                  setParseError(null);
+                }}
+                className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-lg transition whitespace-nowrap ${
+                  sourceMode === 'file'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>File Excel / CSV</span>
+              </button>
+              <button
+                type="button"
+                disabled={isImporting}
+                onClick={() => {
+                  setSourceMode('url');
+                  setParseError(null);
+                }}
+                className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-lg transition whitespace-nowrap ${
+                  sourceMode === 'url'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Link2 className="w-3.5 h-3.5" />
+                <span>Tautan Google Sheets</span>
+              </button>
+            </div>
+
+            {workbookData && (
+              <button
+                type="button"
+                disabled={isImporting}
+                onClick={handleResetImport}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Ganti File</span>
+              </button>
+            )}
+          </div>
+
+          {sourceMode === 'file' ? (
+            <div>
+              <input
+                ref={fileInputRef}
+                id="spreadsheet-file-input"
+                type="file"
+                accept=".xlsx,.xls,.csv,.ods"
+                onChange={handleFileInputChange}
+                className="sr-only"
+              />
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setIsDragging(true);
+                }}
+                onDragLeave={() => setIsDragging(false)}
+                onDrop={handleDrop}
+                onClick={() => !isParsing && !isImporting && fileInputRef.current?.click()}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if ((e.key === 'Enter' || e.key === ' ') && !isParsing && !isImporting) {
+                    e.preventDefault();
+                    fileInputRef.current?.click();
+                  }
+                }}
+                className={`rounded-2xl border-2 border-dashed px-6 py-7 text-center cursor-pointer transition ${
+                  isDragging
+                    ? 'border-teal-600 bg-teal-50/70'
+                    : 'border-slate-300 bg-slate-50/60 hover:border-teal-500 hover:bg-teal-50/30'
+                }`}
+              >
+                {isParsing ? (
+                  <div className="flex flex-col items-center gap-2 text-slate-600">
+                    <Loader2 className="w-7 h-7 text-teal-700 animate-spin" />
+                    <p className="text-sm font-semibold text-slate-800">
+                      Membaca file spreadsheet...
+                    </p>
+                  </div>
+                ) : (
+                  <div className="flex flex-col items-center gap-2">
+                    <div className="w-11 h-11 rounded-xl bg-teal-100 text-teal-800 flex items-center justify-center">
+                      <Upload className="w-5 h-5" />
+                    </div>
+                    <p className="text-sm font-bold text-slate-900">
+                      {workbookData
+                        ? `File dimuat: ${workbookData.fileName}`
+                        : 'Pilih atau seret file Excel / CSV ke sini'}
+                    </p>
+                    <p className="text-xs text-slate-500">
+                      Format didukung: <strong className="text-slate-700">.xlsx, .xls, .csv, .ods</strong>
+                    </p>
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : (
+            <form onSubmit={(e) => void handleFetchGoogleSheetUrl(e)} className="space-y-3">
+              <label
+                htmlFor="gsheet-url-input"
+                className="block text-xs font-semibold text-slate-700"
+              >
+                Tempel Tautan Google Spreadsheet
+              </label>
+              <div className="flex flex-col sm:flex-row gap-2.5">
+                <input
+                  id="gsheet-url-input"
+                  type="url"
+                  value={sheetUrlInput}
+                  onChange={(e) => setSheetUrlInput(e.target.value)}
+                  placeholder="https://docs.google.com/spreadsheets/d/1AbC.../edit#gid=0"
+                  className="flex-1 px-3.5 py-2.5 text-xs font-mono border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-600"
+                />
+                <button
+                  type="submit"
+                  disabled={isParsing || isImporting}
+                  className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-teal-800 hover:bg-teal-900 rounded-xl transition whitespace-nowrap disabled:opacity-60"
+                >
+                  {isParsing ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Memuat...</span>
+                    </>
+                  ) : (
+                    <>
+                      <RefreshCw className="w-4 h-4" />
+                      <span>Muat Data</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {parseError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800"
+            >
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              <span>{parseError}</span>
+            </div>
+          )}
+        </div>
+
+        {/* Kanan: 5 Checkbox Kelompok Data */}
+        <div className="xl:col-span-5 bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-3.5">
+          <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">
+                Pilih Kelompok Data Yang Ditarik
+              </h3>
+              <p className="text-[11px] text-slate-500">
+                Centang kelompok kolom yang ingin dimasukkan dari file.
+              </p>
+            </div>
+            <span className="text-xs font-mono font-bold text-teal-800 bg-teal-50 border border-teal-200 px-2.5 py-1 rounded-lg tabular-nums">
+              {selectedGroups.size}/5
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-1 gap-2">
+            {IMPORT_GROUP_OPTIONS.map((group) => {
+              const checked = selectedGroups.has(group.id);
+              return (
+                <label
+                  key={group.id}
+                  className={`flex items-start gap-3 p-3 rounded-xl border cursor-pointer transition select-none ${
+                    checked
+                      ? 'bg-teal-50/70 border-teal-300 text-slate-900'
+                      : 'bg-slate-50/60 border-slate-200 text-slate-500 hover:bg-slate-100/60'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    disabled={isImporting}
+                    onChange={() => toggleGroup(group.id)}
+                    className="mt-0.5 w-4 h-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600 cursor-pointer shrink-0"
+                  />
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-slate-900">{group.label}</div>
+                    <div className="text-[11px] text-slate-500 leading-snug">{group.description}</div>
+                  </div>
+                </label>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      {/* Preview Tabel & Aksi Batal / Simpan */}
       {workbookData && (
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-          {/* Toolbar Pengaturan Impor */}
-          <div className="p-4 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-end justify-between gap-4">
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+          <div className="p-4 border-b border-slate-200 bg-slate-50/80 flex flex-wrap items-end justify-between gap-4">
             <div className="flex flex-wrap items-end gap-3">
               {workbookData.sheetNames.length > 1 && uploadedFile && (
                 <div>
@@ -593,14 +687,14 @@ export const SpreadsheetImportView: React.FC<SpreadsheetImportViewProps> = ({
                     htmlFor="import-sheet-select"
                     className="block text-[11px] font-semibold text-slate-600 mb-1"
                   >
-                    Lembar Kerja (Sheet)
+                    Sheet
                   </label>
                   <select
                     id="import-sheet-select"
                     value={workbookData.selectedSheet}
                     disabled={isParsing || isImporting}
                     onChange={(e) => void handleSheetTabChange(e.target.value)}
-                    className="px-3 py-2 text-xs font-medium border border-slate-300 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-nawasena-500"
+                    className="px-3 py-2 text-xs font-medium border border-slate-300 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-teal-600"
                   >
                     {workbookData.sheetNames.map((name) => (
                       <option key={name} value={name}>
@@ -616,7 +710,7 @@ export const SpreadsheetImportView: React.FC<SpreadsheetImportViewProps> = ({
                   htmlFor="import-header-row"
                   className="block text-[11px] font-semibold text-slate-600 mb-1"
                 >
-                  Baris Judul Kolom
+                  Baris Header
                 </label>
                 <input
                   id="import-header-row"
@@ -626,7 +720,7 @@ export const SpreadsheetImportView: React.FC<SpreadsheetImportViewProps> = ({
                   value={headerRowIndex + 1}
                   disabled={isImporting}
                   onChange={(e) => handleHeaderRowChange(Number(e.target.value) || 1)}
-                  className="w-24 px-3 py-2 text-xs font-mono tabular-nums border border-slate-300 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-nawasena-500"
+                  className="w-20 px-3 py-2 text-xs font-mono tabular-nums border border-slate-300 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-teal-600"
                 />
               </div>
 
@@ -635,18 +729,18 @@ export const SpreadsheetImportView: React.FC<SpreadsheetImportViewProps> = ({
                   htmlFor="import-duplicate-mode"
                   className="block text-[11px] font-semibold text-slate-600 mb-1"
                 >
-                  Jika Nama / No. RM Sudah Ada
+                  Jika Data Sudah Ada
                 </label>
                 <select
                   id="import-duplicate-mode"
                   value={duplicateMode}
                   disabled={isImporting}
                   onChange={(e) => setDuplicateMode(e.target.value as DuplicateMode)}
-                  className="px-3 py-2 text-xs font-medium border border-slate-300 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-nawasena-500"
+                  className="px-3 py-2 text-xs font-medium border border-slate-300 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-teal-600"
                 >
-                  <option value="skip">Lewati (Jangan duplikasi)</option>
-                  <option value="update">Perbarui data yang sudah ada</option>
-                  <option value="create">Tetap tambah sebagai baris baru</option>
+                  <option value="skip">Lewati Duplikat</option>
+                  <option value="update">Perbarui Data Lama</option>
+                  <option value="create">Tambah Baris Baru</option>
                 </select>
               </div>
             </div>
@@ -655,57 +749,32 @@ export const SpreadsheetImportView: React.FC<SpreadsheetImportViewProps> = ({
               <button
                 type="button"
                 onClick={() => setShowMappingPanel((prev) => !prev)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-xl transition whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-xl transition"
               >
                 <SlidersHorizontal className="w-3.5 h-3.5" />
                 <span>
                   Pemetaan Kolom ({mappedColumnCount}/{headerRowCells.length})
                 </span>
               </button>
-
-              <button
-                type="button"
-                disabled={selectedCandidates.length === 0 || isImporting}
-                onClick={() => void handleStartImport()}
-                className="inline-flex items-center gap-2 px-5 py-2 text-xs font-semibold text-white bg-nawasena-600 hover:bg-nawasena-700 rounded-xl shadow-sm transition whitespace-nowrap shrink-0 disabled:opacity-50"
-              >
-                {isImporting ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Mengimpor...</span>
-                  </>
-                ) : (
-                  <>
-                    <Upload className="w-4 h-4" />
-                    <span>Impor {selectedCandidates.length} Data ke Spreadsheet</span>
-                  </>
-                )}
-              </button>
             </div>
           </div>
 
-          {/* Panel Pemetaan Kolom Manual (Opsional) */}
           {showMappingPanel && (
             <div className="p-4 border-b border-slate-200 bg-slate-50 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h3 className="text-xs font-bold text-slate-900">
-                    Sesuaikan Pemetaan Kolom File ke Kolom Aplikasi
-                  </h3>
-                  <p className="text-[11px] text-slate-500">
-                    Kolom yang namanya sama atau mirip sudah dipetakan otomatis. Ubah dropdown jika ada kolom yang belum cocok.
-                  </p>
-                </div>
+                <h3 className="text-xs font-bold text-slate-900">
+                  Pemetaan Kolom File ke Kolom Aplikasi
+                </h3>
                 <button
                   type="button"
                   onClick={() => setShowMappingPanel(false)}
-                  className="text-xs font-semibold text-nawasena-700 hover:underline"
+                  className="text-xs font-semibold text-teal-800 hover:underline"
                 >
                   Tutup Pemetaan
                 </button>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-64 overflow-y-auto pr-1">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-60 overflow-y-auto pr-1">
                 {headerRowCells.map((rawHeader, colIdx) => {
                   const headerLabel = String(rawHeader ?? '').trim() || `Kolom ${colIdx + 1}`;
                   return (
@@ -724,7 +793,7 @@ export const SpreadsheetImportView: React.FC<SpreadsheetImportViewProps> = ({
                         disabled={isImporting}
                         onChange={(e) => handleColumnMappingChange(colIdx, e.target.value)}
                         aria-label={`Pemetaan kolom ${headerLabel}`}
-                        className="w-1/2 px-2 py-1 text-[11px] border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-nawasena-500"
+                        className="w-1/2 px-2 py-1 text-[11px] border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-teal-600"
                       >
                         <option value="">-- Abaikan --</option>
                         {ALL_55_COLUMNS.map((col) => (
@@ -740,12 +809,11 @@ export const SpreadsheetImportView: React.FC<SpreadsheetImportViewProps> = ({
             </div>
           )}
 
-          {/* Progress Bar Saat Impor Berjalan */}
           {importProgress && (
-            <div className="px-4 py-3.5 bg-nawasena-50 border-b border-teal-200 space-y-2">
+            <div className="px-4 py-3.5 bg-teal-50 border-b border-teal-200 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <div className="flex items-center gap-2 font-semibold text-nawasena-900">
-                  <Loader2 className="w-4 h-4 text-nawasena-600 animate-spin shrink-0" />
+                <div className="flex items-center gap-2 font-semibold text-teal-900">
+                  <Loader2 className="w-4 h-4 text-teal-700 animate-spin shrink-0" />
                   <span className="tabular-nums">
                     Menyimpan {importProgress.current} dari {importProgress.total}:{' '}
                     {importProgress.currentName}
@@ -763,7 +831,7 @@ export const SpreadsheetImportView: React.FC<SpreadsheetImportViewProps> = ({
               </div>
               <div className="w-full h-2 rounded-full bg-teal-100 overflow-hidden">
                 <div
-                  className="h-full bg-nawasena-600 transition-all duration-200"
+                  className="h-full bg-teal-700 transition-all duration-200"
                   style={{
                     width: `${Math.round(
                       (importProgress.current / Math.max(1, importProgress.total)) * 100
@@ -774,13 +842,12 @@ export const SpreadsheetImportView: React.FC<SpreadsheetImportViewProps> = ({
             </div>
           )}
 
-          {/* Ringkasan Hasil Impor */}
           {importResult && (
             <div className="px-4 py-3.5 bg-emerald-50 border-b border-emerald-200 text-xs space-y-2">
               <div className="flex items-center gap-2 font-bold text-emerald-900">
                 <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                 <span className="tabular-nums">
-                  Hasil Impor: {importResult.created} ditambahkan · {importResult.updated} diperbarui ·{' '}
+                  Hasil Simpan: {importResult.created} ditambahkan · {importResult.updated} diperbarui ·{' '}
                   {importResult.skipped} dilewati · {importResult.failed.length} gagal
                 </span>
               </div>
@@ -791,28 +858,19 @@ export const SpreadsheetImportView: React.FC<SpreadsheetImportViewProps> = ({
                       Baris {f.row} ({f.name}): {f.reason}
                     </div>
                   ))}
-                  {importResult.failed.length > 5 && (
-                    <div>...dan {importResult.failed.length - 5} baris gagal lainnya.</div>
-                  )}
                 </div>
               )}
             </div>
           )}
 
-          {/* Info Ringkas Baris Terbaca */}
           <div className="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
             <span className="tabular-nums">
-              Ditemukan <strong className="text-slate-900">{candidates.length}</strong> baris data ·{' '}
-              <strong className="text-nawasena-700">{selectedCandidates.length}</strong> dipilih untuk impor ·{' '}
-              <strong className="text-amber-700">
-                {candidates.filter((c) => c.matchedExistingClient).length}
-              </strong>{' '}
-              cocok dengan data yang sudah ada
+              Preview: <strong className="text-slate-900">{candidates.length}</strong> baris terbaca ·{' '}
+              <strong className="text-teal-800">{selectedCandidates.length}</strong> dipilih
             </span>
           </div>
 
-          {/* Tabel Pratinjau Data */}
-          <div className="overflow-x-auto max-h-[58vh]">
+          <div className="overflow-x-auto max-h-[52vh]">
             <table className="w-full text-left border-collapse whitespace-nowrap text-xs">
               <thead className="sticky top-0 z-10 bg-slate-100 border-b border-slate-200 text-[11px] font-bold text-slate-700 uppercase">
                 <tr>
@@ -822,102 +880,140 @@ export const SpreadsheetImportView: React.FC<SpreadsheetImportViewProps> = ({
                       checked={allCandidatesSelected}
                       disabled={isImporting || candidates.length === 0}
                       onChange={toggleSelectAll}
-                      aria-label="Pilih semua baris impor"
-                      className="w-4 h-4 rounded border-slate-300 text-nawasena-600 focus:ring-nawasena-500 cursor-pointer"
+                      aria-label="Pilih semua baris"
+                      className="w-4 h-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600 cursor-pointer"
                     />
                   </th>
-                  <th className="py-3 px-3 border-r border-slate-200">Baris File</th>
+                  <th className="py-3 px-3 border-r border-slate-200">Baris</th>
                   <th className="py-3 px-3 border-r border-slate-200">Status</th>
-                  <th className="py-3 px-3 border-r border-slate-200">NO REKAM MEDIS</th>
-                  <th className="py-3 px-3 border-r border-slate-200">NAMA LENGKAP</th>
-                  <th className="py-3 px-3 border-r border-slate-200">TGL KEDATANGAN</th>
-                  <th className="py-3 px-3 border-r border-slate-200">JENIS PERAWATAN</th>
-                  <th className="py-3 px-3 border-r border-slate-200">KABUPATEN</th>
-                  <th className="py-3 px-3 border-r border-slate-200">NAMA KONSELOR</th>
-                  <th className="py-3 px-3 border-r border-slate-200">TGL KEPULANGAN</th>
-                  <th className="py-3 px-3 border-r border-slate-200">23 HARI</th>
-                  <th className="py-3 px-3">LAMA PERAWATAN</th>
+                  <th className="py-3 px-3 border-r border-slate-200">No. RM</th>
+                  <th className="py-3 px-3 border-r border-slate-200">Nama</th>
+                  <th className="py-3 px-3 border-r border-slate-200">Tgl Datang</th>
+                  {selectedGroups.has('identitas') && (
+                    <th className="py-3 px-3 border-r border-slate-200">NIK / Perawatan</th>
+                  )}
+                  {selectedGroups.has('alamat') && (
+                    <th className="py-3 px-3 border-r border-slate-200">Kabupaten</th>
+                  )}
+                  {selectedGroups.has('konselor') && (
+                    <>
+                      <th className="py-3 px-3 border-r border-slate-200">Konselor</th>
+                      <th className="py-3 px-3">Tgl Pulang</th>
+                    </>
+                  )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {candidates.length === 0 ? (
                   <tr>
-                    <td colSpan={12} className="py-10 px-4 text-center text-slate-500">
-                      Tidak ada baris data klien yang terbaca. Coba ubah nomor{' '}
-                      <strong>Baris Judul Kolom</strong> atau periksa{' '}
-                      <strong>Pemetaan Kolom</strong>.
+                    <td colSpan={10} className="py-10 px-4 text-center text-slate-500">
+                      Tidak ada baris terbaca. Periksa Baris Header atau Pemetaan Kolom.
                     </td>
                   </tr>
                 ) : (
                   candidates.map((item) => {
                     const isChecked = selectedRows.has(item.sourceRowIndex);
                     const rec = item.record;
+                    const displayNama =
+                      String(rec['NAMA LENGKAP'] || rec['NAMA SEMENTARA'] || '') || '-';
                     const statusLabel = item.matchedExistingClient
                       ? duplicateMode === 'skip'
                         ? 'Sudah ada (Lewati)'
                         : duplicateMode === 'update'
-                          ? 'Sudah ada (Perbarui)'
-                          : 'Sudah ada (Tambah Baru)'
+                          ? 'Sudah ada (Update)'
+                          : 'Tambah Baru'
                       : 'Data Baru';
 
                     return (
                       <tr
                         key={item.sourceRowIndex}
-                        className={isChecked ? 'bg-nawasena-50/40 hover:bg-nawasena-50/70' : 'hover:bg-slate-50'}
+                        className={isChecked ? 'bg-teal-50/40 hover:bg-teal-50/70' : 'hover:bg-slate-50'}
                       >
-                        <td className="py-2 px-3 text-center border-r border-slate-100">
+                        <td className="py-2.5 px-3 text-center border-r border-slate-100">
                           <input
                             type="checkbox"
                             checked={isChecked}
                             disabled={isImporting}
                             onChange={() => toggleSelectRow(item.sourceRowIndex)}
                             aria-label={`Pilih baris ${item.sourceRowIndex}`}
-                            className="w-4 h-4 rounded border-slate-300 text-nawasena-600 focus:ring-nawasena-500 cursor-pointer"
+                            className="w-4 h-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600 cursor-pointer"
                           />
                         </td>
-                        <td className="py-2 px-3 font-mono tabular-nums text-slate-500 border-r border-slate-100">
+                        <td className="py-2.5 px-3 font-mono tabular-nums text-slate-500 border-r border-slate-100">
                           #{item.sourceRowIndex}
                         </td>
                         <td
-                          className={`py-2 px-3 font-semibold border-r border-slate-100 ${
+                          className={`py-2.5 px-3 font-semibold border-r border-slate-100 ${
                             item.matchedExistingClient ? 'text-amber-700' : 'text-emerald-700'
                           }`}
                         >
                           {statusLabel}
                         </td>
-                        <td className="py-2 px-3 font-mono tabular-nums font-semibold text-nawasena-700 border-r border-slate-100">
+                        <td className="py-2.5 px-3 font-mono tabular-nums font-semibold text-teal-800 border-r border-slate-100">
                           {String(rec['NO REKAM MEDIS'] || '') || '-'}
                         </td>
-                        <td className="py-2 px-3 font-semibold text-slate-900 border-r border-slate-100">
-                          {String(rec['NAMA LENGKAP'] || '') || '-'}
+                        <td className="py-2.5 px-3 font-semibold text-slate-900 border-r border-slate-100">
+                          {displayNama}
                         </td>
-                        <td className="py-2 px-3 font-mono tabular-nums text-slate-700 border-r border-slate-100">
+                        <td className="py-2.5 px-3 font-mono tabular-nums text-slate-700 border-r border-slate-100">
                           {String(rec['TANGGAL KEDATANGAN'] || '') || '-'}
                         </td>
-                        <td className="py-2 px-3 text-slate-700 border-r border-slate-100">
-                          {String(rec['JENIS PERAWATAN'] || '') || '-'}
-                        </td>
-                        <td className="py-2 px-3 text-slate-700 border-r border-slate-100">
-                          {String(rec['KABUPATEN'] || '') || '-'}
-                        </td>
-                        <td className="py-2 px-3 text-slate-700 border-r border-slate-100">
-                          {String(rec['NAMA KONSELOR'] || '') || '-'}
-                        </td>
-                        <td className="py-2 px-3 font-mono tabular-nums text-slate-700 border-r border-slate-100">
-                          {String(rec['TANGGAL KEPULANGAN'] || '') || '-'}
-                        </td>
-                        <td className="py-2 px-3 text-slate-700 border-r border-slate-100">
-                          {String(rec['23 HARI'] || '') || '-'}
-                        </td>
-                        <td className="py-2 px-3 text-slate-700">
-                          {String(rec['LAMA PERAWATAN'] || '') || '-'}
-                        </td>
+                        {selectedGroups.has('identitas') && (
+                          <td className="py-2.5 px-3 text-slate-700 border-r border-slate-100">
+                            {String(rec['NIK'] || rec['JENIS PERAWATAN'] || '') || '-'}
+                          </td>
+                        )}
+                        {selectedGroups.has('alamat') && (
+                          <td className="py-2.5 px-3 text-slate-700 border-r border-slate-100">
+                            {String(rec['KABUPATEN'] || '') || '-'}
+                          </td>
+                        )}
+                        {selectedGroups.has('konselor') && (
+                          <>
+                            <td className="py-2.5 px-3 text-slate-700 border-r border-slate-100">
+                              {String(rec['NAMA KONSELOR'] || '') || '-'}
+                            </td>
+                            <td className="py-2.5 px-3 font-mono tabular-nums text-slate-700">
+                              {String(rec['TANGGAL KEPULANGAN'] || '') || '-'}
+                            </td>
+                          </>
+                        )}
                       </tr>
                     );
                   })
                 )}
               </tbody>
             </table>
+          </div>
+
+          {/* Footer Tombol Batal & Simpan */}
+          <div className="p-4 border-t border-slate-200 bg-slate-50 flex items-center justify-end gap-3">
+            <button
+              type="button"
+              disabled={isImporting}
+              onClick={() => {
+                if (onCancel) onCancel();
+                else handleResetImport();
+              }}
+              className="min-h-[44px] px-5 py-2.5 text-sm font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 rounded-xl transition disabled:opacity-50"
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              disabled={selectedCandidates.length === 0 || isImporting}
+              onClick={() => void handleStartImport()}
+              className="min-h-[44px] inline-flex items-center justify-center gap-2 px-6 py-2.5 text-sm font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl shadow-sm transition disabled:opacity-50"
+            >
+              {isImporting ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Menyimpan...</span>
+                </>
+              ) : (
+                <span>Simpan ({selectedCandidates.length})</span>
+              )}
+            </button>
           </div>
         </div>
       )}

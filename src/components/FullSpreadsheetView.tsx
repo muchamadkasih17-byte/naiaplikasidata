@@ -18,7 +18,6 @@ import {
   getClientColumnValue,
   parseClientPhotos,
 } from '../utils/helpers';
-import { ClientAvatar } from './ClientAvatar';
 
 interface FullSpreadsheetViewProps {
   clients: ClientRecord[];
@@ -259,21 +258,21 @@ export const FullSpreadsheetView: React.FC<FullSpreadsheetViewProps> = ({
                         return (
                           <td key={col.key} className="py-2 px-3 border-r border-slate-200 max-w-[260px]">
                             {photos.length > 0 ? (
-                              <div className="flex flex-col gap-1.5">
+                              <div className="flex flex-col gap-1">
                                 {photos.map((p, pIdx) => (
-                                  <div key={pIdx} className="flex items-center gap-2 min-w-0">
-                                    <ClientAvatar foto={p.url} name={col.label} size="sm" />
-                                    <a
-                                      href={p.url}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      title={p.url}
-                                      className="inline-flex items-center gap-1 text-[11px] font-mono text-emerald-700 font-semibold hover:underline min-w-0"
-                                    >
-                                      <span className="truncate max-w-[175px]">{p.url}</span>
-                                      <ExternalLink className="w-3 h-3 shrink-0" />
-                                    </a>
-                                  </div>
+                                  <a
+                                    key={pIdx}
+                                    href={p.url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    title={p.url}
+                                    className="inline-flex items-center gap-1 text-[11px] font-mono text-teal-700 font-semibold hover:underline min-w-0"
+                                  >
+                                    <span className="truncate max-w-[195px]">
+                                      {p.label ? `${p.label}: ` : ''}Buka Foto Drive
+                                    </span>
+                                    <ExternalLink className="w-3 h-3 shrink-0" />
+                                  </a>
                                 ))}
                               </div>
                             ) : (

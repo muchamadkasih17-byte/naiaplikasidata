@@ -1,59 +1,151 @@
 import React, { useEffect, useState } from 'react';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { Download, ExternalLink, FileText, Pencil, Trash2, X } from 'lucide-react';
-import { ALL_55_COLUMNS, ClientRecord, SECTION_METADATA } from '../types/client';
 import {
+  AlertTriangle,
+  CheckCircle2,
+  Download,
+  FileText,
+  Loader2,
+  Lock,
+  LogOut,
+  Pencil,
+  Trash2,
+  X,
+} from 'lucide-react';
+import {
+  ALL_55_COLUMNS,
+  ClientPostPayload,
+  ClientRecord,
+  SECTION_METADATA,
+} from '../types/client';
+import { saveClient } from '../services/api';
+import {
+  calculate23HariStatus,
+  calculateDaysBetween,
   formatCellValue,
+  getClient23HariDisplay,
   getClientColumnValue,
   getClientDisplayName,
   getClientNoRaw,
+  getTanggalKedatanganRaw,
   isClientDischarged,
-  parseClientPhotos,
+  toDateInputValue,
 } from '../utils/helpers';
-import { ClientAvatar } from './ClientAvatar';
+
+const ALASAN_PULANG_OPTIONS = [
+  'Selesai Program',
+  'Minta Pulang',
+  'Melanggar',
+  'Lainnya',
+] as const;
+
+function getTodayIso(): string {
+  const now = new Date();
+  const yyyy = now.getFullYear();
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const dd = String(now.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
 
 interface ClientDetailModalProps {
   client: ClientRecord | null;
+  loggedInStaff?: {
+    id: string;
+    name: string;
+    roles: { masterAdmin: boolean; konselor: boolean };
+  } | null;
   onEditClient?: (client: ClientRecord) => void;
   onDeleteClient?: (client: ClientRecord) => void;
+  onDischargedSuccess?: (info: {
+    client: ClientRecord;
+    clientName: string;
+    noRekamMedis: string;
+    tanggalKedatangan: string;
+    tanggalKepulangan: string;
+    lamaPerawatan: string;
+    actualDays: number | null;
+    status23Hari: string;
+    dischargedById?: string;
+    dischargedByName: string;
+  }) => void;
   onClose: () => void;
 }
 
 export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
   client,
+  loggedInStaff = null,
   onEditClient,
   onDeleteClient,
+  onDischargedSuccess,
   onClose,
 }) => {
   const [activeFilterSection, setActiveFilterSection] = useState<'all' | 1 | 2 | 3 | 4 | 5>('all');
   const [pdfSavedToast, setPdfSavedToast] = useState(false);
 
+  const [isDischargeModalOpen, setIsDischargeModalOpen] = useState(false);
+  const [dischargeDate, setDischargeDate] = useState<string>(() => getTodayIso());
+  const [alasanPulang, setAlasanPulang] = useState<string>('Selesai Program');
+  const [catatanPulang, setCatatanPulang] = useState<string>('');
+  const [isSubmittingDischarge, setIsSubmittingDischarge] = useState(false);
+  const [dischargeError, setDischargeError] = useState<string | null>(null);
+
   useEffect(() => {
     if (!client) return;
     setActiveFilterSection('all');
     setPdfSavedToast(false);
+    setIsDischargeModalOpen(false);
+    setDischargeDate(getTodayIso());
+    setAlasanPulang('Selesai Program');
+    setCatatanPulang('');
+    setDischargeError(null);
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        if (isDischargeModalOpen) setIsDischargeModalOpen(false);
+        else onClose();
+      }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [client, onClose]);
+  }, [client, onClose, isDischargeModalOpen]);
 
   if (!client) return null;
 
   const clientName = getClientDisplayName(client) || 'Nama Klien';
-  const namaLengkap = formatCellValue(client['NAMA LENGKAP']);
-  const namaSementara = formatCellValue(client['NAMA SEMENTARA']);
-  const hasDistinctNamaSementara =
-    Boolean(namaSementara) &&
-    namaSementara.toLowerCase() !== namaLengkap.toLowerCase();
-  const isDischarged = isClientDischarged(client);
+  const namaSementara = formatCellValue(client['NAMA SEMENTARA']) || clientName;
   const rmNumber = formatCellValue(client['NO REKAM MEDIS']) || '-';
   const no = formatCellValue(getClientNoRaw(client)) || '-';
   const no2 = formatCellValue(client['NO. 2']) || '-';
   const tat = formatCellValue(client['TAT / TAT MEDIS']) || '-';
   const jenisPerawatan = formatCellValue(client['JENIS PERAWATAN']) || '-';
+  const konselorName = formatCellValue(client['NAMA KONSELOR']) || '-';
+  const arrivalRaw = getTanggalKedatanganRaw(client);
+  const arrivalIso = toDateInputValue(arrivalRaw);
+  const arrivalDisplay = formatCellValue(arrivalRaw, true) || '-';
+
+  const isDischarged = isClientDischarged(client);
+  const h23Display = getClient23HariDisplay(client);
+  const isPulangCepat = isDischarged && h23Display.includes('/23');
+
+  const statusBadge = isPulangCepat
+    ? { label: 'Pulang Cepat', cls: 'bg-rose-600 text-white' }
+    : isDischarged
+      ? { label: 'Sudah Pulang', cls: 'bg-emerald-600 text-white' }
+      : { label: 'Aktif', cls: 'bg-white/20 text-white border border-white/30' };
+
+  const assignedKonselor = String(client['NAMA KONSELOR'] || '').trim().toLowerCase();
+  const currentStaffName = String(loggedInStaff?.name || '').trim().toLowerCase();
+  const canDischargeThisClient = Boolean(
+    !isDischarged &&
+      loggedInStaff &&
+      assignedKonselor &&
+      currentStaffName &&
+      assignedKonselor === currentStaffName
+  );
+
+  const computedDays = arrivalIso && dischargeDate
+    ? calculateDaysBetween(arrivalIso, dischargeDate)
+    : null;
 
   const visibleSections =
     activeFilterSection === 'all'
@@ -70,7 +162,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
     const pageWidth = doc.internal.pageSize.getWidth();
     const marginX = 32;
 
-    doc.setFillColor(13, 148, 136);
+    doc.setFillColor(19, 78, 74);
     doc.rect(marginX, 24, pageWidth - marginX * 2, 48, 'F');
     doc.setTextColor(255, 255, 255);
     doc.setFont('helvetica', 'bold');
@@ -97,15 +189,10 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
     let currentY = 120;
 
     SECTION_METADATA.forEach((section) => {
-      const cols = ALL_55_COLUMNS.filter((col) => col.section === section.id);
+      const cols = ALL_55_COLUMNS.filter((col) => col.section === section.id && !col.isPhoto);
       const rows = cols.map((col) => {
         const rawVal = getClientColumnValue(client, col.key);
-        let displayVal = formatCellValue(rawVal, col.isDate);
-        if (col.isPhoto) {
-          const photos = parseClientPhotos(rawVal);
-          displayVal =
-            photos.length > 0 ? photos.map((p) => p.url).join('\n') : 'Belum ada foto';
-        }
+        const displayVal = formatCellValue(rawVal, col.isDate);
         return [col.label, displayVal || '-'];
       });
 
@@ -129,7 +216,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
           lineWidth: 0.5,
         },
         headStyles: {
-          fillColor: [13, 148, 136],
+          fillColor: [19, 78, 74],
           textColor: [255, 255, 255],
           fontStyle: 'bold',
           fontSize: 9,
@@ -148,40 +235,68 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
       currentY = (lastTableY ?? currentY + 40) + 14;
     });
 
-    const totalPages = doc.getNumberOfPages();
-    const todayStr = new Date().toLocaleDateString('id-ID', {
-      day: '2-digit',
-      month: 'long',
-      year: 'numeric',
-    });
-    for (let i = 1; i <= totalPages; i++) {
-      doc.setPage(i);
-      const pageHeight = doc.internal.pageSize.getHeight();
-      doc.setFontSize(7.5);
-      doc.setTextColor(100, 116, 139);
-      doc.text(
-        `Yayasan Rehabilitasi Nawasena Arsa Indonesia · Diunduh ${todayStr}`,
-        marginX,
-        pageHeight - 16
-      );
-      doc.text(`Halaman ${i} dari ${totalPages}`, pageWidth - marginX, pageHeight - 16, {
-        align: 'right',
-      });
-    }
-
     const safeName =
-      clientName
-        .replace(/[^a-zA-Z0-9]+/g, '_')
-        .replace(/^_+|_+$/g, '') || 'Klien';
-    const safeRm = rmNumber
-      .replace(/[^a-zA-Z0-9]+/g, '_')
-      .replace(/^_+|_+$/g, '');
-    const fileName =
-      safeRm && safeRm !== '-' ? `Data_Klien_${safeName}_${safeRm}.pdf` : `Data_Klien_${safeName}.pdf`;
-
-    doc.save(fileName);
+      clientName.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'Klien';
+    doc.save(`Data_Klien_${safeName}.pdf`);
     setPdfSavedToast(true);
     window.setTimeout(() => setPdfSavedToast(false), 2500);
+  };
+
+  const handleConfirmDischarge = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canDischargeThisClient || isSubmittingDischarge) return;
+
+    const cleanDate = toDateInputValue(dischargeDate) || getTodayIso();
+    const days = arrivalIso ? calculateDaysBetween(arrivalIso, cleanDate) : null;
+    const lamaStr = days !== null ? `${days} Hari` : '';
+    const status23 =
+      arrivalIso && cleanDate ? calculate23HariStatus(arrivalIso, cleanDate) : '';
+    const actorName = loggedInStaff?.name || konselorName;
+
+    setIsSubmittingDischarge(true);
+    setDischargeError(null);
+
+    try {
+      const payload: ClientPostPayload = {
+        ...client,
+        action: 'update',
+        rowNumber: client._rowNumber,
+        _rowNumber: client._rowNumber,
+        originalNoRekamMedis: String(client['NO REKAM MEDIS'] || '').trim(),
+        originalNamaLengkap: String(client['NAMA LENGKAP'] || clientName).trim(),
+        'TANGGAL KEPULANGAN': cleanDate,
+        'LAMA PERAWATAN': lamaStr,
+        'JML PULANG': lamaStr,
+        '23 HARI': status23,
+        'STATUS KEPULANGAN': 'DIPULANGKAN',
+        'ALASAN PULANG': alasanPulang,
+        'CATATAN KEPULANGAN': catatanPulang.trim(),
+        dischargedById: loggedInStaff?.id,
+        dischargedByName: actorName,
+      };
+
+      await saveClient(payload);
+
+      setIsDischargeModalOpen(false);
+      onDischargedSuccess?.({
+        client: { ...client, ...payload },
+        clientName,
+        noRekamMedis: String(client['NO REKAM MEDIS'] || '').trim(),
+        tanggalKedatangan: arrivalIso,
+        tanggalKepulangan: cleanDate,
+        lamaPerawatan: lamaStr,
+        actualDays: days,
+        status23Hari: status23,
+        dischargedById: loggedInStaff?.id,
+        dischargedByName: actorName,
+      });
+    } catch (err) {
+      setDischargeError(
+        err instanceof Error ? err.message : 'Gagal memulangkan klien ke Google Spreadsheet.'
+      );
+    } finally {
+      setIsSubmittingDischarge(false);
+    }
   };
 
   return (
@@ -189,58 +304,55 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="modal-client-title"
-      className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm overflow-y-auto"
+      className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs overflow-y-auto"
       onClick={onClose}
     >
-      <div className="min-h-screen px-4 py-6 flex items-center justify-center">
+      <div className="min-h-screen px-3 sm:px-4 py-4 sm:py-6 flex items-center justify-center">
         <div
-          className="bg-white w-full max-w-4xl rounded-2xl shadow-2xl border border-slate-200 overflow-hidden my-auto"
+          className="bg-white w-full max-w-4xl rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[92vh]"
           onClick={(e) => e.stopPropagation()}
         >
-          {/* Detail Header Nawasena */}
-          <div className="px-6 py-4 bg-gradient-to-r from-nawasena-700 to-teal-800 text-white flex justify-between items-center gap-4">
+          {/* Header Dark Teal */}
+          <div className="px-5 py-4 bg-teal-900 text-white flex flex-wrap justify-between items-center gap-3 shrink-0">
             <div className="flex items-center gap-3 min-w-0">
               <div className="w-10 h-10 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
                 <FileText className="w-5 h-5" />
               </div>
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h3 id="modal-client-title" className="text-lg font-bold truncate">
+                  <h3 id="modal-client-title" className="text-base sm:text-lg font-bold truncate">
                     {clientName}
                   </h3>
-                  {isDischarged && (
-                    <span className="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider bg-emerald-500 text-white rounded-md shrink-0">
-                      DIPULANGKAN
-                    </span>
-                  )}
+                  <span
+                    className={`px-2.5 py-0.5 text-[11px] font-bold rounded-lg shrink-0 ${statusBadge.cls}`}
+                  >
+                    {statusBadge.label}
+                  </span>
                 </div>
-                {hasDistinctNamaSementara && (
-                  <p className="text-[11px] text-emerald-100 truncate">
-                    Nama Sementara dari Admin: <strong>{namaSementara}</strong>
-                  </p>
-                )}
-                <p className="text-xs text-nawasena-100 truncate">
-                  No. {no} · No.2 {no2} · RM: {rmNumber} · {tat} · {jenisPerawatan}
+                <p className="text-xs text-teal-100 truncate mt-0.5">
+                  Nama Sementara: <strong>{namaSementara}</strong> · Tgl Kedatangan:{' '}
+                  <span className="font-mono">{arrivalDisplay}</span> · Konselor:{' '}
+                  <strong>{konselorName}</strong>
                 </p>
               </div>
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
-              {onEditClient && (
+              {!isDischarged && onEditClient && (
                 <button
                   type="button"
                   onClick={() => onEditClient(client)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-amber-500 hover:bg-amber-600 text-white rounded-lg shadow-sm transition"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-amber-500 hover:bg-amber-600 text-white rounded-xl transition"
                 >
                   <Pencil className="w-3.5 h-3.5" />
-                  <span>Edit Data</span>
+                  <span>Edit</span>
                 </button>
               )}
               {onDeleteClient && (
                 <button
                   type="button"
                   onClick={() => onDeleteClient(client)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-rose-500 hover:bg-rose-600 text-white rounded-lg shadow-sm transition"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white rounded-xl transition"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   <span>Hapus</span>
@@ -249,34 +361,77 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
               <button
                 type="button"
                 onClick={handleDownloadPdf}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-white/15 hover:bg-white/25 text-white rounded-lg transition"
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-white/15 hover:bg-white/25 text-white rounded-xl transition"
               >
                 <Download className="w-3.5 h-3.5" />
-                <span>{pdfSavedToast ? 'PDF Terunduh' : 'Download PDF'}</span>
+                <span className="hidden sm:inline">{pdfSavedToast ? 'PDF Siap' : 'PDF'}</span>
               </button>
               <button
                 type="button"
                 onClick={onClose}
                 aria-label="Tutup modal detail"
-                className="p-1.5 text-white/80 hover:text-white rounded-lg hover:bg-white/10 transition"
+                className="p-2 text-white/80 hover:text-white rounded-xl hover:bg-white/10 transition"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
           </div>
 
-          {/* Filter Bagian */}
-          <div className="px-6 py-2.5 border-b border-slate-200 bg-slate-50 flex items-center gap-1.5 overflow-x-auto">
+          {/* Info Ringkas Utama */}
+          <div className="px-5 py-3 bg-slate-50 border-b border-slate-200 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs shrink-0">
+            <div>
+              <span className="text-slate-500 block">Nama Sementara</span>
+              <span className="font-bold text-slate-900">{namaSementara}</span>
+            </div>
+            <div>
+              <span className="text-slate-500 block">Tanggal Kedatangan</span>
+              <span className="font-bold font-mono tabular-nums text-slate-900">
+                {arrivalDisplay}
+              </span>
+            </div>
+            <div>
+              <span className="text-slate-500 block">Konselor</span>
+              <span className="font-bold text-slate-900">{konselorName}</span>
+            </div>
+            <div>
+              <span className="text-slate-500 block">Status</span>
+              <span
+                className={`font-bold ${
+                  isPulangCepat
+                    ? 'text-rose-600'
+                    : isDischarged
+                      ? 'text-emerald-700'
+                      : 'text-teal-800'
+                }`}
+              >
+                {statusBadge.label}
+                {h23Display ? ` (${h23Display})` : ''}
+              </span>
+            </div>
+          </div>
+
+          {/* Banner Read-Only Jika Sudah Pulang */}
+          {isDischarged && (
+            <div className="px-5 py-2.5 bg-emerald-50 border-b border-emerald-200 flex items-center gap-2 text-xs font-medium text-emerald-900 shrink-0">
+              <Lock className="w-4 h-4 text-emerald-700 shrink-0" />
+              <span>
+                Klien berstatus <strong>Sudah Pulang</strong>. Data hanya dapat dilihat dan tidak dapat diedit lagi.
+              </span>
+            </div>
+          )}
+
+          {/* Tab Filter Bagian */}
+          <div className="px-5 py-2.5 border-b border-slate-200 bg-white flex items-center gap-1.5 overflow-x-auto shrink-0">
             <button
               type="button"
               onClick={() => setActiveFilterSection('all')}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition whitespace-nowrap shrink-0 ${
                 activeFilterSection === 'all'
-                  ? 'bg-nawasena-600 text-white shadow-sm'
-                  : 'text-slate-600 hover:bg-slate-200/70'
+                  ? 'bg-teal-800 text-white'
+                  : 'text-slate-600 hover:bg-slate-100'
               }`}
             >
-              Semua ({ALL_55_COLUMNS.length} Kolom)
+              Semua Data
             </button>
             {SECTION_METADATA.map((sec) => (
               <button
@@ -285,8 +440,8 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                 onClick={() => setActiveFilterSection(sec.id)}
                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition whitespace-nowrap shrink-0 ${
                   activeFilterSection === sec.id
-                    ? 'bg-nawasena-600 text-white shadow-sm'
-                    : 'text-slate-600 hover:bg-slate-200/70'
+                    ? 'bg-teal-800 text-white'
+                    : 'text-slate-600 hover:bg-slate-100'
                 }`}
               >
                 {sec.id}. {sec.shortTitle}
@@ -294,80 +449,27 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
             ))}
           </div>
 
-          {/* Detail Content */}
-          <div className="p-6 max-h-[70vh] overflow-y-auto space-y-5 text-sm">
+          {/* Konten Detail (Tanpa Foto Sama Sekali) */}
+          <div className="p-5 overflow-y-auto space-y-4 text-sm flex-1">
             {visibleSections.map((section) => {
-              const cols = ALL_55_COLUMNS.filter((col) => col.section === section.id);
+              const cols = ALL_55_COLUMNS.filter(
+                (col) => col.section === section.id && !col.isPhoto
+              );
               return (
                 <div
                   key={section.id}
                   className="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-3"
                 >
                   <div className="flex items-center justify-between border-b border-slate-200/80 pb-2">
-                    <h4 className="text-xs font-bold uppercase tracking-wider text-nawasena-700">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-teal-800">
                       {section.id}. {section.title}
                     </h4>
-                    <span className="text-[11px] font-mono text-slate-400 tabular-nums">
-                      {cols.length} kolom
-                    </span>
                   </div>
 
                   <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-5 gap-y-3">
                     {cols.map((col) => {
                       const rawVal = getClientColumnValue(client, col.key);
                       const displayVal = formatCellValue(rawVal, col.isDate);
-
-                      if (col.isPhoto) {
-                        const slotPhotos = parseClientPhotos(rawVal);
-                        return (
-                          <div key={col.key} className="min-w-0">
-                            <dt className="text-[11px] font-medium text-slate-500 mb-1.5">
-                              {col.label}
-                            </dt>
-                            <dd>
-                              {slotPhotos.length === 0 ? (
-                                <span className="text-xs text-slate-400">Belum ada foto</span>
-                              ) : (
-                                <div className="flex items-center gap-3 p-2.5 rounded-xl bg-white border border-slate-200">
-                                  <ClientAvatar
-                                    foto={slotPhotos[0].url}
-                                    name={col.label}
-                                    size="md"
-                                  />
-                                  <div className="min-w-0 flex-1 space-y-1 text-xs">
-                                    {slotPhotos[0].url.startsWith('http') ? (
-                                      <>
-                                        <a
-                                          href={slotPhotos[0].url}
-                                          target="_blank"
-                                          rel="noopener noreferrer"
-                                          className="inline-flex items-center gap-1 text-nawasena-700 font-semibold hover:underline"
-                                        >
-                                          <span>Buka Foto di Drive</span>
-                                          <ExternalLink className="w-3 h-3" />
-                                        </a>
-                                        <a
-                                          href={slotPhotos[0].url}
-                                          target="_blank"
-                                          rel="noopener noreferrer"
-                                          title={slotPhotos[0].url}
-                                          className="block text-[11px] font-mono text-slate-500 hover:text-nawasena-700 hover:underline truncate"
-                                        >
-                                          {slotPhotos[0].url}
-                                        </a>
-                                      </>
-                                    ) : (
-                                      <span className="text-[11px] text-slate-600 break-all">
-                                        {slotPhotos[0].url}
-                                      </span>
-                                    )}
-                                  </div>
-                                </div>
-                              )}
-                            </dd>
-                          </div>
-                        );
-                      }
 
                       if (col.key === 'NAMA KELUARGA (BS DIHUB)' && displayVal.includes(';')) {
                         const contacts = displayVal
@@ -382,7 +484,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                             <dd className="mt-1 space-y-1 text-sm text-slate-900 font-semibold">
                               {contacts.map((item, idx) => (
                                 <div key={idx} className="flex items-baseline gap-2">
-                                  <span className="text-xs font-mono text-nawasena-700 tabular-nums">
+                                  <span className="text-xs font-mono text-teal-800 tabular-nums">
                                     {idx + 1}.
                                   </span>
                                   <span>{item}</span>
@@ -421,21 +523,182 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
             })}
           </div>
 
-          {/* Detail Footer */}
-          <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex justify-between items-center">
-            <span className="text-xs text-slate-500">
-              Yayasan Rehabilitasi Nawasena Arsa Indonesia · {ALL_55_COLUMNS.length} Kolom Data Klien
-            </span>
+          {/* Sticky Bottom: Tombol Merah Besar Pulangkan Klien (Hanya Konselor Klien Ini) */}
+          <div className="px-5 py-3.5 bg-white border-t border-slate-200 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 shrink-0 sticky bottom-0">
+            {canDischargeThisClient ? (
+              <button
+                type="button"
+                onClick={() => setIsDischargeModalOpen(true)}
+                className="w-full sm:flex-1 min-h-[48px] inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-xl shadow-sm transition"
+              >
+                <LogOut className="w-4 h-4" />
+                <span>Pulangkan Klien</span>
+              </button>
+            ) : (
+              <span className="text-xs text-slate-500">
+                Yayasan Rehabilitasi Nawasena Arsa Indonesia · RM: {rmNumber}
+              </span>
+            )}
+
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 text-sm font-medium bg-slate-200 hover:bg-slate-300 text-slate-800 rounded-xl transition"
+              className="min-h-[44px] px-5 py-2.5 text-sm font-semibold bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl transition shrink-0"
             >
               Tutup
             </button>
           </div>
         </div>
       </div>
+
+      {/* Pop-up Pulangkan Klien */}
+      {isDischargeModalOpen && (
+        <div
+          className="fixed inset-0 z-60 bg-slate-950/65 flex items-center justify-center p-4"
+          onClick={(e) => {
+            e.stopPropagation();
+            if (!isSubmittingDischarge) setIsDischargeModalOpen(false);
+          }}
+        >
+          <form
+            onSubmit={(e) => void handleConfirmDischarge(e)}
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white w-full max-w-md rounded-2xl shadow-2xl border border-slate-200 overflow-hidden"
+          >
+            <div className="px-5 py-4 bg-rose-600 text-white flex items-center justify-between">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <AlertTriangle className="w-5 h-5 shrink-0" />
+                <h4 className="text-base font-bold truncate">
+                  Pulangkan Klien - {clientName}
+                </h4>
+              </div>
+              <button
+                type="button"
+                disabled={isSubmittingDischarge}
+                onClick={() => setIsDischargeModalOpen(false)}
+                aria-label="Tutup pop-up pulang"
+                className="p-1 rounded-lg hover:bg-white/15"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <div>
+                <label
+                  htmlFor="discharge-date-input"
+                  className="block text-xs font-semibold text-slate-700 mb-1"
+                >
+                  Tanggal Kepulangan
+                </label>
+                <input
+                  id="discharge-date-input"
+                  type="date"
+                  required
+                  value={dischargeDate}
+                  onChange={(e) => setDischargeDate(e.target.value)}
+                  className="w-full px-3.5 py-2.5 text-sm font-mono border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-rose-500"
+                />
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between">
+                <span className="text-xs font-semibold text-slate-600">Hari Perawatan</span>
+                <span
+                  className={`text-sm font-extrabold font-mono tabular-nums ${
+                    computedDays !== null && computedDays < 23
+                      ? 'text-rose-600'
+                      : 'text-emerald-700'
+                  }`}
+                >
+                  {computedDays !== null ? `${computedDays} Hari` : '-'}
+                </span>
+              </div>
+
+              {computedDays !== null && computedDays < 23 && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                  <span>
+                    Perawatan baru berjalan <strong>{computedDays} hari</strong> (&lt; 23 hari).
+                    Status akan tercatat sebagai <strong>Pulang Cepat</strong> dan notifikasi akan dikirim ke Admin.
+                  </span>
+                </div>
+              )}
+
+              <div>
+                <label
+                  htmlFor="discharge-reason-select"
+                  className="block text-xs font-semibold text-slate-700 mb-1"
+                >
+                  Alasan Pulang
+                </label>
+                <select
+                  id="discharge-reason-select"
+                  value={alasanPulang}
+                  onChange={(e) => setAlasanPulang(e.target.value)}
+                  className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-rose-500"
+                >
+                  {ALASAN_PULANG_OPTIONS.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {opt}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="discharge-notes-input"
+                  className="block text-xs font-semibold text-slate-700 mb-1"
+                >
+                  Catatan
+                </label>
+                <textarea
+                  id="discharge-notes-input"
+                  rows={3}
+                  value={catatanPulang}
+                  onChange={(e) => setCatatanPulang(e.target.value)}
+                  placeholder="Tambahkan catatan kepulangan klien..."
+                  className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-rose-500"
+                />
+              </div>
+
+              {dischargeError && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800">
+                  {dischargeError}
+                </div>
+              )}
+            </div>
+
+            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                disabled={isSubmittingDischarge}
+                onClick={() => setIsDischargeModalOpen(false)}
+                className="min-h-[44px] px-4 py-2 text-sm font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 rounded-xl transition disabled:opacity-50"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={isSubmittingDischarge}
+                className="min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2 text-sm font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-xl shadow-sm transition disabled:opacity-50"
+              >
+                {isSubmittingDischarge ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Memproses...</span>
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>Ya, Pulangkan</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 };

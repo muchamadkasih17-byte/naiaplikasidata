@@ -12,7 +12,6 @@ import {
   Info,
   Loader2,
   Lock,
-  LogOut,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -33,7 +32,6 @@ import {
   PHOTO_CATEGORY_OPTIONS,
   PhotoCategory,
   PhotoUploadItem,
-  SECTION_METADATA,
   STATUS_MENIKAH_OPTIONS,
   SUBSTANCE_KEYS,
   SUMBER_BIAYA_OPTIONS,
@@ -49,6 +47,7 @@ import {
   CompressedPhotoResult,
   compressImageOnCanvas,
   extractPhonesFromFamilyContacts,
+  formatCellValue,
   formatClientPhotosString,
   formatFamilyContactsNamesOnly,
   formatIndonesianName,
@@ -58,7 +57,6 @@ import {
   formatPjPenjemputanPair,
   generateNextClientNumbers,
   generateNoRekamMedis,
-  getClientDisplayName,
   getClientNoRaw,
   getClientPhotoByCategory,
   getClientPhotoRaw,
@@ -254,13 +252,59 @@ interface SavedFormDraft {
   savedAt: string;
 }
 
-function getTodayIsoDate(): string {
-  const today = new Date();
-  const yyyy = today.getFullYear();
-  const mm = String(today.getMonth() + 1).padStart(2, '0');
-  const dd = String(today.getDate()).padStart(2, '0');
-  return `${yyyy}-${mm}-${dd}`;
-}
+const KONSELOR_STEPS: Array<{
+  stepNumber: 1 | 2 | 3 | 4;
+  tabId: 2 | 3 | 4 | 5;
+  label: string;
+  tipTitle: string;
+  tips: string[];
+}> = [
+  {
+    stepNumber: 1,
+    tabId: 2,
+    label: 'Konselor',
+    tipTitle: 'Tips Langkah 1 · Konselor',
+    tips: [
+      'Nama Konselor sudah ditentukan oleh Master Admin dan terkunci otomatis.',
+      'Isi Asisten Konselor jika ada pendamping, atau biarkan kosong.',
+      'Catat PJ Penjemputan 1 & 2 beserta status koneksi penjemputan.',
+      'Tanggal Kepulangan & Lama Perawatan diisi jika klien sudah pulang.',
+    ],
+  },
+  {
+    stepNumber: 2,
+    tabId: 3,
+    label: 'Identitas',
+    tipTitle: 'Tips Langkah 2 · Identitas',
+    tips: [
+      'Lengkapi Nama Sesuai KTP bila berbeda dengan Nama Sementara dari Admin.',
+      'Pastikan NIK tepat 16 digit atau kosongkan sementara jika belum tersedia.',
+      'Umur terisi otomatis setelah memilih Tanggal Lahir.',
+      'Tambahkan kontak keluarga yang aktif dan bisa dihubungi.',
+    ],
+  },
+  {
+    stepNumber: 3,
+    tabId: 4,
+    label: 'Alamat',
+    tipTitle: 'Tips Langkah 3 · Alamat',
+    tips: [
+      'Isi Jalan / RT-RW, Desa/Kelurahan, Kecamatan, Kabupaten, dan Provinsi.',
+      'Kolom Alamat Rumah akan tersusun otomatis dari detail wilayah di atas.',
+    ],
+  },
+  {
+    stepNumber: 4,
+    tabId: 5,
+    label: 'Riwayat & Foto',
+    tipTitle: 'Tips Langkah 4 · Riwayat & Foto',
+    tips: [
+      'Centang jenis zat yang pernah digunakan dan isi riwayat perawatan.',
+      'Seluruh unggahan foto klien (Kedatangan, Konseling, Kepulangan) dan dokumen (Foto KTP, Foto KK) berada di langkah ini.',
+      'Semua foto otomatis dikompres sebelum dikirim ke Google Drive.',
+    ],
+  },
+];
 
 function getDraftStorageKey(editing: ClientRecord | null | undefined): string {
   if (!editing) return 'nawasena_client_draft_create_v1';
@@ -283,8 +327,6 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
   onPushBackHistory,
   onRecordCreatedByMe,
   onNotifyAssignedCounselor,
-  onNotifyClientDischarged,
-  onUndoClientDischarge,
   onClose,
   onStepSynced,
   onSuccess,
@@ -455,10 +497,6 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isStepSyncing, setIsStepSyncing] = useState(false);
   const [isConfirmingSubmit, setIsConfirmingSubmit] = useState(false);
-  const [isConfirmingDischarge, setIsConfirmingDischarge] = useState(false);
-  const [isConfirmingUndoDischarge, setIsConfirmingUndoDischarge] = useState(false);
-  const [dischargeDateInput, setDischargeDateInput] = useState(() => getTodayIsoDate());
-  const [dischargeJmlPulangInput, setDischargeJmlPulangInput] = useState('');
   const [syncedRowNumber, setSyncedRowNumber] = useState<number | null>(null);
   const [hasCreatedRowInSession, setHasCreatedRowInSession] = useState(false);
   const [syncedOrigRm, setSyncedOrigRm] = useState('');
@@ -485,7 +523,6 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
   const isSubmittingRef = useRef(false);
   const onCloseRef = useRef(onClose);
   const formScrollRef = useRef<HTMLFormElement | null>(null);
-  const hasNotifiedDischargeRef = useRef(false);
   const deletedPhotoUrlsRef = useRef<string[]>([]);
   const isCompressing =
     photoSlots.some((s) => s.isCompressing) || docPhotoSlots.some((s) => s.isCompressing);
@@ -658,12 +695,11 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
           );
 
           const tabVal = initialTab ?? parsed.activeTab;
-          const safeTab: FormTabId = tabVal >= 1 && tabVal <= 5 ? tabVal : 1;
+          const minTab: FormTabId = isSuperAdmin ? 1 : 2;
+          const safeTab: FormTabId =
+            tabVal >= minTab && tabVal <= 5 ? tabVal : minTab;
           setActiveTab(safeTab);
-          stepHistoryRef.current = Array.from(
-            { length: safeTab },
-            (_, idx) => (idx + 1) as FormTabId
-          );
+          stepHistoryRef.current = [safeTab];
 
           const savedDate = parsed.savedAt ? new Date(parsed.savedAt) : null;
           const timeLabel =
@@ -720,12 +756,9 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
         setSyncedOrigRm('');
         setSyncedOrigNama('');
       }
+      const minTab: FormTabId = isSuperAdmin ? 1 : 2;
       const startTab: FormTabId =
-        initialTab && initialTab >= 1 && initialTab <= 5
-          ? initialTab
-          : !isSuperAdmin
-            ? 2
-            : 1;
+        initialTab && initialTab >= minTab && initialTab <= 5 ? initialTab : minTab;
       setActiveTab(startTab);
       stepHistoryRef.current = [startTab];
       setDraftNotice(null);
@@ -741,31 +774,16 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     setOpenDrivePickerSlotId(null);
     setDrivePhotosError(null);
     setIsConfirmingSubmit(false);
-    setIsConfirmingDischarge(false);
-    setIsConfirmingUndoDischarge(false);
-    const todayIso = getTodayIsoDate();
-    setDischargeDateInput(todayIso);
-    const arrivalRaw = toDateInputValue(
-      editingClient ? getTanggalKedatanganRaw(editingClient) : ''
-    );
-    const initDays = arrivalRaw ? calculateDaysBetween(arrivalRaw, todayIso) : null;
-    const autoLamaOnInit =
-      initDays !== null
-        ? `${initDays} Hari`
-        : String(editingClient?.['LAMA PERAWATAN'] || '').trim();
-    setDischargeJmlPulangInput(
-      String(editingClient?.['JML PULANG'] || '').trim() || autoLamaOnInit
-    );
     setStepSavedTime(null);
     setClearingSlotId(null);
     deletedPhotoUrlsRef.current = [];
-    hasNotifiedDischargeRef.current = false;
     hasInitializedRef.current = true;
   }, [isOpen, editingClient, initialTab, draftStorageKey, isEditMode, isSuperAdmin]);
 
   // Daftarkan handler tombol Back / gestur geser HP saat modal formulir terbuka
   useEffect(() => {
     if (!isOpen || !onRegisterBackHandler) return;
+    const minTab: FormTabId = isSuperAdmin ? 1 : 2;
     const handleBack = (): boolean => {
       if (isSubmittingRef.current) return true;
       if (openDrivePickerSlotIdRef.current) {
@@ -776,27 +794,29 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
         setIsConfirmingSubmit(false);
         return true;
       }
-      const hist = stepHistoryRef.current;
-      if (hist.length > 1) {
-        hist.pop();
-        const prevTab = hist[hist.length - 1];
-        persistDraftNowRef.current(prevTab, false);
-        setActiveTab(prevTab);
-        return true;
-      }
-      if (activeTabRef.current > 1) {
-        const prevTab = (activeTabRef.current - 1) as FormTabId;
-        stepHistoryRef.current = [prevTab];
-        persistDraftNowRef.current(prevTab, false);
-        setActiveTab(prevTab);
-        return true;
+      if (!isSuperAdmin) {
+        const hist = stepHistoryRef.current;
+        if (hist.length > 1) {
+          hist.pop();
+          const prevTab = hist[hist.length - 1];
+          persistDraftNowRef.current(prevTab, false);
+          setActiveTab(prevTab);
+          return true;
+        }
+        if (activeTabRef.current > minTab) {
+          const prevTab = (activeTabRef.current - 1) as FormTabId;
+          stepHistoryRef.current = [prevTab];
+          persistDraftNowRef.current(prevTab, false);
+          setActiveTab(prevTab);
+          return true;
+        }
       }
       onCloseRef.current();
       return true;
     };
     onRegisterBackHandler(handleBack);
     return () => onRegisterBackHandler(null);
-  }, [isOpen, onRegisterBackHandler]);
+  }, [isOpen, isSuperAdmin, onRegisterBackHandler]);
 
   // Auto-save draf berkala saat pengguna mengisi kolom di setiap langkah
   useEffect(() => {
@@ -1625,13 +1645,11 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     setClearingSlotId(null);
     deletedPhotoUrlsRef.current = [];
     setIsConfirmingSubmit(false);
-    setIsConfirmingDischarge(false);
-    const resetTab: FormTabId =
-      initialTab && initialTab >= 1 && initialTab <= 5
+    const resetTab: FormTabId = !isSuperAdmin
+      ? initialTab && initialTab >= 2 && initialTab <= 5
         ? initialTab
-        : !isSuperAdmin
-          ? 2
-          : 1;
+        : 2
+      : 1;
     setActiveTab(resetTab);
     stepHistoryRef.current = [resetTab];
   };
@@ -1992,23 +2010,23 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
 
   const handleNavigateToStep = async (nextTab: FormTabId) => {
     if (isSubmitting || isStepSyncing) return;
+    const safeNextTab: FormTabId = !isSuperAdmin && nextTab < 2 ? 2 : nextTab;
     setErrorMsg(null);
     setStepSyncWarning(null);
     setIsConfirmingSubmit(false);
-    setIsConfirmingDischarge(false);
 
     const trimmedName = String(form['NAMA LENGKAP'] || form['NAMA SEMENTARA'] || '').trim();
     if (!trimmedName) {
       persistDraftNow(
-        nextTab,
+        safeNextTab,
         'Draf tersimpan di perangkat (isi Nama Sementara di Registrasi atau Nama Sesuai KTP untuk sinkron otomatis ke Sheet)'
       );
-      pushStepToHistory(nextTab);
-      setActiveTab(nextTab);
+      pushStepToHistory(safeNextTab);
+      setActiveTab(safeNextTab);
       return;
     }
 
-    persistDraftNow(nextTab, false);
+    persistDraftNow(safeNextTab, false);
     setIsStepSyncing(true);
     let stayOnCurrentTab = false;
     try {
@@ -2051,7 +2069,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
       const photoInfo =
         photoSync.uploadedCount > 0 ? ` + ${photoSync.uploadedCount} foto ke Drive` : '';
       persistDraftNow(
-        nextTab,
+        safeNextTab,
         `Tersimpan ke Spreadsheet${rowInfo}${photoInfo} pukul ${timeStr}`,
         {
           rowNumber: finalRowNumber ?? null,
@@ -2070,8 +2088,8 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     } finally {
       setIsStepSyncing(false);
       if (!stayOnCurrentTab) {
-        pushStepToHistory(nextTab);
-        setActiveTab(nextTab);
+        pushStepToHistory(safeNextTab);
+        setActiveTab(safeNextTab);
       }
     }
   };
@@ -2082,10 +2100,9 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
       setFieldErrors({
         'NAMA LENGKAP': 'Nama Sementara (Registrasi) atau Nama Sesuai KTP wajib diisi sebelum menyimpan.',
       });
-      const targetTab: 1 | 3 = isSuperAdmin ? 1 : 3;
-      if (activeTab !== targetTab) {
-        pushStepToHistory(targetTab);
-        setActiveTab(targetTab);
+      if (!isSuperAdmin && activeTab !== 3) {
+        pushStepToHistory(3);
+        setActiveTab(3);
       }
       setIsConfirmingSubmit(false);
       setErrorMsg(
@@ -2099,7 +2116,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
       setFieldErrors({
         NIK: `NIK harus 16 digit (saat ini ${nikDigits.length} digit), atau kosongkan jika belum ada.`,
       });
-      if (activeTab !== 3) {
+      if (!isSuperAdmin && activeTab !== 3) {
         pushStepToHistory(3);
         setActiveTab(3);
       }
@@ -2115,7 +2132,6 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
 
   const openConfirmPanel = () => {
     setErrorMsg(null);
-    setIsConfirmingDischarge(false);
     if (!validateBeforeSave()) return;
     persistDraftNow(activeTab);
     onPushBackHistory?.();
@@ -2124,7 +2140,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
 
   const handleRequestConfirm = (e: React.FormEvent) => {
     e.preventDefault();
-    if (activeTab < 5) {
+    if (!isSuperAdmin && activeTab < 5) {
       void handleNavigateToStep((activeTab + 1) as FormTabId);
       return;
     }
@@ -2197,211 +2213,16 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
       }
       maybeNotifyCounselorAfterSave(trimmedName, savedRow);
       clearDraftStorage();
-      onSuccess(trimmedName, isEditMode, finalRes.warning || undefined);
+      const counselorTarget = String(form['NAMA KONSELOR'] || '').trim();
+      const successMsg = counselorTarget
+        ? `Registrasi "${trimmedName}" disimpan & notifikasi dikirim ke Konselor ${counselorTarget}.`
+        : `Registrasi "${trimmedName}" berhasil disimpan.`;
+      onSuccess(trimmedName, isEditMode, finalRes.warning || undefined, successMsg);
     } catch (err) {
       setErrorMsg(
         err instanceof Error
           ? err.message
           : 'Gagal menyimpan registrasi klien ke Google Spreadsheet.'
-      );
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  const emitClientDischargeNotification = (
-    payload: ClientPostPayload,
-    savedRowNumber?: number | null
-  ) => {
-    if (hasNotifiedDischargeRef.current) return;
-    const isNowDischarged =
-      String(payload['STATUS KEPULANGAN'] || '').trim().toUpperCase() === 'DIPULANGKAN' ||
-      Boolean(toDateInputValue(payload['TANGGAL KEPULANGAN']));
-    if (!isNowDischarged) return;
-
-    const wasAlreadyDischarged = isClientDischarged(editingClient);
-    if (wasAlreadyDischarged) return;
-
-    hasNotifiedDischargeRef.current = true;
-    const arrivalDate = toDateInputValue(payload['TANGGAL KEDATANGAN'] || form['TANGGAL KEDATANGAN']);
-    const pulangDate = toDateInputValue(payload['TANGGAL KEPULANGAN']);
-    const days =
-      arrivalDate && pulangDate ? calculateDaysBetween(arrivalDate, pulangDate) : null;
-    const lamaPerawatan =
-      String(payload['LAMA PERAWATAN'] || '').trim() ||
-      (days !== null ? `${days} Hari` : '');
-    const status23Hari =
-      String(payload['23 HARI'] || '').trim() ||
-      (arrivalDate && pulangDate ? calculate23HariStatus(arrivalDate, pulangDate) : '');
-    const clientName =
-      String(payload['NAMA LENGKAP'] || payload['NAMA SEMENTARA'] || '').trim();
-    const actorName =
-      String(payload.dischargedByName || loggedInStaff?.name || form['NAMA KONSELOR'] || 'Konselor').trim();
-
-    onNotifyClientDischarged?.({
-      client: editingClient
-        ? { ...editingClient, ...payload }
-        : (payload as ClientRecord),
-      clientName,
-      noRekamMedis: String(payload['NO REKAM MEDIS'] || form['NO REKAM MEDIS'] || '').trim(),
-      tanggalKedatangan: arrivalDate,
-      tanggalKepulangan: pulangDate,
-      lamaPerawatan,
-      actualDays: days,
-      status23Hari,
-      rowNumber:
-        typeof savedRowNumber === 'number' && savedRowNumber >= 2
-          ? savedRowNumber
-          : editingClient?._rowNumber,
-      dischargedById: String(payload.dischargedById || loggedInStaff?.id || '').trim(),
-      dischargedByName: actorName,
-    });
-  };
-
-  const openQuickDischargePanel = (toggle = false) => {
-    if (isDischargedLocked) return;
-    setErrorMsg(null);
-    setIsConfirmingSubmit(false);
-    setIsConfirmingDischarge((prev) => {
-      const nextOpen = toggle ? !prev : true;
-      if (nextOpen) {
-        const cleanDate =
-          toDateInputValue(form['TANGGAL KEPULANGAN']) ||
-          toDateInputValue(dischargeDateInput) ||
-          getTodayIsoDate();
-        setDischargeDateInput(cleanDate);
-        const days = form['TANGGAL KEDATANGAN']
-          ? calculateDaysBetween(form['TANGGAL KEDATANGAN'], cleanDate)
-          : null;
-        const autoLama =
-          days !== null ? `${days} Hari` : String(form['LAMA PERAWATAN'] || '').trim();
-        setDischargeJmlPulangInput(autoLama || String(form['JML PULANG'] || '').trim());
-        window.requestAnimationFrame(() => {
-          formScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
-        });
-      }
-      return nextOpen;
-    });
-  };
-
-  const handleConfirmDischarge = async () => {
-    if (isDischargedLocked) return;
-    setErrorMsg(null);
-    setStepSyncWarning(null);
-    const trimmedName = String(form['NAMA LENGKAP'] || form['NAMA SEMENTARA'] || '').trim();
-    if (!trimmedName) {
-      setErrorMsg('Nama klien wajib terisi sebelum memulangkan klien.');
-      return;
-    }
-    const cleanDate = toDateInputValue(dischargeDateInput) || getTodayIsoDate();
-    const arrivalDate = form['TANGGAL KEDATANGAN'];
-    const days = arrivalDate ? calculateDaysBetween(arrivalDate, cleanDate) : null;
-    const nextLama = days !== null ? `${days} Hari` : String(form['LAMA PERAWATAN'] || '').trim();
-    const next23Hari =
-      arrivalDate && cleanDate
-        ? calculate23HariStatus(arrivalDate, cleanDate)
-        : '';
-    const nextJmlPulang = dischargeJmlPulangInput.trim() || nextLama;
-    const actorName = loggedInStaff?.name || String(form['NAMA KONSELOR'] || 'Konselor');
-
-    setIsSubmitting(true);
-    try {
-      const photoSync = await uploadPendingPhotosSequentially(trimmedName);
-      if (photoSync.failedErrors.length > 0) {
-        setErrorMsg(
-          `Foto gagal diunggah ke Google Drive sebelum memulangkan klien: ${photoSync.failedErrors.join(' | ')}`
-        );
-        return;
-      }
-
-      const basePayload = buildClientPayload(trimmedName, false, {
-        overrideRowNumber: photoSync.rowNumber,
-        forceUpdate: Boolean(photoSync.rowNumber || hasCreatedRowInSession || isEditMode),
-        overrideUrls: photoSync.updatedUrls,
-      });
-      const dischargePayload: ClientPostPayload = {
-        ...basePayload,
-        'TANGGAL KEPULANGAN': cleanDate,
-        'LAMA PERAWATAN': nextLama,
-        '23 HARI': next23Hari,
-        'JML PULANG': nextJmlPulang,
-        'STATUS KEPULANGAN': 'DIPULANGKAN',
-        dischargedById: loggedInStaff?.id,
-        dischargedByName: actorName,
-      };
-      const res = await saveClient(dischargePayload);
-      emitClientDischargeNotification(dischargePayload, res.rowNumber);
-      const serverPhotoWarnings = Array.isArray(res.photoErrors)
-        ? res.photoErrors.filter(Boolean)
-        : [];
-      const photoWarning =
-        serverPhotoWarnings.length > 0
-          ? `Klien "${trimmedName}" berhasil dipulangkan (${cleanDate}), namun foto gagal diunggah: ${serverPhotoWarnings.join('; ')}.`
-          : res.warning || undefined;
-      const dischargeSuccessMsg = isSuperAdmin
-        ? `Klien "${trimmedName}" berhasil dipulangkan (${cleanDate}).`
-        : `Klien "${trimmedName}" berhasil dipulangkan (${cleanDate}) & notifikasi umpan balik dikirim ke Master Admin.`;
-      clearDraftStorage();
-      setIsConfirmingDischarge(false);
-      onSuccess(trimmedName, true, photoWarning, dischargeSuccessMsg);
-    } catch (err) {
-      setErrorMsg(
-        err instanceof Error
-          ? err.message
-          : 'Gagal menyimpan status kepulangan klien ke Google Spreadsheet.'
-      );
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  const handleConfirmUndoDischarge = async () => {
-    if (!isEditMode || !isDischargedLocked) return;
-    setErrorMsg(null);
-    setStepSyncWarning(null);
-    const trimmedName = String(form['NAMA LENGKAP'] || form['NAMA SEMENTARA'] || '').trim();
-    if (!trimmedName) {
-      setErrorMsg('Nama klien tidak ditemukan untuk pembatalan kepulangan.');
-      return;
-    }
-
-    setIsSubmitting(true);
-    try {
-      const basePayload = buildClientPayload(trimmedName, false);
-      const undoPayload: ClientPostPayload = {
-        ...basePayload,
-        action: 'update',
-        cancelDischarge: true,
-        'STATUS KEPULANGAN': '',
-        'TANGGAL KEPULANGAN': '',
-        '23 HARI': '',
-        'LAMA PERAWATAN': '',
-        'JML PULANG': '',
-      };
-      await saveClient(undoPayload);
-      if (editingClient) {
-        onUndoClientDischarge?.(editingClient);
-      }
-      setForm((prev) => ({
-        ...prev,
-        'STATUS KEPULANGAN': '',
-        'TANGGAL KEPULANGAN': '',
-        '23 HARI': '',
-        'LAMA PERAWATAN': '',
-        'JML PULANG': '',
-      }));
-      clearDraftStorage();
-      setIsConfirmingUndoDischarge(false);
-      onSuccess(
-        trimmedName,
-        true,
-        `Kepulangan klien "${trimmedName}" dibatalkan. Klien dikembalikan ke daftar aktif dirawat.`
-      );
-    } catch (err) {
-      setErrorMsg(
-        err instanceof Error
-          ? err.message
-          : 'Gagal membatalkan kepulangan klien di Google Spreadsheet.'
       );
     } finally {
       setIsSubmitting(false);
@@ -2479,7 +2300,6 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
         });
       }
       maybeNotifyCounselorAfterSave(trimmedName, savedRow);
-      emitClientDischargeNotification(finalPayload, savedRow);
       clearDraftStorage();
       setIsConfirmingSubmit(false);
       onSuccess(trimmedName, isEditMode, photoWarning);
@@ -2732,7 +2552,9 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                       Pilih {meta.columnKey}
                     </span>
                     <span className="text-[11px] text-slate-500 mt-0.5">
-                      JPG / PNG / WebP · Maks. 800px
+                      {slot.category === 'ktp' || slot.category === 'kk'
+                        ? 'Kompresi maks. 1200px · Kualitas 70%'
+                        : 'JPG / PNG / WebP · Maks. 800px'}
                     </span>
                   </>
                 )}
@@ -2866,69 +2688,36 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
           onClick={(e) => e.stopPropagation()}
         >
           {/* Modal Header Nawasena */}
-          <div className="px-6 py-4 bg-gradient-to-r from-nawasena-700 to-teal-800 text-white flex justify-between items-center gap-4">
+          <div className="px-4 sm:px-6 py-4 bg-teal-900 text-white flex justify-between items-center gap-3">
             <div className="flex items-center gap-3 min-w-0">
               <div className="w-10 h-10 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
                 {isEditMode ? <Edit3 className="w-5 h-5" /> : <UserPlus className="w-5 h-5" />}
               </div>
               <div className="min-w-0">
-                <h3 id="modal-form-title" className="text-base font-bold truncate">
-                  {isEditMode ? 'Edit Data Klien' : 'Tambah Catatan Kedatangan Klien'}
-                </h3>
-                <p className="text-xs text-nawasena-100 truncate">
-                  {isEditMode && editingClient
-                    ? `Memperbarui data: ${getClientDisplayName(editingClient)}${
-                        editingClient['NO REKAM MEDIS']
-                          ? ` · ${editingClient['NO REKAM MEDIS']}`
-                          : ''
-                      }`
-                    : 'Formulir 5 bagian terintegrasi Google Apps Script'}
-                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 id="modal-form-title" className="text-sm sm:text-base font-bold truncate">
+                    {isSuperAdmin
+                      ? isEditMode
+                        ? 'Edit Data Klien - Mode Admin'
+                        : 'Tambah Catatan Kedatangan Klien - Mode Admin'
+                      : isEditMode
+                        ? 'Edit Data Klien - Mode Konselor'
+                        : 'Tambah Catatan Kedatangan Klien - Mode Konselor'}
+                  </h3>
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold bg-emerald-500 text-white shrink-0">
+                    {isSuperAdmin ? '5 Fitur - Bebas Edit Semua' : '4 Fitur'}
+                  </span>
+                </div>
               </div>
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
-              {isEditMode && !isDischargedLocked && (
-                <button
-                  type="button"
-                  disabled={isSubmitting || isStepSyncing}
-                  onClick={() => openQuickDischargePanel(true)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-emerald-500 hover:bg-emerald-400 text-white rounded-lg shadow-sm transition disabled:opacity-50"
-                >
-                  <LogOut className="w-3.5 h-3.5" />
-                  <span>Pulangkan</span>
-                </button>
-              )}
-              {isDischargedLocked && (
-                <div className="flex items-center gap-1.5">
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold bg-emerald-500/25 border border-emerald-300/60 text-white rounded-lg">
-                    <Lock className="w-3 h-3" />
-                    <span>DIPULANGKAN</span>
-                  </span>
-                  {isEditMode && (
-                    <button
-                      type="button"
-                      disabled={isSubmitting || isStepSyncing}
-                      onClick={() => {
-                        setIsConfirmingSubmit(false);
-                        setIsConfirmingDischarge(false);
-                        setIsConfirmingUndoDischarge((prev) => !prev);
-                      }}
-                      title="Batalkan kepulangan & kembalikan klien ke daftar aktif"
-                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold bg-amber-500 hover:bg-amber-400 text-white rounded-lg shadow-sm transition disabled:opacity-50"
-                    >
-                      <RotateCcw className="w-3 h-3" />
-                      <span>Batalkan Pulang</span>
-                    </button>
-                  )}
-                </div>
-              )}
               <button
                 type="button"
                 onClick={handleResetForm}
                 disabled={isSubmitting}
                 title="Reset Form"
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium bg-white/15 hover:bg-white/25 text-white rounded-lg transition disabled:opacity-50"
+                className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-medium bg-white/15 hover:bg-white/25 text-white rounded-lg transition disabled:opacity-50 min-h-[40px]"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">Reset</span>
@@ -2937,63 +2726,77 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                 type="button"
                 onClick={() => !isSubmitting && onClose()}
                 aria-label="Tutup form"
-                className="p-1.5 text-white/80 hover:text-white rounded-lg hover:bg-white/10 transition"
+                className="p-2 text-white/80 hover:text-white rounded-lg hover:bg-white/10 transition min-h-[40px] min-w-[40px] flex items-center justify-center"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
           </div>
 
-          {/* 5 Step Tabs */}
-          <div
-            role="tablist"
-            aria-label="Bagian Formulir Klien"
-            className="grid grid-cols-2 sm:grid-cols-5 border-b border-slate-200 bg-slate-50 text-xs font-semibold"
-          >
-            {SECTION_METADATA.map((sec) => {
-              const isActive = activeTab === sec.id;
-              const hasNameError =
-                (sec.id === 1 || sec.id === 3) && Boolean(fieldErrors['NAMA LENGKAP']);
-              const hasNikError = sec.id === 3 && Boolean(fieldErrors['NIK']);
-              const hasErr = hasNameError || hasNikError;
-              return (
-                <button
-                  key={sec.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={isActive}
-                  disabled={isSubmitting || isStepSyncing}
-                  onClick={() => void handleNavigateToStep(sec.id)}
-                  className={`py-3 px-3 border-b-2 flex items-center justify-center gap-2 transition ${
-                    isActive
-                      ? 'border-nawasena-600 text-nawasena-700 bg-nawasena-50/60'
-                      : hasErr
-                        ? 'border-rose-500 text-rose-700 bg-rose-50/70'
-                        : 'border-transparent text-slate-500 hover:text-slate-800 hover:bg-slate-100/60'
-                  }`}
-                >
-                  <span
-                    className={`w-5 h-5 rounded-full text-[11px] flex items-center justify-center shrink-0 font-mono tabular-nums ${
+          {/* 4 Langkah Khusus Mode Konselor (Tanpa Registrasi) */}
+          {!isSuperAdmin && (
+            <div
+              role="tablist"
+              aria-label="Langkah Formulir Konselor"
+              className="grid grid-cols-2 sm:grid-cols-4 border-b border-slate-200 bg-slate-50 text-xs font-semibold"
+            >
+              {KONSELOR_STEPS.map((step) => {
+                const isActive = activeTab === step.tabId;
+                const hasNameError =
+                  step.tabId === 3 && Boolean(fieldErrors['NAMA LENGKAP']);
+                const hasNikError = step.tabId === 3 && Boolean(fieldErrors['NIK']);
+                const hasErr = hasNameError || hasNikError;
+                return (
+                  <button
+                    key={step.tabId}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    disabled={isSubmitting || isStepSyncing}
+                    onClick={() => void handleNavigateToStep(step.tabId)}
+                    className={`py-3 px-3 border-b-2 flex items-center justify-center gap-2 transition min-h-[44px] ${
                       isActive
-                        ? 'bg-nawasena-600 text-white'
+                        ? 'border-teal-700 text-teal-900 bg-teal-50/70'
                         : hasErr
-                          ? 'bg-rose-200 text-rose-800'
-                          : 'bg-slate-200 text-slate-600'
+                          ? 'border-rose-500 text-rose-700 bg-rose-50/70'
+                          : 'border-transparent text-slate-500 hover:text-slate-800 hover:bg-slate-100/60'
                     }`}
                   >
-                    {sec.id}
-                  </span>
-                  <span className="truncate">{sec.shortTitle}</span>
-                </button>
-              );
-            })}
-          </div>
+                    <span
+                      className={`w-5 h-5 rounded-full text-[11px] flex items-center justify-center shrink-0 font-mono tabular-nums ${
+                        isActive
+                          ? 'bg-teal-700 text-white'
+                          : hasErr
+                            ? 'bg-rose-200 text-rose-800'
+                            : 'bg-slate-200 text-slate-600'
+                      }`}
+                    >
+                      {step.stepNumber}
+                    </span>
+                    <span className="truncate">{step.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           <form
             ref={formScrollRef}
             onSubmit={handleRequestConfirm}
-            className="p-6 max-h-[75vh] overflow-y-auto space-y-5"
+            className="p-4 sm:p-6 max-h-[78vh] overflow-y-auto space-y-5 bg-slate-50/60"
           >
+            {/* Mini Header Abu-Abu 2 Baris Khusus Mode Konselor */}
+            {!isSuperAdmin && (
+              <div className="rounded-xl border border-slate-200 bg-slate-100 px-4 py-2.5 text-xs text-slate-700 space-y-0.5">
+                <p className="font-semibold text-slate-900 truncate">
+                  Nama Sementara: {form['NAMA SEMENTARA'] || form['NAMA LENGKAP'] || '-'}
+                </p>
+                <p className="font-mono tabular-nums text-slate-600 truncate">
+                  Tanggal Kedatangan: {formatCellValue(form['TANGGAL KEDATANGAN'], true) || '-'}
+                </p>
+              </div>
+            )}
+
             {draftNotice && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/90 px-4 py-2.5 text-xs text-emerald-900">
                 <div className="flex items-center gap-2">
@@ -3030,247 +2833,29 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
               </div>
             )}
 
-            {/* Panel Pulangkan Klien Langsung (Edit Mode) */}
-            {isEditMode && isConfirmingDischarge && (
-              <div className="rounded-2xl border-2 border-emerald-600 bg-emerald-50/75 p-5 space-y-4">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-start gap-3">
-                    <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
-                      <LogOut className="w-5 h-5" />
-                    </div>
-                    <div>
-                      <h4 className="text-sm sm:text-base font-bold text-slate-900">
-                        Pulangkan Klien Sekarang
-                      </h4>
-                      <p className="text-xs text-slate-600 mt-0.5">
-                        Atur tanggal pulang asli untuk klien{' '}
-                        <strong>{form['NAMA LENGKAP'] || form['NAMA SEMENTARA'] || '-'}</strong>. Status langsung menjadi{' '}
-                        <strong>DIPULANGKAN</strong> dan <strong>dikunci permanen</strong>. Notifikasi umpan balik kepulangan otomatis dikirim ke Master Admin.
-                      </p>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setIsConfirmingDischarge(false)}
-                    className="p-1 text-slate-500 hover:text-slate-800 rounded-lg"
-                    aria-label="Tutup panel pulangkan"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
+            <div
+              className={
+                !isSuperAdmin && !isConfirmingSubmit
+                  ? 'grid grid-cols-1 lg:grid-cols-12 gap-5 items-start'
+                  : 'space-y-5'
+              }
+            >
+              <div
+                className={
+                  !isSuperAdmin && !isConfirmingSubmit
+                    ? 'lg:col-span-8 space-y-5'
+                    : 'space-y-5'
+                }
+              >
+            {/* BAGIAN 1: REGISTRASI (KHUSUS MODE ADMIN - 1 HALAMAN PENUH) */}
+            {isSuperAdmin && !isConfirmingSubmit && (
+              <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-4 shadow-xs">
+                <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                  <h4 className="text-sm font-bold text-teal-900">1. Registrasi</h4>
+                  <span className="text-[11px] font-medium text-slate-500">
+                    Data awal masuk &amp; pembagian konselor
+                  </span>
                 </div>
-
-                {(() => {
-                  const previewDays = form['TANGGAL KEDATANGAN']
-                    ? calculateDaysBetween(form['TANGGAL KEDATANGAN'], dischargeDateInput)
-                    : null;
-                  const preview23 =
-                    form['TANGGAL KEDATANGAN'] && dischargeDateInput
-                      ? calculate23HariStatus(form['TANGGAL KEDATANGAN'], dischargeDateInput)
-                      : '';
-                  return (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-white rounded-xl border border-emerald-200 p-4 text-xs">
-                      <div>
-                        <label
-                          htmlFor="m-quick-discharge-date"
-                          className="block text-[11px] font-semibold text-slate-700 mb-1"
-                        >
-                          Tanggal Kepulangan
-                        </label>
-                        <input
-                          id="m-quick-discharge-date"
-                          type="date"
-                          value={dischargeDateInput}
-                          onChange={(e) => {
-                            const nextDate = e.target.value;
-                            setDischargeDateInput(nextDate);
-                            const nextDays = form['TANGGAL KEDATANGAN']
-                              ? calculateDaysBetween(form['TANGGAL KEDATANGAN'], nextDate)
-                              : null;
-                            setDischargeJmlPulangInput(
-                              nextDays !== null
-                                ? `${nextDays} Hari`
-                                : String(form['LAMA PERAWATAN'] || '').trim()
-                            );
-                          }}
-                          className={`${INPUT_CLASS} font-mono tabular-nums py-1.5`}
-                        />
-                      </div>
-                      <div>
-                        <label
-                          htmlFor="m-quick-jml-pulang"
-                          className="block text-[11px] font-semibold text-slate-700 mb-1"
-                        >
-                          JML Pulang <span className="text-slate-400 font-normal">(otomatis)</span>
-                        </label>
-                        <input
-                          id="m-quick-jml-pulang"
-                          type="text"
-                          value={dischargeJmlPulangInput}
-                          onChange={(e) => setDischargeJmlPulangInput(e.target.value)}
-                          placeholder="Sama dengan lama perawatan"
-                          className={`${INPUT_CLASS} font-mono tabular-nums py-1.5`}
-                        />
-                      </div>
-                      <div>
-                        <span className="block text-[11px] font-semibold text-slate-500 mb-1">
-                          Lama Perawatan (Otomatis)
-                        </span>
-                        <span className="inline-block font-bold text-slate-900 text-sm py-1.5">
-                          {previewDays !== null ? `${previewDays} Hari` : '-'}
-                        </span>
-                      </div>
-                      <div>
-                        <span className="block text-[11px] font-semibold text-slate-500 mb-1">
-                          Kolom 23 Hari (Otomatis)
-                        </span>
-                        <span
-                          className={`inline-block font-bold text-sm py-1.5 font-mono tabular-nums ${
-                            preview23 ? 'text-amber-700' : 'text-emerald-700'
-                          }`}
-                        >
-                          {preview23 ? `${preview23} (Notif < 23 Hari)` : 'Kosong (>= 23 hari · Notif Admin)'}
-                        </span>
-                      </div>
-                    </div>
-                  );
-                })()}
-
-                {/* Upload Foto Kepulangan saat memulangkan klien */}
-                {(() => {
-                  const pulangSlot = photoSlots.find((s) => s.category === 'pulang');
-                  if (!pulangSlot) return null;
-                  return (
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <h5 className="text-xs font-bold text-emerald-950">
-                          Upload Foto Kepulangan Klien (Opsional / Dokumentasi Pulang)
-                        </h5>
-                        <span className="text-[11px] text-emerald-800">
-                          Tersimpan ke FOTO KEPULANGAN &amp; tampil di Bag. 5 Riwayat &amp; Foto
-                        </span>
-                      </div>
-                      {renderClientPhotoCard(pulangSlot, {
-                        idPrefix: 'discharge',
-                        badgeText: 'FOTO KEPULANGAN',
-                        accent: 'emerald',
-                        title: 'FOTO KEPULANGAN',
-                        subtitle:
-                          'Unggah foto dokumentasi saat klien dipulangkan. Otomatis tersimpan ke Google Drive saat klik "Ya, Pulangkan Klien Sekarang".',
-                        allowUpload: !isDischargedLocked,
-                        showUrlInput: true,
-                      })}
-                    </div>
-                  );
-                })()}
-
-                <div className="flex flex-wrap items-center justify-end gap-2.5">
-                  <button
-                    type="button"
-                    disabled={isSubmitting}
-                    onClick={() => setIsConfirmingDischarge(false)}
-                    className="px-4 py-2 text-xs sm:text-sm font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-xl transition disabled:opacity-50"
-                  >
-                    Batal
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isSubmitting}
-                    onClick={() => void handleConfirmDischarge()}
-                    className="px-5 py-2 text-xs sm:text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl shadow-sm transition inline-flex items-center gap-2 disabled:opacity-60"
-                  >
-                    {isSubmitting ? (
-                      <>
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                        <span>Memproses Kepulangan...</span>
-                      </>
-                    ) : (
-                      <>
-                        <LogOut className="w-4 h-4" />
-                        <span>Ya, Pulangkan Klien Sekarang</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* Panel Konfirmasi Batalkan Kepulangan / Undo (Edit Mode) */}
-            {isEditMode && isDischargedLocked && isConfirmingUndoDischarge && (
-              <div className="rounded-2xl border-2 border-amber-500 bg-amber-50/85 p-5 space-y-4">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-start gap-3">
-                    <div className="w-10 h-10 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0">
-                      <RotateCcw className="w-5 h-5" />
-                    </div>
-                    <div>
-                      <h4 className="text-sm sm:text-base font-bold text-slate-900">
-                        Batalkan Kepulangan &amp; Kembalikan ke Daftar Aktif?
-                      </h4>
-                      <p className="text-xs text-slate-700 mt-0.5 leading-relaxed">
-                        Status <strong>DIPULANGKAN</strong>, tanggal kepulangan, lama perawatan, dan indikator 23 Hari untuk klien{' '}
-                        <strong>{form['NAMA LENGKAP'] || form['NAMA SEMENTARA'] || '-'}</strong> akan dikosongkan sehingga klien masuk kembali ke daftar klien aktif dirawat.
-                      </p>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setIsConfirmingUndoDischarge(false)}
-                    className="p-1 text-slate-500 hover:text-slate-800 rounded-lg"
-                    aria-label="Tutup panel batalkan pulang"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-
-                <div className="flex flex-wrap items-center justify-end gap-2.5">
-                  <button
-                    type="button"
-                    disabled={isSubmitting}
-                    onClick={() => setIsConfirmingUndoDischarge(false)}
-                    className="px-4 py-2 text-xs sm:text-sm font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-xl transition disabled:opacity-50"
-                  >
-                    Tutup
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isSubmitting}
-                    onClick={() => void handleConfirmUndoDischarge()}
-                    className="px-5 py-2 text-xs sm:text-sm font-semibold text-white bg-amber-600 hover:bg-amber-700 rounded-xl shadow-sm transition inline-flex items-center gap-2 disabled:opacity-60"
-                  >
-                    {isSubmitting ? (
-                      <>
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                        <span>Mengembalikan ke Daftar Aktif...</span>
-                      </>
-                    ) : (
-                      <>
-                        <RotateCcw className="w-4 h-4" />
-                        <span>Ya, Batalkan Kepulangan</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* TAB 1: REGISTRASI (KHUSUS MASTER ADMIN) */}
-            {activeTab === 1 && (
-              <div className="space-y-4">
-                {isRegistrationLocked ? (
-                  <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
-                    <Lock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                    <p>
-                      <strong>Hanya untuk Master Admin:</strong> Bagian Registrasi (Nama Sementara, Penjelasan Dari Grup, Tanggal Kedatangan, Asal Kedatangan, Konselor, Sumber Biaya, dan No. Rekam Medis) hanya dapat diisi atau diubah oleh Master Admin dan dikunci bagi Konselor. Silakan lanjut ke bagian <strong>Konselor</strong> untuk mengisi <strong>Nama Sesuai KTP</strong> dan data lengkap klien.
-                    </p>
-                  </div>
-                ) : (
-                  <div className="flex items-start gap-2.5 rounded-xl border border-teal-200 bg-nawasena-50 px-4 py-3 text-xs text-nawasena-900">
-                    <Info className="w-4 h-4 text-nawasena-700 shrink-0 mt-0.5" />
-                    <p>
-                      <strong>Registrasi Master Admin:</strong> Isi <strong>Nama Sementara</strong> dan <strong>Penjelasan Dari Grup</strong> sesuai info awal grup WhatsApp. Nama Sementara dikunci bagi Konselor, dan Konselor dapat melengkapi <strong>Nama Sesuai KTP</strong> pada form Konselor/Identitas.
-                    </p>
-                  </div>
-                )}
 
                 {(() => {
                   const reseq = willRequireChronologicalResequence(
@@ -3295,9 +2880,9 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                   );
                 })()}
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                   {/* 1) Nama Sementara + L/P */}
-                  <div className="sm:col-span-2">
+                  <div>
                     <div className="flex items-center justify-between gap-2 mb-1">
                       <label htmlFor="m-reg-nama" className="text-xs font-semibold text-slate-700">
                         1. NAMA SEMENTARA <span className="text-rose-600">*</span>{' '}
@@ -3542,7 +3127,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                   </div>
 
                   {/* 7) Penjelasan Dari Grup (WhatsApp) */}
-                  <div className="sm:col-span-2 lg:col-span-3">
+                  <div className="lg:col-span-2">
                     <label htmlFor="m-penjelasan-grup" className={LABEL_CLASS}>
                       7. PENJELASAN DARI GRUP{' '}
                       <span className="text-slate-400 font-normal">
@@ -3563,75 +3148,46 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                   </div>
                 </div>
 
-                {/* Tombol Simpan Cepat Registrasi oleh Master Admin */}
-                {isSuperAdmin && !isConfirmingSubmit && (
-                  <div className="rounded-xl border border-nawasena-200 bg-nawasena-50/70 p-3.5 flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-2 text-xs text-nawasena-900">
-                      <Bell className="w-4 h-4 text-nawasena-700 shrink-0" />
-                      <span>
-                        {form['NAMA KONSELOR']
-                          ? `Registrasi siap disimpan & notifikasi pengisian data klien akan dikirim ke "${form['NAMA KONSELOR']}".`
-                          : 'Pilih Konselor di atas jika ingin mengirim notifikasi tugas pengisian data ke akun staf tersebut.'}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={isSubmitting || isStepSyncing}
-                      onClick={() => void handleQuickSaveRegistration()}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl shadow-sm transition whitespace-nowrap disabled:opacity-60"
-                    >
-                      {isSubmitting ? (
-                        <>
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          <span>Menyimpan Registrasi...</span>
-                        </>
-                      ) : (
-                        <>
-                          <Save className="w-3.5 h-3.5" />
-                          <span>Simpan Registrasi &amp; Kirim Notifikasi</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-                )}
-              </div>
+                {/* WAJIB: Tombol Hijau Besar Simpan Registrasi & Kirim Notifikasi di bawah Bagian 1 Registrasi */}
+                <div className="pt-2 space-y-1.5 text-center sm:text-left">
+                  <button
+                    type="button"
+                    disabled={isSubmitting || isStepSyncing}
+                    onClick={() => void handleQuickSaveRegistration()}
+                    className="w-full inline-flex items-center justify-center gap-2 px-5 py-3.5 text-sm font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl shadow-sm transition disabled:opacity-60 min-h-[48px]"
+                  >
+                    {isSubmitting ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Menyimpan Registrasi...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Bell className="w-4 h-4" />
+                        <span>Simpan Registrasi &amp; Kirim Notifikasi</span>
+                      </>
+                    )}
+                  </button>
+                  <p className="text-xs text-slate-500 text-center">
+                    Kirim ke Konselor yang dipilih
+                  </p>
+                </div>
+              </section>
             )}
 
-            {/* TAB 2: KONSELOR & PENJEMPUTAN */}
-            {activeTab === 2 && (
-              <div className="space-y-5">
-                {/* Fitur 5: Banner Hanya Menampilkan Nama dari Admin (Nama Sementara) + Keterangan Asal Grup WA */}
-                <div className="rounded-xl border border-teal-200 bg-nawasena-50/75 p-4 space-y-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <span className="block text-[11px] font-bold uppercase tracking-wider text-nawasena-800">
-                        Nama dari Admin (Nama Sementara)
-                      </span>
-                      <p className="text-base font-bold text-slate-900 mt-0.5">
-                        {form['NAMA SEMENTARA'] || form['NAMA LENGKAP'] || '-'}
-                      </p>
-                    </div>
-                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-800 bg-amber-100 px-2.5 py-1 rounded-lg">
-                      <Lock className="w-3 h-3" />
-                      <span>Data Awal Admin (Dikunci)</span>
-                    </span>
-                  </div>
-
-                  <p className="text-xs text-nawasena-900 leading-relaxed">
-                    <strong>Keterangan:</strong> Nama sementara ini didapatkan dari data awal di{' '}
-                    <strong>grup WhatsApp Yayasan</strong> yang dicatat oleh Admin. Untuk mengisi atau menyesuaikan{' '}
-                    <strong>Nama Sesuai KTP</strong>, silakan isi pada langkah <strong>3. Identitas</strong>.
-                  </p>
-
-                  {form['PENJELASAN DARI GRUP'] && (
-                    <div className="rounded-lg bg-white border border-teal-100 px-3 py-2 text-xs text-slate-700">
-                      <span className="font-semibold text-nawasena-800">Penjelasan dari Grup WhatsApp: </span>
-                      <span>{form['PENJELASAN DARI GRUP']}</span>
-                    </div>
-                  )}
+            {/* BAGIAN 2: KONSELOR */}
+            {(isSuperAdmin || activeTab === 2) && !isConfirmingSubmit && (
+              <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-5 shadow-xs">
+                <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                  <h4 className="text-sm font-bold text-teal-900">
+                    {isSuperAdmin ? '2. Konselor' : '1. Konselor'}
+                  </h4>
+                  <span className="text-[11px] font-medium text-slate-500">
+                    Konselor, asisten, PJ penjemputan &amp; kepulangan
+                  </span>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                   {/* 1) Nama Konselor (Otomatis dari Registrasi, tidak bisa diubah oleh Staf) */}
                   <div>
                     <div className="flex items-center justify-between gap-2 mb-1">
@@ -3775,59 +3331,21 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                   </div>
                 </div>
 
-                {/* Data Kepulangan & Jadwal Seharusnya (Fitur 6) */}
+                {/* Data Kepulangan & Lama Perawatan */}
                 <div className="pt-4 border-t border-slate-100 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <h4 className="text-xs font-bold uppercase tracking-wider text-nawasena-700">
-                        Informasi Kepulangan &amp; Lama Perawatan
-                      </h4>
-                      {isDischargedLocked && (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 text-[11px] font-bold bg-emerald-100 text-emerald-800 rounded-md">
-                          <Lock className="w-3 h-3" />
-                          <span>STATUS: DIPULANGKAN (DIKUNCI)</span>
-                        </span>
-                      )}
-                    </div>
-                    {isEditMode && !isDischargedLocked && (
-                      <button
-                        type="button"
-                        onClick={() => openQuickDischargePanel(false)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition"
-                      >
-                        <LogOut className="w-3.5 h-3.5" />
-                        <span>Pulangkan Klien</span>
-                      </button>
+                    <h5 className="text-xs font-bold uppercase tracking-wider text-teal-800">
+                      Informasi Kepulangan &amp; Lama Perawatan
+                    </h5>
+                    {isDischargedLocked && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 text-[11px] font-bold bg-emerald-100 text-emerald-800 rounded-md">
+                        <Lock className="w-3 h-3" />
+                        <span>SUDAH PULANG (TERKUNCI)</span>
+                      </span>
                     )}
                   </div>
 
-                  {isDischargedLocked && (
-                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-xs text-emerald-900">
-                      <div className="flex items-start gap-2 flex-1 min-w-[220px]">
-                        <Lock className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                        <span>
-                          Klien berstatus <strong>DIPULANGKAN</strong> dan tanggal kepulangan terkunci. Jika salah memencet tombol Pulangkan, klik <strong>Batalkan Kepulangan</strong> untuk mengembalikan ke daftar aktif.
-                        </span>
-                      </div>
-                      {isEditMode && (
-                        <button
-                          type="button"
-                          disabled={isSubmitting || isStepSyncing}
-                          onClick={() => {
-                            setIsConfirmingSubmit(false);
-                            setIsConfirmingDischarge(false);
-                            setIsConfirmingUndoDischarge(true);
-                          }}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-amber-900 bg-amber-100 hover:bg-amber-200 border border-amber-300 rounded-lg transition shrink-0 disabled:opacity-50"
-                        >
-                          <RotateCcw className="w-3.5 h-3.5" />
-                          <span>Batalkan Kepulangan</span>
-                        </button>
-                      )}
-                    </div>
-                  )}
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                     <div>
                       <label htmlFor="m-tgl-pulang" className={LABEL_CLASS}>
                         TANGGAL KEPULANGAN
@@ -3838,23 +3356,6 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                         disabled={isDischargedLocked}
                         value={form['TANGGAL KEPULANGAN']}
                         onChange={(e) => updateField('TANGGAL KEPULANGAN', e.target.value)}
-                        className={`${INPUT_CLASS} font-mono tabular-nums ${
-                          isDischargedLocked ? 'bg-slate-100 text-slate-600 cursor-not-allowed' : ''
-                        }`}
-                      />
-                    </div>
-
-                    <div>
-                      <label htmlFor="m-23hari" className={LABEL_CLASS}>
-                        23 HARI <span className="text-slate-400 font-normal">(hitung otomatis)</span>
-                      </label>
-                      <input
-                        id="m-23hari"
-                        type="text"
-                        disabled={isDischargedLocked}
-                        value={form['23 HARI']}
-                        onChange={(e) => updateField('23 HARI', e.target.value, e.target)}
-                        placeholder="Kosong jika >= 23 hari (atau X/23)"
                         className={`${INPUT_CLASS} font-mono tabular-nums ${
                           isDischargedLocked ? 'bg-slate-100 text-slate-600 cursor-not-allowed' : ''
                         }`}
@@ -3879,6 +3380,23 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                     </div>
 
                     <div>
+                      <label htmlFor="m-23hari" className={LABEL_CLASS}>
+                        23 HARI <span className="text-slate-400 font-normal">(hitung otomatis)</span>
+                      </label>
+                      <input
+                        id="m-23hari"
+                        type="text"
+                        disabled={isDischargedLocked}
+                        value={form['23 HARI']}
+                        onChange={(e) => updateField('23 HARI', e.target.value, e.target)}
+                        placeholder="Kosong jika >= 23 hari (atau X/23)"
+                        className={`${INPUT_CLASS} font-mono tabular-nums ${
+                          isDischargedLocked ? 'bg-slate-100 text-slate-600 cursor-not-allowed' : ''
+                        }`}
+                      />
+                    </div>
+
+                    <div>
                       <label htmlFor="m-jml-pulang" className={LABEL_CLASS}>
                         JML PULANG{' '}
                         <span className="text-slate-400 font-normal">(otomatis = lama perawatan)</span>
@@ -3897,91 +3415,55 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                     </div>
                   </div>
 
-                  {/* Tanggal Seharusnya Pulang (Khusus Master Admin) */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 pt-3 border-t border-slate-100">
-                    <div>
-                      <div className="flex items-center justify-between gap-2 mb-1">
-                        <label htmlFor="m-tgl-seharusnya" className="text-xs font-semibold text-slate-700">
+                  {isSuperAdmin && (
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-3 border-t border-slate-100">
+                      <div>
+                        <label htmlFor="m-tgl-seharusnya" className={LABEL_CLASS}>
                           TGL SEHARUSNYA PULANG
                         </label>
-                        {isRegistrationLocked && (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700">
-                            <Lock className="w-3 h-3" />
-                            <span>Khusus Master Admin</span>
-                          </span>
-                        )}
+                        <input
+                          id="m-tgl-seharusnya"
+                          type="date"
+                          value={form['TANGGAL SEHARUSNYA PULANG']}
+                          onChange={(e) => updateField('TANGGAL SEHARUSNYA PULANG', e.target.value)}
+                          className={`${INPUT_CLASS} font-mono tabular-nums`}
+                        />
                       </div>
-                      <input
-                        id="m-tgl-seharusnya"
-                        type="date"
-                        disabled={isRegistrationLocked}
-                        value={form['TANGGAL SEHARUSNYA PULANG']}
-                        onChange={(e) => updateField('TANGGAL SEHARUSNYA PULANG', e.target.value)}
-                        className={`${INPUT_CLASS} font-mono tabular-nums ${
-                          isRegistrationLocked ? 'bg-slate-100 text-slate-600 cursor-not-allowed' : ''
-                        }`}
-                      />
-                    </div>
 
-                    <div>
-                      <label htmlFor="m-jml-seharusnya" className={LABEL_CLASS}>
-                        JUMLAH HARI SEHARUSNYA{' '}
-                        <span className="text-slate-400 font-normal">(otomatis)</span>
-                      </label>
-                      <input
-                        id="m-jml-seharusnya"
-                        type="text"
-                        readOnly
-                        value={form['JUMLAH HARI SEHARUSNYA']}
-                        placeholder="Otomatis dari tgl datang & tgl seharusnya"
-                        className={`${INPUT_CLASS} font-mono tabular-nums bg-slate-100 text-slate-700`}
-                      />
-                    </div>
-
-                    <div>
-                      <label htmlFor="m-status-pulang" className={LABEL_CLASS}>
-                        STATUS KEPULANGAN
-                      </label>
-                      <input
-                        id="m-status-pulang"
-                        type="text"
-                        readOnly
-                        value={form['STATUS KEPULANGAN'] || (form['TANGGAL KEPULANGAN'] ? 'PULANG' : 'AKTIF DIRAWAT')}
-                        className={`${INPUT_CLASS} font-semibold bg-slate-100 text-slate-700`}
-                      />
-                    </div>
-                  </div>
-
-                  {/* Upload Foto Kepulangan saat mengisi kepulangan di Bagian 2 */}
-                  {(() => {
-                    const pulangSlot = photoSlots.find((s) => s.category === 'pulang');
-                    if (!pulangSlot) return null;
-                    return (
-                      <div className="pt-3 border-t border-slate-100 space-y-2">
-                        {renderClientPhotoCard(pulangSlot, {
-                          idPrefix: 'tab2',
-                          badgeText: 'FOTO KEPULANGAN',
-                          accent: 'emerald',
-                          title: 'FOTO KEPULANGAN',
-                          subtitle: isDischargedLocked
-                            ? 'Dokumentasi foto saat klien dipulangkan (juga dapat dilihat di Bag. 5 Riwayat & Foto).'
-                            : 'Unggah foto kepulangan saat mengisi tanggal kepulangan atau melalui tombol "Pulangkan" di atas. Juga tampil di Bag. 5 Riwayat & Foto.',
-                          allowUpload: !isDischargedLocked || isSuperAdmin,
-                          showUrlInput: !isDischargedLocked || isSuperAdmin,
-                        })}
+                      <div>
+                        <label htmlFor="m-jml-seharusnya" className={LABEL_CLASS}>
+                          JUMLAH HARI SEHARUSNYA{' '}
+                          <span className="text-slate-400 font-normal">(otomatis)</span>
+                        </label>
+                        <input
+                          id="m-jml-seharusnya"
+                          type="text"
+                          readOnly
+                          value={form['JUMLAH HARI SEHARUSNYA']}
+                          placeholder="Otomatis dari tgl datang & tgl seharusnya"
+                          className={`${INPUT_CLASS} font-mono tabular-nums bg-slate-100 text-slate-700`}
+                        />
                       </div>
-                    );
-                  })()}
+                    </div>
+                  )}
                 </div>
-              </div>
+              </section>
             )}
 
-            {/* TAB 3: IDENTITAS KLIEN, KELUARGA & DOKUMEN KLIEN */}
-            {activeTab === 3 && (
-              <div className="space-y-6">
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {/* BAGIAN 3: IDENTITAS KLIEN (TANPA FOTO) */}
+            {(isSuperAdmin || activeTab === 3) && !isConfirmingSubmit && (
+              <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-5 shadow-xs">
+                <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                  <h4 className="text-sm font-bold text-teal-900">
+                    {isSuperAdmin ? '3. Identitas' : '2. Identitas'}
+                  </h4>
+                  <span className="text-[11px] font-medium text-slate-500">
+                    Data KTP, kependudukan &amp; kontak keluarga
+                  </span>
+                </div>
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                 {/* 1) Nama Sesuai KTP */}
-                <div className="sm:col-span-2 lg:col-span-3">
+                <div className="lg:col-span-2">
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
                     <label htmlFor="m-nama" className="text-xs font-semibold text-slate-700">
                       1. NAMA SESUAI KTP (NAMA RESMI) <span className="text-rose-600">*</span>{' '}
@@ -4470,354 +3952,22 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                   )}
                 </div>
               </div>
-
-              {/* 17) Dokumen Klien (Foto KTP / SIM / PASPOR & Foto KK) ditempatkan di bagian Identitas */}
-              <div className="p-4 bg-sky-50/60 border border-sky-200/80 rounded-xl space-y-4">
-                <div>
-                  <h4 className="text-xs font-bold text-sky-900">
-                    17. Dokumen Identitas Klien (Foto KTP / SIM / PASPOR &amp; Foto KK)
-                  </h4>
-                  <p className="text-[11px] text-slate-600 mt-0.5">
-                    Unggah <strong>Foto KTP / SIM / PASPOR</strong> dan <strong>Foto KK (Kartu Keluarga)</strong>. Setiap foto otomatis dikompres terlebih dahulu (lebar maks. <strong>1200px</strong>, kualitas JPEG <strong>70%</strong>) agar ukuran ringan namun tulisan tetap jelas terbaca saat dibuka di Detail Klien.
-                  </p>
-                </div>
-
-                <div className="space-y-3">
-                  {docPhotoSlots.map((slot, slotIdx) => {
-                    const meta = getPhotoCategoryMeta(slot.category);
-                    const labelText = meta.label;
-                    const inputId = `m-doc-${slot.id}`;
-                    const urlInputId = `m-doc-url-${slot.id}`;
-                    return (
-                      <div
-                        key={slot.id}
-                        className="rounded-xl border border-sky-200 bg-white p-3.5 space-y-3"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex items-center gap-2">
-                            <span className="text-[11px] font-mono font-bold text-sky-800 bg-sky-100 px-2 py-0.5 rounded-md tabular-nums">
-                              {slotIdx + 1}/2
-                            </span>
-                            <span className="text-xs font-bold text-slate-900">
-                              {labelText}
-                            </span>
-                          </div>
-
-                          <div className="flex flex-wrap items-center gap-2.5">
-                            <button
-                              type="button"
-                              onClick={() => handleToggleDrivePicker(slot.id)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-nawasena-50 border border-nawasena-200 text-[11px] font-semibold text-nawasena-800 hover:bg-nawasena-100 transition whitespace-nowrap"
-                            >
-                              <FolderOpen className="w-3.5 h-3.5" />
-                              <span>
-                                {openDrivePickerSlotId === slot.id
-                                  ? 'Tutup Daftar Drive'
-                                  : 'Pilih dari Drive'}
-                              </span>
-                            </button>
-                            <a
-                              href={`https://drive.google.com/drive/folders/${meta.folderId}`}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-nawasena-700 hover:underline whitespace-nowrap"
-                            >
-                              <span>Folder Drive</span>
-                              <ExternalLink className="w-3 h-3" />
-                            </a>
-                            {(slot.photoData || slot.existingUrl) && (
-                              <button
-                                type="button"
-                                disabled={clearingSlotId === slot.id || isSubmitting || isStepSyncing}
-                                onClick={() => void handleClearSlotPhoto(slot.id)}
-                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 hover:text-rose-800 disabled:opacity-50"
-                              >
-                                {clearingSlotId === slot.id ? (
-                                  <>
-                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                    <span>Menghapus...</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                    <span>Kosongkan</span>
-                                  </>
-                                )}
-                              </button>
-                            )}
-                          </div>
-                        </div>
-
-                        {openDrivePickerSlotId === slot.id && (
-                          <div className="rounded-xl border border-nawasena-200 bg-nawasena-50/40 p-3 space-y-2.5">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-[11px] font-bold text-nawasena-900">
-                                Dokumen di Folder Drive ({meta.columnKey})
-                              </span>
-                              <button
-                                type="button"
-                                disabled={isLoadingDrivePhotos}
-                                onClick={() => void loadDrivePhotosList()}
-                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-nawasena-700 hover:underline disabled:opacity-50"
-                              >
-                                <RefreshCw
-                                  className={`w-3 h-3 ${isLoadingDrivePhotos ? 'animate-spin' : ''}`}
-                                />
-                                <span>Muat Ulang Drive</span>
-                              </button>
-                            </div>
-
-                            {isLoadingDrivePhotos ? (
-                              <div className="flex items-center gap-2 py-3 text-xs text-slate-600">
-                                <Loader2 className="w-4 h-4 animate-spin text-nawasena-600" />
-                                <span>Mengambil daftar dokumen dari Google Drive...</span>
-                              </div>
-                            ) : drivePhotosError ? (
-                              <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-2">
-                                {drivePhotosError}
-                              </p>
-                            ) : (
-                              (() => {
-                                const matchingFiles = drivePhotos.filter(
-                                  (f) => f.category === slot.category
-                                );
-                                const folderErr = driveFolderErrors.find((errText) =>
-                                  errText.includes(meta.folderId) || errText.includes(meta.columnKey)
-                                );
-                                if (folderErr) {
-                                  return (
-                                    <p className="text-[11px] text-rose-800 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-2">
-                                      Akses folder Drive ditolak/bermasalah: {folderErr}
-                                    </p>
-                                  );
-                                }
-                                if (matchingFiles.length === 0) {
-                                  return (
-                                    <p className="text-[11px] text-slate-500 py-1">
-                                      Belum ada file di folder Drive {meta.columnKey}.
-                                    </p>
-                                  );
-                                }
-                                return (
-                                  <div className="max-h-48 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                    {matchingFiles.map((item) => (
-                                      <button
-                                        key={item.id}
-                                        type="button"
-                                        onClick={() => handlePickDrivePhoto(slot.id, item)}
-                                        className="flex items-center gap-2.5 p-2 rounded-lg border border-slate-200 bg-white hover:border-nawasena-500 hover:bg-nawasena-50/40 text-left transition"
-                                      >
-                                        <ClientAvatar foto={item.url} name={item.name} size="sm" />
-                                        <div className="min-w-0 flex-1">
-                                          <p className="text-[11px] font-semibold text-slate-900 truncate">
-                                            {item.name}
-                                          </p>
-                                          <p className="text-[10px] font-mono text-nawasena-700 truncate">
-                                            {item.url}
-                                          </p>
-                                        </div>
-                                      </button>
-                                    ))}
-                                  </div>
-                                );
-                              })()
-                            )}
-                          </div>
-                        )}
-
-                        {slot.error && (
-                          <div
-                            role="alert"
-                            className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800"
-                          >
-                            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-                            <span>{slot.error}</span>
-                          </div>
-                        )}
-
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
-                          <div>
-                            <input
-                              id={inputId}
-                              type="file"
-                              accept="image/*"
-                              onChange={(e) => void handleSlotPhotoChange(slot.id, e)}
-                              className="sr-only"
-                            />
-                            <label
-                              htmlFor={inputId}
-                              className="flex flex-col items-center justify-center rounded-xl border border-dashed border-sky-300 bg-sky-50/30 px-4 py-4 text-center cursor-pointer hover:border-nawasena-600 transition"
-                            >
-                              {slot.isCompressing ? (
-                                <>
-                                  <Loader2 className="w-5 h-5 text-nawasena-600 animate-spin mb-1" />
-                                  <span className="text-xs font-medium text-slate-700">
-                                    Mengompres dokumen...
-                                  </span>
-                                </>
-                              ) : (
-                                <>
-                                  <Upload className="w-5 h-5 text-sky-600 mb-1" />
-                                  <span className="text-xs font-semibold text-slate-800">
-                                    Upload {labelText}
-                                  </span>
-                                  <span className="text-[11px] text-slate-500 mt-0.5">
-                                    Kompresi maks. 1200px · Kualitas 70%
-                                  </span>
-                                </>
-                              )}
-                            </label>
-                          </div>
-
-                          <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-2.5">
-                            {slot.photoData ? (
-                              <div className="flex items-center gap-3">
-                                <img
-                                  src={slot.photoData.dataUrl}
-                                  alt={labelText}
-                                  className="w-16 h-16 rounded-xl object-cover border border-slate-200 shrink-0"
-                                />
-                                <div className="min-w-0 flex-1 space-y-0.5">
-                                  <p className="text-xs font-semibold text-slate-900 truncate">
-                                    {slot.photoData.fileName}
-                                  </p>
-                                  <p className="text-[11px] text-slate-500 font-mono tabular-nums">
-                                    {slot.photoData.width}×{slot.photoData.height}px ·{' '}
-                                    {slot.photoData.compressedSizeKB} KB
-                                  </p>
-                                  <button
-                                    type="button"
-                                    disabled={
-                                      clearingSlotId === slot.id || isSubmitting || isStepSyncing
-                                    }
-                                    onClick={() => void handleClearSlotPhoto(slot.id)}
-                                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 hover:underline disabled:opacity-50"
-                                  >
-                                    {clearingSlotId === slot.id ? (
-                                      <>
-                                        <Loader2 className="w-3 h-3 animate-spin" />
-                                        <span>Menghapus...</span>
-                                      </>
-                                    ) : (
-                                      <>
-                                        <Trash2 className="w-3 h-3" />
-                                        <span>Hapus Foto</span>
-                                      </>
-                                    )}
-                                  </button>
-                                </div>
-                              </div>
-                            ) : slot.existingUrl ? (
-                              <div className="flex items-center gap-3">
-                                <ClientAvatar
-                                  foto={slot.existingUrl}
-                                  name={labelText}
-                                  size="md"
-                                />
-                                <div className="min-w-0 flex-1 space-y-0.5">
-                                  <p className="text-xs font-semibold text-slate-900 truncate">
-                                    {labelText} tersimpan
-                                  </p>
-                                  {slot.existingUrl.startsWith('http') && (
-                                    <a
-                                      href={slot.existingUrl}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="inline-flex items-center gap-1 text-[11px] font-mono text-nawasena-700 hover:underline max-w-full truncate"
-                                      title={slot.existingUrl}
-                                    >
-                                      <span className="truncate">{slot.existingUrl}</span>
-                                      <ExternalLink className="w-3 h-3 shrink-0" />
-                                    </a>
-                                  )}
-                                  <div>
-                                    <button
-                                      type="button"
-                                      disabled={
-                                        clearingSlotId === slot.id || isSubmitting || isStepSyncing
-                                      }
-                                      onClick={() => void handleClearSlotPhoto(slot.id)}
-                                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 hover:underline disabled:opacity-50"
-                                    >
-                                      {clearingSlotId === slot.id ? (
-                                        <>
-                                          <Loader2 className="w-3 h-3 animate-spin" />
-                                          <span>Menghapus...</span>
-                                        </>
-                                      ) : (
-                                        <>
-                                          <Trash2 className="w-3 h-3" />
-                                          <span>Hapus Tautan</span>
-                                        </>
-                                      )}
-                                    </button>
-                                  </div>
-                                </div>
-                              </div>
-                            ) : (
-                              <div className="flex items-center justify-center gap-2 py-4 text-xs text-slate-400">
-                                <ImageIcon className="w-4 h-4" />
-                                <span>Belum ada {labelText}</span>
-                              </div>
-                            )}
-                          </div>
-                        </div>
-
-                        <div>
-                          <label htmlFor={urlInputId} className={LABEL_CLASS}>
-                            Link Google Drive ({meta.columnKey}){' '}
-                            <span className="text-slate-400 font-normal">(otomatis terisi saat upload)</span>
-                          </label>
-                          <input
-                            id={urlInputId}
-                            type="url"
-                            value={slot.existingUrl}
-                            onChange={(e) =>
-                              handleSlotExistingUrlChange(slot.id, e.target.value)
-                            }
-                            placeholder="https://drive.google.com/file/d/.../view"
-                            className={`${INPUT_CLASS} font-mono text-xs`}
-                          />
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* 18) Foto Kedatangan Klien di Bagian Akhir Identitas */}
-              {(() => {
-                const datangSlot = photoSlots.find((s) => s.category === 'datang');
-                if (!datangSlot) return null;
-                return (
-                  <div className="p-4 bg-sky-50/60 border border-sky-200/80 rounded-xl space-y-3">
-                    <div>
-                      <h4 className="text-xs font-bold text-sky-900">
-                        18. Foto Kedatangan Klien (FOTO KEDATANGAN · Kompresi Maks. 800px &amp; 300KB)
-                      </h4>
-                      <p className="text-[11px] text-slate-600 mt-0.5">
-                        Unggah foto klien saat pertama kali datang di akhir bagian Identitas. Foto akan masuk ke folder Drive &amp; kolom <strong>FOTO KEDATANGAN</strong> serta tampil di Bagian 5 (Riwayat &amp; Foto).
-                      </p>
-                    </div>
-                    {renderClientPhotoCard(datangSlot, {
-                      idPrefix: 'tab3',
-                      badgeText: 'FOTO KEDATANGAN',
-                      accent: 'sky',
-                      title: 'FOTO KEDATANGAN',
-                      subtitle: 'Dokumentasi foto saat klien tiba di yayasan.',
-                      allowUpload: true,
-                      showUrlInput: true,
-                    })}
-                  </div>
-                );
-              })()}
-              </div>
+              </section>
             )}
 
-            {/* TAB 4: ALAMAT KLIEN */}
-            {activeTab === 4 && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="sm:col-span-2">
+            {/* BAGIAN 4: ALAMAT KLIEN (TANPA FOTO) */}
+            {(isSuperAdmin || activeTab === 4) && !isConfirmingSubmit && (
+              <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-4 shadow-xs">
+                <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                  <h4 className="text-sm font-bold text-teal-900">
+                    {isSuperAdmin ? '4. Alamat' : '3. Alamat'}
+                  </h4>
+                  <span className="text-[11px] font-medium text-slate-500">
+                    Alamat domisili klien
+                  </span>
+                </div>
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div className="lg:col-span-2">
                   <label htmlFor="m-jalan" className={LABEL_CLASS}>
                     1. JL – RT/RW
                   </label>
@@ -4887,7 +4037,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                   />
                 </div>
 
-                <div className="sm:col-span-2">
+                <div className="lg:col-span-2">
                   <div className="flex items-center justify-between mb-1">
                     <label htmlFor="m-alamat-rumah" className="text-xs font-semibold text-slate-700">
                       6. ALAMAT RUMAH{' '}
@@ -4916,12 +4066,21 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                   />
                 </div>
               </div>
+              </section>
             )}
 
-            {/* TAB 5: RIWAYAT ZAT, KESEHATAN & FOTO */}
-            {activeTab === 5 && (
-              <div className="space-y-6">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {/* BAGIAN 5: RIWAYAT & FOTO (SEMUA UPLOAD FOTO KLIEN, KTP, KK HANYA DI SINI) */}
+            {(isSuperAdmin || activeTab === 5) && !isConfirmingSubmit && (
+              <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-6 shadow-xs">
+                <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                  <h4 className="text-sm font-bold text-teal-900">
+                    {isSuperAdmin ? '5. Riwayat & Foto' : '4. Riwayat & Foto'}
+                  </h4>
+                  <span className="text-[11px] font-medium text-slate-500">
+                    Riwayat kesehatan, zat &amp; semua dokumen foto
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                   <div>
                     <label htmlFor="m-usia-zat" className={LABEL_CLASS}>
                       USIA PERTAMA KALI MENGGUNAKAN
@@ -5225,175 +4384,113 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                   </div>
                 </div>
 
-                {/* Bagian 5: Upload Foto Konseling & Riwayat Lengkap 3 Foto Dokumentasi */}
-                <div className="p-4 bg-sky-50/60 border border-sky-200/80 rounded-xl space-y-4">
-                  <div>
-                    <h4 className="text-xs font-bold text-sky-900">
-                      Foto Konseling &amp; Riwayat Dokumentasi Klien (Kedatangan · Konseling · Kepulangan)
-                    </h4>
-                    <p className="text-[11px] text-slate-600 mt-0.5">
-                      Unggah <strong>FOTO KONSELING</strong> di sini. Ketiga foto (<strong>FOTO KEDATANGAN</strong> dari akhir Bagian Identitas, <strong>FOTO KONSELING</strong>, dan <strong>FOTO KEPULANGAN</strong> saat memulangkan klien) ditampilkan lengkap di bawah untuk melihat riwayat klien.
-                    </p>
+                {/* Semua Upload Foto & Dokumen Hanya Di Bagian Riwayat & Foto */}
+                <div className="pt-4 border-t border-slate-100 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-xs font-bold uppercase tracking-wider text-teal-800">
+                        Foto Dokumentasi Klien &amp; Dokumen Identitas
+                      </h4>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        Seluruh unggahan <strong>Foto Klien</strong> (Kedatangan, Konseling, Kepulangan), <strong>Foto KTP</strong>, dan <strong>Foto KK</strong> hanya berada di bagian ini.
+                      </p>
+                    </div>
+                    <span className="text-[11px] font-mono font-semibold text-teal-800 bg-teal-50 border border-teal-200 px-2.5 py-0.5 rounded-md tabular-nums">
+                      {[...photoSlots, ...docPhotoSlots].filter((s) =>
+                        Boolean(s.photoData || s.existingUrl.trim())
+                      ).length}
+                      /5 Berkas Terlampir
+                    </span>
                   </div>
 
-                  {/* Upload Utama: Foto Konseling */}
-                  {(() => {
-                    const konselingSlot = photoSlots.find((s) => s.category === 'konseling');
-                    if (!konselingSlot) return null;
-                    return renderClientPhotoCard(konselingSlot, {
-                      idPrefix: 'tab5-upload',
-                      badgeText: 'UPLOAD KONSELING',
-                      accent: 'sky',
-                      title: 'FOTO KONSELING',
-                      subtitle:
-                        'Unggah foto proses asesmen / konseling klien (kompresi otomatis maks. 800px & 300KB).',
-                      allowUpload: true,
-                      showUrlInput: true,
-                    });
-                  })()}
-
-                  {/* Galeri Riwayat 3 Foto Klien */}
-                  <div className="pt-3 border-t border-sky-200/80 space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <h5 className="text-xs font-bold text-slate-900">
-                          Riwayat Foto Kedatangan, Konseling &amp; Kepulangan
-                        </h5>
-                        <p className="text-[11px] text-slate-500">
-                          Pratinjau langsung ketiga tahap dokumentasi foto klien.
-                        </p>
-                      </div>
-                      <span className="text-[11px] font-mono font-semibold text-sky-800 bg-sky-100 px-2.5 py-0.5 rounded-md tabular-nums">
-                        {
-                          photoSlots.filter((s) =>
-                            Boolean(s.photoData || s.existingUrl.trim())
-                          ).length
-                        }
-                        /3 Foto Terlampir
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                      {photoSlots.map((slot, idx) => {
-                        const meta = getPhotoCategoryMeta(slot.category);
-                        const hasPhoto = Boolean(slot.photoData || slot.existingUrl.trim());
-                        const stageLabel =
-                          slot.category === 'datang'
-                            ? '1. Kedatangan'
-                            : slot.category === 'konseling'
-                              ? '2. Konseling'
-                              : '3. Kepulangan';
-                        const sourceHint =
-                          slot.category === 'datang'
-                            ? 'Diunggah di akhir Bag. 3 Identitas'
-                            : slot.category === 'konseling'
-                              ? 'Diunggah di Bag. 5 Riwayat & Foto'
-                              : 'Diunggah saat memulangkan klien';
-
-                        return (
-                          <div
-                            key={`history-${slot.id}`}
-                            className="rounded-xl border border-slate-200 bg-white p-3 flex flex-col justify-between gap-2.5"
-                          >
-                            <div className="space-y-2">
-                              <div className="flex items-center justify-between gap-1.5">
-                                <span className="text-[11px] font-bold text-slate-900">
-                                  {stageLabel}
-                                </span>
-                                <span
-                                  className={`text-[10px] font-semibold px-2 py-0.5 rounded-md ${
-                                    hasPhoto
-                                      ? 'bg-emerald-100 text-emerald-800'
-                                      : 'bg-slate-100 text-slate-500'
-                                  }`}
-                                >
-                                  {hasPhoto ? 'Tersedia' : 'Belum Ada'}
-                                </span>
-                              </div>
-                              <p className="text-[10px] text-slate-500">{sourceHint}</p>
-
-                              <div className="rounded-lg border border-slate-200 bg-slate-50 p-2 min-h-[112px] flex items-center justify-center">
-                                {slot.photoData ? (
-                                  <div className="w-full flex flex-col items-center gap-1.5 text-center">
-                                    <img
-                                      src={slot.photoData.dataUrl}
-                                      alt={meta.label}
-                                      className="w-full h-28 object-cover rounded-lg border border-slate-200"
-                                    />
-                                    <span className="text-[10px] font-mono text-slate-600 truncate max-w-full">
-                                      Siap unggah · {slot.photoData.compressedSizeKB} KB
-                                    </span>
-                                  </div>
-                                ) : slot.existingUrl.trim() ? (
-                                  <div className="w-full flex flex-col items-center gap-2 text-center">
-                                    <ClientAvatar
-                                      foto={slot.existingUrl}
-                                      name={`${idx + 1} ${meta.label}`}
-                                      size="lg"
-                                    />
-                                    {slot.existingUrl.startsWith('http') && (
-                                      <a
-                                        href={slot.existingUrl}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-nawasena-700 hover:underline"
-                                      >
-                                        <span>Buka Foto di Drive</span>
-                                        <ExternalLink className="w-3 h-3" />
-                                      </a>
-                                    )}
-                                  </div>
-                                ) : (
-                                  <div className="flex flex-col items-center gap-1 text-slate-400 text-center py-2">
-                                    <ImageIcon className="w-5 h-5" />
-                                    <span className="text-[11px]">
-                                      Belum ada {meta.columnKey}
-                                    </span>
-                                  </div>
-                                )}
-                              </div>
-                            </div>
-
-                            <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1 border-t border-slate-100">
-                              <span className="text-[10px] font-mono font-semibold text-slate-500">
-                                {meta.columnKey}
-                              </span>
-                              {slot.category === 'datang' && (
-                                <button
-                                  type="button"
-                                  onClick={() => void handleNavigateToStep(3)}
-                                  className="text-[11px] font-semibold text-sky-700 hover:underline"
-                                >
-                                  Atur di Bag. Identitas →
-                                </button>
-                              )}
-                              {slot.category === 'pulang' && !isDischargedLocked && isEditMode && (
-                                <button
-                                  type="button"
-                                  onClick={() => openQuickDischargePanel(false)}
-                                  className="text-[11px] font-semibold text-emerald-700 hover:underline"
-                                >
-                                  Upload saat Pulangkan →
-                                </button>
-                              )}
-                              {slot.category === 'pulang' && !isEditMode && (
-                                <button
-                                  type="button"
-                                  onClick={() => void handleNavigateToStep(2)}
-                                  className="text-[11px] font-semibold text-emerald-700 hover:underline"
-                                >
-                                  Atur di Bag. Kepulangan →
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        );
+                  {/* 1. Foto Klien */}
+                  <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
+                    <h5 className="text-xs font-bold text-slate-900">
+                      Foto Klien (Kedatangan · Konseling · Kepulangan)
+                    </h5>
+                    <div className="space-y-3">
+                      {photoSlots.map((slot) => {
+                        const titleMap: Record<string, string> = {
+                          datang: 'FOTO KEDATANGAN',
+                          konseling: 'FOTO KONSELING',
+                          pulang: 'FOTO KEPULANGAN',
+                        };
+                        const subtitleMap: Record<string, string> = {
+                          datang: 'Dokumentasi foto saat klien tiba di yayasan.',
+                          konseling: 'Foto proses asesmen / konseling klien.',
+                          pulang: 'Foto dokumentasi saat klien dipulangkan.',
+                        };
+                        return renderClientPhotoCard(slot, {
+                          idPrefix: 'riwayat',
+                          badgeText: 'FOTO KLIEN',
+                          accent: slot.category === 'pulang' ? 'emerald' : 'sky',
+                          title: titleMap[slot.category] || 'FOTO KLIEN',
+                          subtitle: subtitleMap[slot.category],
+                          allowUpload:
+                            slot.category === 'pulang' ? !isDischargedLocked || isSuperAdmin : true,
+                          showUrlInput:
+                            slot.category === 'pulang' ? !isDischargedLocked || isSuperAdmin : true,
+                        });
                       })}
                     </div>
                   </div>
+
+                  {/* 2. Foto KTP & 3. Foto KK */}
+                  <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
+                    <h5 className="text-xs font-bold text-slate-900">
+                      Foto Dokumen (Foto KTP &amp; Foto KK)
+                    </h5>
+                    <div className="space-y-3">
+                      {docPhotoSlots.map((slot) =>
+                        renderClientPhotoCard(slot, {
+                          idPrefix: 'riwayat-doc',
+                          badgeText: slot.category === 'ktp' ? 'FOTO KTP' : 'FOTO KK',
+                          accent: 'sky',
+                          title:
+                            slot.category === 'ktp'
+                              ? 'Foto KTP / SIM / PASPOR'
+                              : 'Foto KK (Kartu Keluarga)',
+                          subtitle:
+                            'Otomatis dikompres maks. 1200px (kualitas 70%) agar tulisan jelas terbaca.',
+                          allowUpload: true,
+                          showUrlInput: true,
+                        })
+                      )}
+                    </div>
+                  </div>
                 </div>
-              </div>
+              </section>
             )}
+
+              </div>
+
+              {/* Panel Tips Kanan Khusus Laptop Mode Konselor */}
+              {!isSuperAdmin && !isConfirmingSubmit && (() => {
+                const activeStepInfo =
+                  KONSELOR_STEPS.find((s) => s.tabId === activeTab) || KONSELOR_STEPS[0];
+                return (
+                  <aside className="hidden lg:block lg:col-span-4 rounded-2xl border border-teal-200 bg-white p-4 space-y-3 sticky top-0 shadow-xs">
+                    <div className="flex items-center gap-2 text-teal-900 border-b border-slate-100 pb-2.5">
+                      <Info className="w-4 h-4 text-teal-700 shrink-0" />
+                      <h4 className="text-xs font-bold uppercase tracking-wider">
+                        Tips
+                      </h4>
+                    </div>
+                    <p className="text-xs font-semibold text-slate-900">
+                      {activeStepInfo.tipTitle}
+                    </p>
+                    <ul className="space-y-2 text-xs text-slate-600 leading-relaxed">
+                      {activeStepInfo.tips.map((tip, idx) => (
+                        <li key={idx} className="flex items-start gap-2">
+                          <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-teal-600 shrink-0" />
+                          <span>{tip}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </aside>
+                );
+              })()}
+            </div>
 
             {/* Panel Konfirmasi Penyimpanan Akhir (Langkah Terakhir) */}
             {isConfirmingSubmit && (
@@ -5520,96 +4617,108 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
             )}
 
             {/* Modal Footer Controls */}
-            {!isConfirmingSubmit && !isConfirmingDischarge && !isConfirmingUndoDischarge && (
-              <div className="pt-4 border-t border-slate-200 flex flex-wrap justify-between items-center gap-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  {activeTab > 1 && (
-                    <button
-                      type="button"
-                      disabled={isSubmitting || isStepSyncing}
-                      onClick={() => void handleNavigateToStep((activeTab - 1) as FormTabId)}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl transition disabled:opacity-60"
-                    >
-                      <ArrowLeft className="w-4 h-4" />
-                      <span>Sebelumnya</span>
-                    </button>
-                  )}
-
-                  {stepSavedTime && (
-                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-lg">
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                      <span>{stepSavedTime}</span>
-                    </span>
-                  )}
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2 ml-auto">
-                  <button
-                    type="button"
-                    disabled={isSubmitting || isStepSyncing}
-                    onClick={onClose}
-                    className="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-xl transition disabled:opacity-60"
-                  >
-                    Tutup
-                  </button>
-
-                  {isEditMode && !isDischargedLocked && (
-                    <button
-                      type="button"
-                      disabled={isSubmitting || isStepSyncing || isCompressing}
-                      onClick={() => openQuickDischargePanel(false)}
-                      className="px-4 py-2 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl transition inline-flex items-center gap-1.5 disabled:opacity-60"
-                    >
-                      <LogOut className="w-4 h-4" />
-                      <span>Pulangkan</span>
-                    </button>
-                  )}
-
-                  {activeTab < 5 ? (
-                    <>
-                      {isEditMode && (
-                        <button
-                          type="button"
-                          disabled={isSubmitting || isStepSyncing || isCompressing}
-                          onClick={openConfirmPanel}
-                          className="px-4 py-2 text-sm font-semibold text-nawasena-700 bg-nawasena-50 hover:bg-nawasena-100 rounded-xl transition inline-flex items-center gap-1.5 disabled:opacity-60"
-                        >
-                          <Save className="w-4 h-4" />
-                          <span>Simpan Perubahan</span>
-                        </button>
-                      )}
+            {!isConfirmingSubmit && (
+              <div className="pt-4 border-t border-slate-200">
+                {isSuperAdmin ? (
+                  <div className="space-y-2">
+                    {stepSavedTime && (
+                      <div className="flex items-center gap-1.5 text-[11px] font-medium text-emerald-700 bg-emerald-50 px-3 py-1.5 rounded-lg w-fit">
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                        <span>{stepSavedTime}</span>
+                      </div>
+                    )}
+                    {/* HP Footer: Simpan Draf + Simpan Semua */}
+                    <div className="flex sm:hidden items-center gap-2.5">
                       <button
                         type="button"
                         disabled={isSubmitting || isStepSyncing}
-                        onClick={() => void handleNavigateToStep((activeTab + 1) as FormTabId)}
-                        className="inline-flex items-center gap-1.5 px-5 py-2.5 text-sm font-semibold text-white bg-nawasena-600 hover:bg-nawasena-700 rounded-xl shadow-sm transition disabled:opacity-60"
+                        onClick={() => persistDraftNow(1, 'Draf tersimpan di perangkat')}
+                        className="flex-1 min-h-[44px] px-4 py-2.5 text-sm font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-xl transition disabled:opacity-60"
                       >
-                        {isStepSyncing ? (
-                          <>
-                            <Loader2 className="w-4 h-4 animate-spin" />
-                            <span>Menyimpan ke Spreadsheet...</span>
-                          </>
-                        ) : (
-                          <>
-                            <span>Lanjut ke Langkah {activeTab + 1}</span>
-                            <ArrowRight className="w-4 h-4" />
-                          </>
-                        )}
+                        Simpan Draf
                       </button>
-                    </>
-                  ) : (
+                      <button
+                        type="button"
+                        disabled={isSubmitting || isStepSyncing || isCompressing}
+                        onClick={openConfirmPanel}
+                        className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-bold text-white bg-teal-900 hover:bg-teal-800 rounded-xl shadow-sm transition disabled:opacity-60"
+                      >
+                        <Save className="w-4 h-4" />
+                        <span>Simpan Semua</span>
+                      </button>
+                    </div>
+                    {/* Laptop Footer: Batal + Simpan Semua */}
+                    <div className="hidden sm:flex items-center justify-end gap-2.5">
+                      <button
+                        type="button"
+                        disabled={isSubmitting || isStepSyncing}
+                        onClick={onClose}
+                        className="min-h-[44px] px-5 py-2.5 text-sm font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-xl transition disabled:opacity-60"
+                      >
+                        Batal
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isSubmitting || isStepSyncing || isCompressing}
+                        onClick={openConfirmPanel}
+                        className="min-h-[44px] inline-flex items-center justify-center gap-2 px-6 py-2.5 text-sm font-bold text-white bg-teal-900 hover:bg-teal-800 rounded-xl shadow-sm transition disabled:opacity-60"
+                      >
+                        <Save className="w-4 h-4" />
+                        <span>Simpan Semua</span>
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap justify-between items-center gap-3">
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={isSubmitting || isStepSyncing || activeTab <= 2}
+                        onClick={() => void handleNavigateToStep((activeTab - 1) as FormTabId)}
+                        className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2.5 text-sm font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-xl transition disabled:opacity-40"
+                      >
+                        <ArrowLeft className="w-4 h-4" />
+                        <span>Sebelumnya</span>
+                      </button>
+                      {stepSavedTime && (
+                        <span className="hidden sm:inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-lg">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                          <span>{stepSavedTime}</span>
+                        </span>
+                      )}
+                    </div>
+
                     <button
-                      type="submit"
+                      type="button"
                       disabled={isSubmitting || isStepSyncing || isCompressing}
-                      className="px-5 py-2.5 text-sm font-semibold text-white bg-nawasena-600 hover:bg-nawasena-700 rounded-xl shadow-sm transition flex items-center gap-2 disabled:opacity-60"
+                      onClick={() => {
+                        if (activeTab < 5) {
+                          void handleNavigateToStep((activeTab + 1) as FormTabId);
+                        } else {
+                          openConfirmPanel();
+                        }
+                      }}
+                      className="min-h-[44px] inline-flex items-center gap-1.5 px-5 py-2.5 text-sm font-bold text-white bg-teal-900 hover:bg-teal-800 rounded-xl shadow-sm transition disabled:opacity-60"
                     >
-                      <ShieldCheck className="w-4 h-4" />
-                      <span>
-                        {isEditMode ? 'Konfirmasi & Simpan Perubahan' : 'Konfirmasi & Simpan Data'}
-                      </span>
+                      {isStepSyncing ? (
+                        <>
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                          <span>Menyimpan...</span>
+                        </>
+                      ) : activeTab < 5 ? (
+                        <>
+                          <span>Selanjutnya</span>
+                          <ArrowRight className="w-4 h-4" />
+                        </>
+                      ) : (
+                        <>
+                          <ShieldCheck className="w-4 h-4" />
+                          <span>Selanjutnya</span>
+                        </>
+                      )}
                     </button>
-                  )}
-                </div>
+                  </div>
+                )}
               </div>
             )}
           </form>

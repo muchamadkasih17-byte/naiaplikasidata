@@ -1051,6 +1051,7 @@ export function canStaffEditClient(
   staff: { id: string; name: string; roles: { masterAdmin: boolean } } | null | undefined
 ): boolean {
   if (!staff) return false;
+  if (isClientDischarged(client)) return false;
   if (staff.roles.masterAdmin) return true;
   return isClientFilledByAccount(client, staff);
 }
@@ -1913,6 +1914,9 @@ export function addDischargeFeedbackNotification(params: {
   createdAt?: string;
   id?: string;
 }): void {
+  // Jika pulang >= 23 hari: TIDAK ADA notifikasi dan TIDAK ADA pop-up
+  if (params.daysCount === null || params.daysCount >= 23 || params.daysCount < 0) return;
+
   const clientName = params.clientName.trim();
   if (!clientName && !params.noRekamMedis.trim()) return;
 
@@ -2093,20 +2097,22 @@ export function syncDischargeSnapshotAndDetectNew(
     entryMap.set(entry.clientKey, entry);
   });
 
-  // 1. Gabungkan notifikasi resmi dari server (jika Code.gs sudah mendukung)
+  // 1. Gabungkan notifikasi resmi dari server hanya untuk Pulang Cepat (< 23 Hari)
   serverNotifs.forEach((srv) => {
     const key = buildClientNotificationKey(srv.noRekamMedis, srv.clientName, srv.rowNumber);
     const matchedClient = clientByKey.get(key);
     if (clients.length > 0 && matchedClient && !isClientCurrentlyDischarged(matchedClient)) {
       return;
     }
+    const days =
+      typeof srv.daysCount === 'number'
+        ? srv.daysCount
+        : srv.tanggalKedatangan && srv.tanggalKepulangan
+          ? calculateDaysBetween(srv.tanggalKedatangan, srv.tanggalKepulangan)
+          : null;
+    if (days === null || days >= 23 || days < 0) return;
+
     if (!entryMap.has(key)) {
-      const days =
-        typeof srv.daysCount === 'number'
-          ? srv.daysCount
-          : srv.tanggalKedatangan && srv.tanggalKepulangan
-            ? calculateDaysBetween(srv.tanggalKedatangan, srv.tanggalKepulangan)
-            : null;
       entryMap.set(key, {
         id: srv.id || `dchg-srv-${key}`,
         clientKey: key,
@@ -2115,12 +2121,9 @@ export function syncDischargeSnapshotAndDetectNew(
         tanggalKedatangan: String(srv.tanggalKedatangan || '').trim(),
         tanggalKepulangan: String(srv.tanggalKepulangan || '').trim(),
         lamaPerawatan:
-          String(srv.lamaPerawatan || '').trim() ||
-          (days !== null ? `${days} Hari` : ''),
+          String(srv.lamaPerawatan || '').trim() || `${days} Hari`,
         daysCount: days,
-        status23Hari:
-          String(srv.status23Hari || '').trim() ||
-          (days !== null && days < 23 ? `${days}/23` : ''),
+        status23Hari: String(srv.status23Hari || '').trim() || `${days}/23`,
         konselorName: String(srv.konselorName || '').trim() || 'Konselor',
         dischargedById: String(srv.dischargedById || '').trim(),
         dischargedByName:
@@ -2131,7 +2134,7 @@ export function syncDischargeSnapshotAndDetectNew(
     }
   });
 
-  // 2. Deteksi perubahan status aktif -> dipulangkan dari Spreadsheet (lintas perangkat)
+  // 2. Deteksi perubahan status aktif -> dipulangkan dari Spreadsheet HANYA jika < 23 hari
   const todayIso = new Date().toISOString().slice(0, 10);
   clients.forEach((client) => {
     const key = buildClientNotificationKey(
@@ -2145,6 +2148,8 @@ export function syncDischargeSnapshotAndDetectNew(
     const arrival = toDateInputValue(getTanggalKedatanganRaw(client));
     const pulang = toDateInputValue(client['TANGGAL KEPULANGAN']);
     const days = arrival && pulang ? calculateDaysBetween(arrival, pulang) : null;
+    if (days === null || days >= 23 || days < 0) return;
+
     const daysSincePulang = pulang ? calculateDaysBetween(pulang, todayIso) : null;
 
     const shouldCreateOnFirstLoad =
@@ -2157,12 +2162,8 @@ export function syncDischargeSnapshotAndDetectNew(
 
     if ((transitionedToDischarged || shouldCreateOnFirstLoad) && !entryMap.has(key)) {
       const konselor = String(client['NAMA KONSELOR'] || '').trim() || 'Konselor';
-      const lama =
-        String(client['LAMA PERAWATAN'] || '').trim() ||
-        (days !== null ? `${days} Hari` : '');
-      const status23 =
-        getClient23HariDisplay(client) ||
-        (days !== null && days < 23 ? `${days}/23` : '');
+      const lama = String(client['LAMA PERAWATAN'] || '').trim() || `${days} Hari`;
+      const status23 = getClient23HariDisplay(client) || `${days}/23`;
       entryMap.set(key, {
         id: `dchg-sync-${key}`,
         clientKey: key,
@@ -2262,89 +2263,12 @@ export function getEarlyDischargeAlertsForMasterAdmin(
 }
 
 export function getDischargeFeedbackAlertsForMasterAdmin(
-  staff: { id: string; name: string; roles: { masterAdmin: boolean } } | null | undefined,
-  clients: ClientRecord[],
-  excludeClientKeys?: Set<string>
+  _staff: { id: string; name: string; roles: { masterAdmin: boolean } } | null | undefined,
+  _clients: ClientRecord[],
+  _excludeClientKeys?: Set<string>
 ): DischargeFeedbackAlert[] {
-  if (!staff || !staff.roles.masterAdmin) return [];
-
-  const keyScope = staff.id.trim().toLowerCase() || 'global';
-  let dismissedKeys = new Set<string>();
-  try {
-    const raw = localStorage.getItem(DISCHARGE_FEEDBACK_DISMISSED_KEY);
-    if (raw) {
-      const map = JSON.parse(raw) as Record<string, string[]>;
-      if (map && typeof map === 'object' && Array.isArray(map[keyScope])) {
-        dismissedKeys = new Set(map[keyScope].map(String));
-      }
-    }
-  } catch {
-    // Abaikan
-  }
-
-  const clientByKey = new Map<string, ClientRecord>();
-  clients.forEach((c) => {
-    const key = buildClientNotificationKey(
-      c['NO REKAM MEDIS'],
-      getClientDisplayName(c),
-      c._rowNumber
-    );
-    clientByKey.set(key, c);
-  });
-
-  const stored = readStoredFeedbackEntries();
-  const alerts: DischargeFeedbackAlert[] = [];
-  const seenKeys = new Set<string>();
-
-  for (let i = stored.length - 1; i >= 0; i--) {
-    const entry = stored[i];
-    const key = entry.clientKey;
-    if (!key || seenKeys.has(key) || dismissedKeys.has(key)) continue;
-    if (excludeClientKeys?.has(key)) continue;
-
-    // Jika dipulangkan sendiri oleh Master Admin yang sedang login (dan tidak ada staf lain), tidak perlu notif diri sendiri
-    if (entry.dischargedById && entry.dischargedById === staff.id) continue;
-
-    const matchedClient = clientByKey.get(key);
-    if (!matchedClient || !isClientCurrentlyDischarged(matchedClient)) continue;
-
-    seenKeys.add(key);
-    const arrival = toDateInputValue(getTanggalKedatanganRaw(matchedClient)) || entry.tanggalKedatangan;
-    const pulang = toDateInputValue(matchedClient['TANGGAL KEPULANGAN']) || entry.tanggalKepulangan;
-    const days =
-      arrival && pulang
-        ? calculateDaysBetween(arrival, pulang)
-        : entry.daysCount;
-    const status23 =
-      getClient23HariDisplay(matchedClient) ||
-      entry.status23Hari ||
-      (days !== null && days < 23 ? `${days}/23` : '');
-    const lama =
-      String(matchedClient['LAMA PERAWATAN'] || '').trim() ||
-      entry.lamaPerawatan ||
-      (days !== null ? `${days} Hari` : '');
-
-    alerts.push({
-      id: entry.id || `fb-${key}`,
-      clientKey: key,
-      client: matchedClient,
-      clientName: getClientDisplayName(matchedClient) || entry.clientName,
-      noRekamMedis: String(matchedClient['NO REKAM MEDIS'] || '').trim() || entry.noRekamMedis,
-      tanggalKedatangan: arrival,
-      tanggalKepulangan: pulang,
-      lamaPerawatan: lama,
-      daysCount: days,
-      status23Hari: status23,
-      konselorName: String(matchedClient['NAMA KONSELOR'] || '').trim() || entry.konselorName,
-      dischargedById: entry.dischargedById,
-      dischargedByName:
-        entry.dischargedByName ||
-        String(matchedClient['NAMA KONSELOR'] || '').trim() ||
-        'Konselor',
-      createdAt: entry.createdAt,
-    });
-  }
-
-  return alerts;
+  // Kepulangan >= 23 hari TIDAK menimbulkan notifikasi/pop-up;
+  // Kepulangan < 23 hari sepenuhnya ditangani oleh getEarlyDischargeAlertsForMasterAdmin.
+  return [];
 }
 

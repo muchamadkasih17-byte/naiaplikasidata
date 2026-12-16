@@ -32,6 +32,124 @@ export interface ImportedRowCandidate {
   matchedExistingClient: ClientRecord | null;
 }
 
+export type ImportGroupKey =
+  | 'data_diri'
+  | 'identitas'
+  | 'alamat'
+  | 'riwayat'
+  | 'konselor';
+
+export const IMPORT_GROUP_OPTIONS: ReadonlyArray<{
+  id: ImportGroupKey;
+  label: string;
+  description: string;
+}> = [
+  { id: 'data_diri', label: 'Data Diri', description: 'Nama, No. RM, tgl masuk, kontak keluarga' },
+  { id: 'identitas', label: 'Identitas', description: 'NIK, TAT, orang tua, lahir, pekerjaan' },
+  { id: 'alamat', label: 'Alamat', description: 'Jl/RT/RW, desa, kecamatan, kab/provinsi' },
+  { id: 'riwayat', label: 'Riwayat', description: 'Zat, penyakit, riwayat perawatan' },
+  { id: 'konselor', label: 'Konselor', description: 'Konselor, asisten, PJ, tanggal pulang' },
+];
+
+export const IMPORT_GROUP_COLUMNS: Record<ImportGroupKey, Set<string>> = {
+  data_diri: new Set([
+    'NO',
+    'NO.',
+    'NO. 2',
+    'NO REKAM MEDIS',
+    'L/P',
+    'TANGGAL KEDATANGAN',
+    'TANGGAL',
+    'BULAN',
+    'SUMBER PASIEN',
+    'SUMBER BIAYA',
+    'NAMA SEMENTARA',
+    'PENJELASAN DARI GRUP',
+    'NAMA LENGKAP',
+    'NO TELEPON/ HP',
+    'NAMA KELUARGA (BS DIHUB)',
+  ]),
+  identitas: new Set([
+    'TAT / TAT MEDIS',
+    'NOMOR REKOM',
+    'JENIS PERAWATAN',
+    'NIK',
+    'NAMA IBU',
+    'NAMA AYAH',
+    'TEMPAT LAHIR',
+    'TANGGAL LAHIR',
+    'UMUR',
+    'GOL. DARAH',
+    'AGAMA',
+    'SUKU',
+    'STATUS MENIKAH',
+    'PENDIDIKAN TERAKHIR',
+    'PEKERJAAN',
+  ]),
+  alamat: new Set([
+    'ALAMAT RUMAH',
+    'JL/DESA - RT/RW',
+    'DESA/KELURAHAN',
+    'KECAMATAN',
+    'KABUPATEN',
+    'PROVINSI',
+  ]),
+  riwayat: new Set([
+    'USIA PERTAMA KALI MENGGUNAKAN',
+    'RIWAYAT KESEHATAN PENYAKIT',
+    'SHABU',
+    'EKSTASI',
+    'GANJA',
+    'HEROIN',
+    'KOKAIN',
+    'LAIN-LAIN',
+    'KETERANGAN ZAT LAIN-LAIN',
+    'RAWAT INAP',
+    'TEMPAT REHABILITASI (INAP)',
+    'RAWAT JALAN',
+    'TEMPAT REHABILITASI (JALAN)',
+    'BARU',
+    'RAWAT ULANG',
+    'KETERANGAN PERAWATAN',
+    'LAMA PERAWATAN SEBELUMNYA',
+    'NAMA TEMPAT PERAWATAN SEBELUMNYA',
+    'FOTO KEDATANGAN',
+    'FOTO KONSELING',
+    'FOTO KEPULANGAN',
+    'FOTO',
+    'FOTO KTP / SIM / PASPOR',
+    'FOTO KK',
+  ]),
+  konselor: new Set([
+    'PJ PENJEMPUTAN',
+    'NAMA KONSELOR',
+    'ASST. KONSELOR',
+    'KONEKSI DENGAN PJ',
+    'TANGGAL KEPULANGAN',
+    '23 HARI',
+    'LAMA PERAWATAN',
+    'JML PULANG',
+    'STATUS KEPULANGAN',
+    'TANGGAL SEHARUSNYA PULANG',
+    'JUMLAH HARI SEHARUSNYA',
+    'ALASAN PULANG',
+    'CATATAN KEPULANGAN',
+  ]),
+};
+
+export function isTargetKeyAllowedByGroups(
+  targetKey: string,
+  selectedGroups?: Set<ImportGroupKey>
+): boolean {
+  if (!selectedGroups) return true;
+  for (const group of selectedGroups) {
+    if (IMPORT_GROUP_COLUMNS[group]?.has(targetKey)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 const INDONESIAN_MONTH_MAP: Record<string, number> = {
   jan: 1,
   januari: 1,
@@ -431,7 +549,8 @@ export function buildImportedClients(
   rawRows: unknown[][],
   headerRowIndex: number,
   columnMapping: Record<number, string>,
-  existingClients: ClientRecord[]
+  existingClients: ClientRecord[],
+  selectedGroups?: Set<ImportGroupKey>
 ): ImportedRowCandidate[] {
   const byRm = new Map<string, ClientRecord>();
   const byNama = new Map<string, ClientRecord>();
@@ -452,6 +571,7 @@ export function buildImportedClients(
 
     Object.entries(columnMapping).forEach(([colIdxStr, targetKey]) => {
       if (!targetKey) return;
+      if (!isTargetKeyAllowedByGroups(targetKey, selectedGroups)) return;
       const colIdx = Number(colIdxStr);
       const rawCell = row[colIdx];
       if (rawCell === undefined || rawCell === null || String(rawCell).trim() === '') return;
