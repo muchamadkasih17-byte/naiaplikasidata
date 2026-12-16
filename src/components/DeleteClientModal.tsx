@@ -48,8 +48,17 @@ export const DeleteClientModal: React.FC<DeleteClientModalProps> = ({
 
     try {
       if (!isBulk) {
-        await deleteClient(firstClient);
-        onDeleted(`Data klien "${clientName}" berhasil dihapus dari daftar.`, [firstClient]);
+        const res = await deleteClient(firstClient);
+        const trashWarn =
+          Array.isArray(res.driveTrashErrors) && res.driveTrashErrors.length > 0
+            ? ` (Catatan hapus file Drive: ${res.driveTrashErrors.join('; ')})`
+            : '';
+        onDeleted(
+          res.message
+            ? `${res.message}${trashWarn}`
+            : `Data klien "${clientName}" berhasil dihapus dari daftar.${trashWarn}`,
+          [firstClient]
+        );
         return;
       }
 

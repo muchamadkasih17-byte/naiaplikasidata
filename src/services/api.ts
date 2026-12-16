@@ -94,6 +94,9 @@ export interface PostClientResponse {
   fotoKepulanganUrl?: string;
   fotoKtpUrl?: string;
   fotoKkUrl?: string;
+  trashSupported?: boolean;
+  deletedDriveCount?: number;
+  driveTrashErrors?: string[];
   resequencedCount?: number;
   renamedPhotosCount?: number;
 }
@@ -516,13 +519,74 @@ export interface DrivePhotoItem {
   updatedAt?: string;
 }
 
+export interface DriveFolderDiagnosticItem {
+  key: string;
+  label: string;
+  folderId: string;
+  accessible: boolean;
+  canEdit: boolean;
+  permission: string;
+  folderName: string;
+  error?: string;
+}
+
+export interface DriveAccessCheckResponse {
+  supported: boolean;
+  accountEmail: string;
+  folders: DriveFolderDiagnosticItem[];
+}
+
 /**
- * Mengambil daftar file foto yang sudah ada di 3 folder Google Drive
- * (FOTO KEDATANGAN, FOTO KONSELING, FOTO KEPULANGAN).
+ * Mengecek status akses akun Google Apps Script terhadap seluruh 6 folder Google Drive tujuan.
+ */
+export async function checkDriveFoldersAccess(): Promise<DriveAccessCheckResponse> {
+  const baseUrl = getGasApiUrl();
+  const separator = baseUrl.includes('?') ? '&' : '?';
+  const response = await fetch(`${baseUrl}${separator}action=checkDriveAccess&_ts=${Date.now()}`, {
+    method: 'GET',
+    redirect: 'follow',
+  });
+  if (!response.ok) {
+    throw new Error(`Gagal memeriksa akses Drive (HTTP ${response.status}).`);
+  }
+  const text = (await response.text()).trim();
+  if (!text || text.startsWith('<')) {
+    throw new Error(
+      'Apps Script mengembalikan HTML. Pastikan Web App sudah di-deploy dengan akses "Anyone".'
+    );
+  }
+  const parsed = JSON.parse(text) as {
+    driveAccessSupported?: boolean;
+    accountEmail?: string;
+    folders?: DriveFolderDiagnosticItem[];
+  };
+  if (
+    parsed &&
+    !Array.isArray(parsed) &&
+    parsed.driveAccessSupported === true &&
+    Array.isArray(parsed.folders)
+  ) {
+    return {
+      supported: true,
+      accountEmail: String(parsed.accountEmail || ''),
+      folders: parsed.folders,
+    };
+  }
+  return {
+    supported: false,
+    accountEmail: '',
+    folders: [],
+  };
+}
+
+/**
+ * Mengambil daftar file foto yang sudah ada di folder Google Drive
+ * (FOTO KEDATANGAN, FOTO KONSELING, FOTO KEPULANGAN, FOTO KTP, FOTO KK).
  */
 export async function fetchDrivePhotosFromGas(): Promise<{
   supported: boolean;
   photos: DrivePhotoItem[];
+  folderErrors?: string[];
 }> {
   try {
     const baseUrl = getGasApiUrl();
@@ -538,6 +602,7 @@ export async function fetchDrivePhotosFromGas(): Promise<{
       status?: string;
       driveSupported?: boolean;
       photos?: DrivePhotoItem[];
+      folderErrors?: string[];
     };
     if (
       parsed &&
@@ -545,7 +610,11 @@ export async function fetchDrivePhotosFromGas(): Promise<{
       parsed.driveSupported === true &&
       Array.isArray(parsed.photos)
     ) {
-      return { supported: true, photos: parsed.photos };
+      return {
+        supported: true,
+        photos: parsed.photos,
+        folderErrors: Array.isArray(parsed.folderErrors) ? parsed.folderErrors : [],
+      };
     }
     return { supported: false, photos: [] };
   } catch {
@@ -681,6 +750,8 @@ export async function resequenceClientRecords(): Promise<ResequenceRecordsRespon
 
 export interface UploadStaffAvatarResponse {
   supported: boolean;
+  trashSupported?: boolean;
+  deletedDriveCount?: number;
   fotoUrl: string;
   message: string;
 }
@@ -728,6 +799,8 @@ export async function uploadStaffAvatarToGas(params: {
     status?: string;
     action?: string;
     avatarSupported?: boolean;
+    trashSupported?: boolean;
+    deletedDriveCount?: number;
     fotoUrl?: string;
     message?: string;
   };
@@ -745,6 +818,8 @@ export async function uploadStaffAvatarToGas(params: {
   if (!supported || (!params.remove && !json.fotoUrl)) {
     return {
       supported: false,
+      trashSupported: Boolean(json.trashSupported),
+      deletedDriveCount: Number(json.deletedDriveCount || 0),
       fotoUrl: '',
       message:
         'Foto tersimpan lokal. Perbarui Code.gs & Deploy Versi Baru agar foto profil otomatis masuk ke Google Drive & daftar Data Karyawan di Spreadsheet.',
@@ -753,6 +828,8 @@ export async function uploadStaffAvatarToGas(params: {
 
   return {
     supported: true,
+    trashSupported: Boolean(json.trashSupported),
+    deletedDriveCount: Number(json.deletedDriveCount || 0),
     fotoUrl: json.fotoUrl || '',
     message:
       json.message ||
@@ -764,6 +841,8 @@ export async function uploadStaffAvatarToGas(params: {
 
 export interface UploadBrandLogoResponse {
   supported: boolean;
+  trashSupported?: boolean;
+  deletedDriveCount?: number;
   logoUrl: string;
   message: string;
 }
@@ -809,6 +888,8 @@ export async function uploadBrandLogoToGas(params: {
     status?: string;
     action?: string;
     logoSupported?: boolean;
+    trashSupported?: boolean;
+    deletedDriveCount?: number;
     logoUrl?: string;
     message?: string;
   };
@@ -826,6 +907,8 @@ export async function uploadBrandLogoToGas(params: {
   if (!supported) {
     return {
       supported: false,
+      trashSupported: Boolean(json.trashSupported),
+      deletedDriveCount: Number(json.deletedDriveCount || 0),
       logoUrl: '',
       message:
         'Logo tersimpan di perangkat ini. Perbarui Code.gs & Deploy Versi Baru agar Logo Yayasan ikut masuk ke folder Google Drive karyawan.',
@@ -834,6 +917,8 @@ export async function uploadBrandLogoToGas(params: {
 
   return {
     supported: true,
+    trashSupported: Boolean(json.trashSupported),
+    deletedDriveCount: Number(json.deletedDriveCount || 0),
     logoUrl: String(json.logoUrl || '').trim(),
     message:
       json.message ||

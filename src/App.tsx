@@ -755,7 +755,7 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [toastMessage, toastVariant]);
 
-  const handleSaveStaff = (next: StaffMember[]) => {
+  const handleSaveStaff = async (next: StaffMember[]): Promise<void> => {
     const normalized = normalizeStaffMembers(next);
     staffMembersRef.current = normalized;
     setStaffMembers(normalized);
@@ -765,22 +765,20 @@ export default function App() {
       // Abaikan kesalahan penyimpanan localStorage
     }
     setIsSyncingStaff(true);
-    void saveStaffToGas(normalized)
-      .then((res) => {
-        setStaffSyncStatus(
-          res.synced
-            ? 'Tersinkron ke tab Data Karyawan Spreadsheet'
-            : res.message
-        );
-      })
-      .catch((err) => {
-        setStaffSyncStatus(
-          err instanceof Error ? err.message : 'Gagal sinkron ke Spreadsheet'
-        );
-      })
-      .finally(() => {
-        setIsSyncingStaff(false);
-      });
+    try {
+      const res = await saveStaffToGas(normalized);
+      setStaffSyncStatus(
+        res.synced
+          ? 'Tersinkron ke tab Data Karyawan Spreadsheet'
+          : res.message
+      );
+    } catch (err) {
+      setStaffSyncStatus(
+        err instanceof Error ? err.message : 'Gagal sinkron ke Spreadsheet'
+      );
+    } finally {
+      setIsSyncingStaff(false);
+    }
   };
 
   const handleSelectView = (nextView: MainView) => {
@@ -958,21 +956,43 @@ export default function App() {
       } catch {
         // Abaikan error hapus cache lokal
       }
-      const nextStaffList = currentList.map((s) =>
-        s.id === staffId ? { ...s, fotoProfil: undefined } : s
+      const nextStaffList = normalizeStaffMembers(
+        currentList.map((s) => (s.id === staffId ? { ...s, fotoProfil: undefined } : s))
       );
-      handleSaveStaff(nextStaffList);
+      setStaffMembers(nextStaffList);
       try {
-        await uploadStaffAvatarToGas({
+        localStorage.setItem(STAFF_STORAGE_KEY, JSON.stringify(nextStaffList));
+      } catch {
+        // Abaikan
+      }
+      try {
+        const removeRes = await uploadStaffAvatarToGas({
           staffId,
           staffName,
           remove: true,
         });
-      } catch {
-        // Penghapusan tetap disinkronkan via saveStaffToGas di handleSaveStaff
+        if (!removeRes.supported) {
+          await saveStaffToGas(nextStaffList).catch(() => undefined);
+          setToastVariant('warning');
+          setToastMessage(
+            `Foto profil "${staffName}" dihapus di daftar, namun perbarui Code.gs & Deploy Versi Baru agar file di Drive ikut terhapus.`
+          );
+          return;
+        }
+        setToastVariant('success');
+        setToastMessage(
+          removeRes.message ||
+            `Foto profil "${staffName}" berhasil dihapus untuk semua akun staf.`
+        );
+      } catch (err) {
+        await saveStaffToGas(nextStaffList).catch(() => undefined);
+        setToastVariant('warning');
+        setToastMessage(
+          err instanceof Error
+            ? `Foto profil "${staffName}" dihapus dari daftar, namun gagal menghapus file di Drive: ${err.message}`
+            : `Foto profil "${staffName}" dihapus dari daftar.`
+        );
       }
-      setToastVariant('success');
-      setToastMessage(`Foto profil "${staffName}" berhasil dihapus untuk semua akun staf.`);
       return;
     }
 

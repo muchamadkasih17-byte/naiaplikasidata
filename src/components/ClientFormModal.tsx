@@ -75,6 +75,7 @@ import {
   DEFAULT_DRIVE_FOLDER_ID,
   DrivePhotoItem,
   fetchDrivePhotosFromGas,
+  PostClientResponse,
   saveClient,
 } from '../services/api';
 import { ClientAvatar } from './ClientAvatar';
@@ -471,9 +472,11 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
   const [jalanCustomSelected, setJalanCustomSelected] = useState(false);
   const [customHubunganIdx, setCustomHubunganIdx] = useState<Record<number, boolean>>({});
   const [drivePhotos, setDrivePhotos] = useState<DrivePhotoItem[]>([]);
+  const [driveFolderErrors, setDriveFolderErrors] = useState<string[]>([]);
   const [isLoadingDrivePhotos, setIsLoadingDrivePhotos] = useState(false);
   const [drivePhotosError, setDrivePhotosError] = useState<string | null>(null);
   const [openDrivePickerSlotId, setOpenDrivePickerSlotId] = useState<string | null>(null);
+  const [clearingSlotId, setClearingSlotId] = useState<string | null>(null);
   const hasInitializedRef = useRef(false);
   const stepHistoryRef = useRef<Array<FormTabId>>([1]);
   const activeTabRef = useRef<FormTabId>(1);
@@ -483,6 +486,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
   const onCloseRef = useRef(onClose);
   const formScrollRef = useRef<HTMLFormElement | null>(null);
   const hasNotifiedDischargeRef = useRef(false);
+  const deletedPhotoUrlsRef = useRef<string[]>([]);
   const isCompressing =
     photoSlots.some((s) => s.isCompressing) || docPhotoSlots.some((s) => s.isCompressing);
   const photoSlotsDraftSignature = [...photoSlots, ...docPhotoSlots]
@@ -564,6 +568,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
   onCloseRef.current = onClose;
 
   const clearDraftStorage = () => {
+    deletedPhotoUrlsRef.current = [];
     try {
       localStorage.removeItem(draftStorageKey);
     } catch {
@@ -752,6 +757,8 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
       String(editingClient?.['JML PULANG'] || '').trim() || autoLamaOnInit
     );
     setStepSavedTime(null);
+    setClearingSlotId(null);
+    deletedPhotoUrlsRef.current = [];
     hasNotifiedDischargeRef.current = false;
     hasInitializedRef.current = true;
   }, [isOpen, editingClient, initialTab, draftStorageKey, isEditMode, isSuperAdmin]);
@@ -1242,13 +1249,56 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     );
   };
 
-  const handleClearSlotPhoto = (slotId: string) => {
+  const extractDriveFileIdFromUrl = (rawUrl: string): string => {
+    const text = String(rawUrl || '').trim();
+    if (!text) return '';
+    const matchPath = text.match(/\/file\/d\/([a-zA-Z0-9_-]{10,})/i);
+    if (matchPath?.[1]) return matchPath[1];
+    const matchQuery = text.match(/[?&]id=([a-zA-Z0-9_-]{10,})/i);
+    if (matchQuery?.[1]) return matchQuery[1];
+    return '';
+  };
+
+  const syncClearedSlotToLocalDraft = (columnKey: keyof ClientRecord, slotId: string) => {
+    try {
+      const rawDraft = localStorage.getItem(draftStorageKey);
+      if (!rawDraft) return;
+      const parsed = JSON.parse(rawDraft) as SavedFormDraft;
+      if (!parsed || !parsed.form) return;
+      parsed.form[columnKey] = '';
+      if (Array.isArray(parsed.photoSlotsMeta)) {
+        parsed.photoSlotsMeta = parsed.photoSlotsMeta.map((s) =>
+          `slot-${s.category}` === slotId || `doc-${s.category}` === slotId
+            ? { ...s, existingUrl: '' }
+            : s
+        );
+      }
+      if (Array.isArray(parsed.docPhotoSlotsMeta)) {
+        parsed.docPhotoSlotsMeta = parsed.docPhotoSlotsMeta.map((s) =>
+          `doc-${s.category}` === slotId || `slot-${s.category}` === slotId
+            ? { ...s, existingUrl: '' }
+            : s
+        );
+      }
+      localStorage.setItem(draftStorageKey, JSON.stringify(parsed));
+    } catch {
+      // Abaikan error localStorage
+    }
+  };
+
+  const handleClearSlotPhoto = async (slotId: string) => {
+    if (clearingSlotId === slotId || isSubmitting || isStepSyncing) return;
+
     const targetSlot =
       photoSlots.find((s) => s.id === slotId) || docPhotoSlots.find((s) => s.id === slotId);
-    if (targetSlot) {
-      const meta = getPhotoCategoryMeta(targetSlot.category);
-      setForm((prev) => ({ ...prev, [meta.columnKey]: '' }));
-    }
+    if (!targetSlot) return;
+    if (isDischargedLocked && targetSlot.category === 'pulang') return;
+
+    const meta = getPhotoCategoryMeta(targetSlot.category);
+    const oldUrl = String(targetSlot.existingUrl || form[meta.columnKey] || '').trim();
+    const oldDriveId = extractDriveFileIdFromUrl(oldUrl);
+
+    setForm((prev) => ({ ...prev, [meta.columnKey]: '' }));
     setPhotoSlots((prev) =>
       prev.map((s) =>
         s.id === slotId ? { ...s, photoData: null, existingUrl: '', error: null } : s
@@ -1259,11 +1309,91 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
         s.id === slotId ? { ...s, photoData: null, existingUrl: '', error: null } : s
       )
     );
+    syncClearedSlotToLocalDraft(meta.columnKey, slotId);
+
+    if (oldUrl) {
+      setDrivePhotos((prev) =>
+        prev.filter((item) => {
+          if (item.url === oldUrl) return false;
+          if (oldDriveId && item.id === oldDriveId) return false;
+          return true;
+        })
+      );
+    }
+
+    if (!oldUrl || !/^https?:\/\//i.test(oldUrl)) {
+      return;
+    }
+
+    if (!deletedPhotoUrlsRef.current.includes(oldUrl)) {
+      deletedPhotoUrlsRef.current.push(oldUrl);
+    }
+
+    const hasServerRow = Boolean(
+      editingClient?._rowNumber || syncedRowNumber || hasCreatedRowInSession || isEditMode
+    );
+    if (!hasServerRow) {
+      return;
+    }
+
+    const trimmedName =
+      String(
+        form['NAMA LENGKAP'] ||
+          form['NAMA SEMENTARA'] ||
+          editingClient?.['NAMA LENGKAP'] ||
+          editingClient?.['NAMA SEMENTARA'] ||
+          ''
+      ).trim() || 'Klien';
+
+    setClearingSlotId(slotId);
+    setStepSyncWarning(null);
+    try {
+      const clearPayload = buildClientPayload(trimmedName, false, {
+        skipResequence: true,
+        forceUpdate: true,
+        overrideUrls: { [targetSlot.category]: '' },
+      });
+      clearPayload.deletedPhotoUrls = Array.from(
+        new Set([...(clearPayload.deletedPhotoUrls || []), oldUrl])
+      );
+      const res = await saveClient(clearPayload);
+
+      deletedPhotoUrlsRef.current = deletedPhotoUrlsRef.current.filter((u) => u !== oldUrl);
+
+      if (res.trashSupported !== true) {
+        setStepSyncWarning(
+          `Tautan ${meta.columnKey} dihapus dari Spreadsheet, namun Code.gs di Google Apps Script belum versi terbaru untuk menghapus file di Google Drive. Perbarui Code.gs & Deploy Versi Baru.`
+        );
+      } else if (Array.isArray(res.driveTrashErrors) && res.driveTrashErrors.length > 0) {
+        applySlotUploadError(
+          slotId,
+          `Tautan dihapus dari Spreadsheet, namun gagal menghapus file di Google Drive: ${res.driveTrashErrors.join('; ')}`
+        );
+      } else {
+        const now = new Date();
+        const hh = String(now.getHours()).padStart(2, '0');
+        const mm = String(now.getMinutes()).padStart(2, '0');
+        const ss = String(now.getSeconds()).padStart(2, '0');
+        const driveSuffix = (res.deletedDriveCount ?? 0) > 0 ? ' & Google Drive' : '';
+        setStepSavedTime(
+          `${meta.columnKey} dihapus dari Spreadsheet${driveSuffix} pukul ${hh}:${mm}:${ss}`
+        );
+      }
+      onStepSynced?.();
+    } catch (err) {
+      applySlotUploadError(
+        slotId,
+        err instanceof Error ? err.message : `Gagal menghapus ${meta.columnKey} di server.`
+      );
+    } finally {
+      setClearingSlotId(null);
+    }
   };
 
   const loadDrivePhotosList = async () => {
     setIsLoadingDrivePhotos(true);
     setDrivePhotosError(null);
+    setDriveFolderErrors([]);
     try {
       const res = await fetchDrivePhotosFromGas();
       if (!res.supported) {
@@ -1273,6 +1403,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
         setDrivePhotos([]);
       } else {
         setDrivePhotos(res.photos);
+        setDriveFolderErrors(res.folderErrors || []);
       }
     } catch (err) {
       setDrivePhotosError(
@@ -1491,6 +1622,8 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     setStepSyncWarning(null);
     setDraftNotice(null);
     setStepSavedTime(null);
+    setClearingSlotId(null);
+    deletedPhotoUrlsRef.current = [];
     setIsConfirmingSubmit(false);
     setIsConfirmingDischarge(false);
     const resetTab: FormTabId =
@@ -1506,11 +1639,18 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
   const buildClientPayload = (
     trimmedName: string,
     includeNewPhotoData: boolean,
-    options?: { skipResequence?: boolean }
+    options?: {
+      skipResequence?: boolean;
+      overrideRowNumber?: number | null;
+      forceUpdate?: boolean;
+      overrideUrls?: Partial<Record<PhotoCategory, string>>;
+      onlyPhotoCategories?: PhotoCategory[];
+    }
   ): ClientPostPayload => {
     const formattedContacts = formatFamilyContactsNamesOnly(familyContacts);
 
-    const safeClientTag = trimmedName.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'Klien';
+    const safeClientTag =
+      trimmedName.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'Klien';
     const safeRmTag = String(form['NO REKAM MEDIS'] || '')
       .trim()
       .replace(/[^a-zA-Z0-9_-]+/g, '_')
@@ -1518,12 +1658,27 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
 
     const combinedSlots = [...photoSlots.slice(0, 3), ...docPhotoSlots.slice(0, 2)];
 
+    const resolveSlotColumnUrl = (cat: PhotoCategory) => {
+      const overridden = options?.overrideUrls?.[cat];
+      if (overridden !== undefined) return String(overridden).trim();
+      const slot = combinedSlots.find((s) => s.category === cat);
+      if (!slot) return '';
+      const meta = getPhotoCategoryMeta(cat);
+      return String(slot.existingUrl || form[meta.columnKey] || '').trim();
+    };
+
+    const allowedCats = options?.onlyPhotoCategories
+      ? new Set<PhotoCategory>(options.onlyPhotoCategories)
+      : null;
+
     const activePhotoItems: PhotoUploadItem[] = combinedSlots
-      .filter((slot) =>
-        includeNewPhotoData
-          ? Boolean(slot.photoData || slot.existingUrl.trim())
-          : Boolean(slot.existingUrl.trim())
-      )
+      .filter((slot) => {
+        if (allowedCats && !allowedCats.has(slot.category)) return false;
+        const resolvedUrl = resolveSlotColumnUrl(slot.category);
+        return includeNewPhotoData
+          ? Boolean(slot.photoData || resolvedUrl)
+          : Boolean(resolvedUrl);
+      })
       .map((slot) => {
         const meta = getPhotoCategoryMeta(slot.category);
         const colTag = meta.columnKey.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '');
@@ -1532,6 +1687,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
               .filter(Boolean)
               .join('_')
           : undefined;
+        const resolvedUrl = resolveSlotColumnUrl(slot.category);
         return {
           category: slot.category,
           label: meta.label,
@@ -1540,24 +1696,21 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
           fileName: includeNewPhotoData ? prefixedFileName : undefined,
           mimeType: includeNewPhotoData ? slot.photoData?.mimeType : undefined,
           fotoBase64: includeNewPhotoData ? slot.photoData?.fotoBase64 : undefined,
-          existingUrl: slot.existingUrl.trim() || undefined,
+          existingUrl: resolvedUrl || undefined,
         };
       });
-
-    const resolveSlotColumnUrl = (cat: PhotoCategory) => {
-      const slot = combinedSlots.find((s) => s.category === cat);
-      if (!slot) return '';
-      const meta = getPhotoCategoryMeta(cat);
-      return String(slot.existingUrl || form[meta.columnKey] || '').trim();
-    };
 
     const existingOnlyFotoStr = formatClientPhotosString(
       photoSlots
         .slice(0, 3)
-        .filter((slot) => Boolean(slot.existingUrl.trim()))
         .map((slot) => ({
-          label: getPhotoCategoryLabel(slot.category),
-          url: slot.existingUrl.trim(),
+          category: slot.category,
+          url: resolveSlotColumnUrl(slot.category),
+        }))
+        .filter((item) => Boolean(item.url))
+        .map((item) => ({
+          label: getPhotoCategoryLabel(item.category),
+          url: item.url,
         }))
     );
 
@@ -1571,8 +1724,15 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
         : undefined;
 
     const effectiveRowNumber =
-      editingClient?._rowNumber ?? syncedRowNumber ?? matchedExistingRowNumber;
-    const isExistingRow = isEditMode || Boolean(effectiveRowNumber) || hasCreatedRowInSession;
+      options?.overrideRowNumber ??
+      editingClient?._rowNumber ??
+      syncedRowNumber ??
+      matchedExistingRowNumber;
+    const isExistingRow =
+      Boolean(options?.forceUpdate) ||
+      isEditMode ||
+      Boolean(effectiveRowNumber) ||
+      hasCreatedRowInSession;
 
     const fallbackNums = generateNextClientNumbers(
       form['TANGGAL KEDATANGAN'],
@@ -1670,16 +1830,156 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
       payload.photos = activePhotoItems;
     }
 
-    if (includeNewPhotoData) {
-      const firstNewPhoto = activePhotoItems.find((item) => Boolean(item.fotoBase64));
-      if (firstNewPhoto?.fotoBase64) {
-        payload.fileName = firstNewPhoto.fileName;
-        payload.mimeType = firstNewPhoto.mimeType;
-        payload.fotoBase64 = firstNewPhoto.fotoBase64;
+    if (deletedPhotoUrlsRef.current.length > 0) {
+      const keptUrls = new Set(
+        [
+          payload['FOTO KEDATANGAN'],
+          payload['FOTO KONSELING'],
+          payload['FOTO KEPULANGAN'],
+          payload['FOTO KTP / SIM / PASPOR'],
+          payload['FOTO KK'],
+        ]
+          .map((u) => String(u || '').trim())
+          .filter(Boolean)
+      );
+      const pendingDeletes = deletedPhotoUrlsRef.current.filter((u) => !keptUrls.has(u));
+      if (pendingDeletes.length > 0) {
+        payload.deletedPhotoUrls = pendingDeletes;
       }
     }
 
     return payload;
+  };
+
+  const extractUploadedPhotoUrl = (
+    res: PostClientResponse,
+    category: PhotoCategory
+  ): string => {
+    switch (category) {
+      case 'datang':
+        return String(res.fotoKedatanganUrl || res.fotoUrl || '').trim();
+      case 'konseling':
+        return String(res.fotoKonselingUrl || '').trim();
+      case 'pulang':
+        return String(res.fotoKepulanganUrl || '').trim();
+      case 'ktp':
+        return String(res.fotoKtpUrl || '').trim();
+      case 'kk':
+        return String(res.fotoKkUrl || '').trim();
+      default:
+        return String(res.fotoUrl || '').trim();
+    }
+  };
+
+  const applySlotUploadSuccess = (
+    slotId: string,
+    category: PhotoCategory,
+    uploadedUrl: string
+  ) => {
+    const meta = getPhotoCategoryMeta(category);
+    setForm((prev) => ({ ...prev, [meta.columnKey]: uploadedUrl }));
+    setPhotoSlots((prev) =>
+      prev.map((s) =>
+        s.id === slotId ? { ...s, photoData: null, existingUrl: uploadedUrl, error: null } : s
+      )
+    );
+    setDocPhotoSlots((prev) =>
+      prev.map((s) =>
+        s.id === slotId ? { ...s, photoData: null, existingUrl: uploadedUrl, error: null } : s
+      )
+    );
+  };
+
+  const applySlotUploadError = (slotId: string, errorMessage: string) => {
+    setPhotoSlots((prev) =>
+      prev.map((s) => (s.id === slotId ? { ...s, error: errorMessage } : s))
+    );
+    setDocPhotoSlots((prev) =>
+      prev.map((s) => (s.id === slotId ? { ...s, error: errorMessage } : s))
+    );
+  };
+
+  const uploadPendingPhotosSequentially = async (
+    trimmedName: string,
+    initialRowNumber?: number | null
+  ): Promise<{
+    rowNumber: number | null;
+    uploadedCount: number;
+    failedErrors: string[];
+    updatedUrls: Partial<Record<PhotoCategory, string>>;
+  }> => {
+    const pendingSlots = [...photoSlots.slice(0, 3), ...docPhotoSlots.slice(0, 2)].filter(
+      (s) => Boolean(s.photoData)
+    );
+    let activeRowNumber: number | null =
+      initialRowNumber ?? syncedRowNumber ?? editingClient?._rowNumber ?? null;
+    const updatedUrls: Partial<Record<PhotoCategory, string>> = {};
+    const failedErrors: string[] = [];
+    let uploadedCount = 0;
+
+    if (pendingSlots.length === 0) {
+      return { rowNumber: activeRowNumber, uploadedCount: 0, failedErrors: [], updatedUrls };
+    }
+
+    if (!activeRowNumber && !hasCreatedRowInSession && !isEditMode) {
+      const initPayload = buildClientPayload(trimmedName, false, { skipResequence: true });
+      const initRes = await saveClient(initPayload);
+      if (typeof initRes.rowNumber === 'number' && initRes.rowNumber >= 2) {
+        activeRowNumber = initRes.rowNumber;
+        setSyncedRowNumber(initRes.rowNumber);
+      }
+      const nextRm = String(form['NO REKAM MEDIS'] || '').trim();
+      setHasCreatedRowInSession(true);
+      setSyncedOrigRm(nextRm);
+      setSyncedOrigNama(trimmedName);
+      onRecordCreatedByMe?.({
+        rowNumber: activeRowNumber,
+        noRekamMedis: nextRm,
+        namaLengkap: trimmedName,
+      });
+    }
+
+    for (const slot of pendingSlots) {
+      const meta = getPhotoCategoryMeta(slot.category);
+      try {
+        const singlePayload = buildClientPayload(trimmedName, true, {
+          skipResequence: true,
+          overrideRowNumber: activeRowNumber,
+          forceUpdate: Boolean(activeRowNumber || hasCreatedRowInSession || isEditMode),
+          overrideUrls: updatedUrls,
+          onlyPhotoCategories: [slot.category],
+        });
+        const res = await saveClient(singlePayload);
+        if (typeof res.rowNumber === 'number' && res.rowNumber >= 2) {
+          activeRowNumber = res.rowNumber;
+          setSyncedRowNumber(res.rowNumber);
+        }
+        const serverErrs = Array.isArray(res.photoErrors)
+          ? res.photoErrors.filter(Boolean)
+          : [];
+        const uploadedUrl = extractUploadedPhotoUrl(res, slot.category);
+        if (serverErrs.length > 0 || !uploadedUrl) {
+          const reason =
+            serverErrs.join('; ') ||
+            `Server tidak mengembalikan link Drive untuk ${meta.columnKey}. Pastikan akun pemilik Apps Script memiliki akses Editor ke folder Drive (${meta.folderId}).`;
+          applySlotUploadError(slot.id, reason);
+          failedErrors.push(`${meta.columnKey}: ${reason}`);
+        } else {
+          updatedUrls[slot.category] = uploadedUrl;
+          applySlotUploadSuccess(slot.id, slot.category, uploadedUrl);
+          uploadedCount++;
+        }
+      } catch (err) {
+        const reason =
+          err instanceof Error
+            ? err.message
+            : `Gagal mengunggah ${meta.columnKey} ke Google Drive.`;
+        applySlotUploadError(slot.id, reason);
+        failedErrors.push(`${meta.columnKey}: ${reason}`);
+      }
+    }
+
+    return { rowNumber: activeRowNumber, uploadedCount, failedErrors, updatedUrls };
   };
 
   const pushStepToHistory = (nextTab: FormTabId) => {
@@ -1710,6 +2010,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
 
     persistDraftNow(nextTab, false);
     setIsStepSyncing(true);
+    let stayOnCurrentTab = false;
     try {
       const payload = buildClientPayload(trimmedName, false, { skipResequence: true });
       const res = await saveClient(payload);
@@ -1731,16 +2032,29 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
         });
       }
 
+      const photoSync = await uploadPendingPhotosSequentially(trimmedName, nextRowNumber);
+      const finalRowNumber = photoSync.rowNumber ?? nextRowNumber;
+
+      if (photoSync.failedErrors.length > 0) {
+        stayOnCurrentTab = true;
+        setStepSyncWarning(
+          `Data teks tersimpan ke Spreadsheet, namun upload foto ke Google Drive gagal: ${photoSync.failedErrors.join(' | ')}`
+        );
+        return;
+      }
+
       const now = new Date();
       const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(
         now.getMinutes()
       ).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
-      const rowInfo = nextRowNumber ? ` (Baris ${nextRowNumber})` : '';
+      const rowInfo = finalRowNumber ? ` (Baris ${finalRowNumber})` : '';
+      const photoInfo =
+        photoSync.uploadedCount > 0 ? ` + ${photoSync.uploadedCount} foto ke Drive` : '';
       persistDraftNow(
         nextTab,
-        `Tersimpan ke Spreadsheet${rowInfo} pukul ${timeStr}`,
+        `Tersimpan ke Spreadsheet${rowInfo}${photoInfo} pukul ${timeStr}`,
         {
-          rowNumber: nextRowNumber ?? null,
+          rowNumber: finalRowNumber ?? null,
           created: true,
           origRm: nextRm,
           origNama: trimmedName,
@@ -1755,8 +2069,10 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
       );
     } finally {
       setIsStepSyncing(false);
-      pushStepToHistory(nextTab);
-      setActiveTab(nextTab);
+      if (!stayOnCurrentTab) {
+        pushStepToHistory(nextTab);
+        setActiveTab(nextTab);
+      }
     }
   };
 
@@ -1846,12 +2162,32 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
 
     setIsSubmitting(true);
     try {
-      const payload = buildClientPayload(trimmedName, false);
+      const payload = buildClientPayload(trimmedName, false, { skipResequence: true });
       const res = await saveClient(payload);
-      const savedRow =
+      let savedRow =
         typeof res.rowNumber === 'number' && res.rowNumber >= 2
           ? res.rowNumber
           : syncedRowNumber;
+
+      const photoSync = await uploadPendingPhotosSequentially(trimmedName, savedRow);
+      savedRow = photoSync.rowNumber ?? savedRow;
+
+      if (photoSync.failedErrors.length > 0) {
+        setErrorMsg(
+          `Data registrasi tersimpan ke Spreadsheet, namun gagal mengunggah foto ke Google Drive: ${photoSync.failedErrors.join(' | ')}`
+        );
+        return;
+      }
+
+      const finalRes = await saveClient(
+        buildClientPayload(trimmedName, false, {
+          skipResequence: false,
+          overrideRowNumber: savedRow,
+          forceUpdate: Boolean(savedRow || hasCreatedRowInSession || isEditMode),
+          overrideUrls: photoSync.updatedUrls,
+        })
+      );
+
       if (!isEditMode) {
         onRecordCreatedByMe?.({
           rowNumber: savedRow,
@@ -1861,7 +2197,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
       }
       maybeNotifyCounselorAfterSave(trimmedName, savedRow);
       clearDraftStorage();
-      onSuccess(trimmedName, isEditMode, res.warning || undefined);
+      onSuccess(trimmedName, isEditMode, finalRes.warning || undefined);
     } catch (err) {
       setErrorMsg(
         err instanceof Error
@@ -1970,7 +2306,19 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
 
     setIsSubmitting(true);
     try {
-      const basePayload = buildClientPayload(trimmedName, true);
+      const photoSync = await uploadPendingPhotosSequentially(trimmedName);
+      if (photoSync.failedErrors.length > 0) {
+        setErrorMsg(
+          `Foto gagal diunggah ke Google Drive sebelum memulangkan klien: ${photoSync.failedErrors.join(' | ')}`
+        );
+        return;
+      }
+
+      const basePayload = buildClientPayload(trimmedName, false, {
+        overrideRowNumber: photoSync.rowNumber,
+        forceUpdate: Boolean(photoSync.rowNumber || hasCreatedRowInSession || isEditMode),
+        overrideUrls: photoSync.updatedUrls,
+      });
       const dischargePayload: ClientPostPayload = {
         ...basePayload,
         'TANGGAL KEPULANGAN': cleanDate,
@@ -2069,10 +2417,47 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     const hasNewPhotos =
       photoSlots.some((slot) => Boolean(slot.photoData)) ||
       docPhotoSlots.some((slot) => Boolean(slot.photoData));
+
     setIsSubmitting(true);
     try {
-      const payload = buildClientPayload(trimmedName, true);
-      const res = await saveClient(payload);
+      let activeRowNumber: number | null =
+        syncedRowNumber ?? editingClient?._rowNumber ?? null;
+      let uploadedUrls: Partial<Record<PhotoCategory, string>> = {};
+
+      if (hasNewPhotos) {
+        const textFirstPayload = buildClientPayload(trimmedName, false, {
+          skipResequence: true,
+        });
+        const textFirstRes = await saveClient(textFirstPayload);
+        if (typeof textFirstRes.rowNumber === 'number' && textFirstRes.rowNumber >= 2) {
+          activeRowNumber = textFirstRes.rowNumber;
+          setSyncedRowNumber(textFirstRes.rowNumber);
+        }
+        const nextRm = String(form['NO REKAM MEDIS'] || '').trim();
+        setHasCreatedRowInSession(true);
+        setSyncedOrigRm(nextRm);
+        setSyncedOrigNama(trimmedName);
+
+        const photoSync = await uploadPendingPhotosSequentially(trimmedName, activeRowNumber);
+        activeRowNumber = photoSync.rowNumber ?? activeRowNumber;
+        uploadedUrls = photoSync.updatedUrls;
+
+        if (photoSync.failedErrors.length > 0) {
+          setIsConfirmingSubmit(false);
+          setErrorMsg(
+            `Data teks sudah tersimpan di Spreadsheet, namun upload foto ke Google Drive gagal: ${photoSync.failedErrors.join(' | ')}. Periksa hak akses Editor folder Drive tujuan lalu coba simpan ulang.`
+          );
+          return;
+        }
+      }
+
+      const finalPayload = buildClientPayload(trimmedName, false, {
+        skipResequence: false,
+        overrideRowNumber: activeRowNumber,
+        forceUpdate: Boolean(activeRowNumber || hasCreatedRowInSession || isEditMode),
+        overrideUrls: uploadedUrls,
+      });
+      const res = await saveClient(finalPayload);
       const serverPhotoWarnings = Array.isArray(res.photoErrors)
         ? res.photoErrors.filter(Boolean)
         : [];
@@ -2084,7 +2469,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
       const savedRow =
         typeof res.rowNumber === 'number' && res.rowNumber >= 2
           ? res.rowNumber
-          : syncedRowNumber;
+          : activeRowNumber;
 
       if (!isEditMode) {
         onRecordCreatedByMe?.({
@@ -2094,55 +2479,16 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
         });
       }
       maybeNotifyCounselorAfterSave(trimmedName, savedRow);
-      emitClientDischargeNotification(payload, savedRow);
+      emitClientDischargeNotification(finalPayload, savedRow);
       clearDraftStorage();
       setIsConfirmingSubmit(false);
       onSuccess(trimmedName, isEditMode, photoWarning);
-    } catch (photoSaveErr) {
-      const failReason =
-        photoSaveErr instanceof Error
-          ? photoSaveErr.message
-          : 'Gagal mengunggah foto ke Google Drive.';
-
-      if (hasNewPhotos) {
-        try {
-          const textOnlyPayload = buildClientPayload(trimmedName, false);
-          const textRes = await saveClient(textOnlyPayload);
-          const fallbackRow =
-            typeof textRes.rowNumber === 'number' && textRes.rowNumber >= 2
-              ? textRes.rowNumber
-              : syncedRowNumber;
-          if (typeof textRes.rowNumber === 'number' && textRes.rowNumber >= 2) {
-            setSyncedRowNumber(textRes.rowNumber);
-          }
-          if (!isEditMode) {
-            onRecordCreatedByMe?.({
-              rowNumber: fallbackRow,
-              noRekamMedis: String(form['NO REKAM MEDIS'] || '').trim(),
-              namaLengkap: trimmedName,
-            });
-          }
-          maybeNotifyCounselorAfterSave(trimmedName, fallbackRow);
-          emitClientDischargeNotification(textOnlyPayload, fallbackRow);
-          clearDraftStorage();
-          setIsConfirmingSubmit(false);
-          onSuccess(
-            trimmedName,
-            isEditMode,
-            `Data teks klien "${trimmedName}" tetap berhasil disimpan ke Spreadsheet, namun upload foto gagal (${failReason}). Anda dapat mengunggah foto ulang melalui Edit Data.`
-          );
-          return;
-        } catch (textOnlyErr) {
-          setErrorMsg(
-            textOnlyErr instanceof Error
-              ? textOnlyErr.message
-              : 'Terjadi kesalahan saat menyimpan data ke server.'
-          );
-          return;
-        }
-      }
-
-      setErrorMsg(failReason);
+    } catch (saveErr) {
+      setErrorMsg(
+        saveErr instanceof Error
+          ? saveErr.message
+          : 'Terjadi kesalahan saat menyimpan data ke server.'
+      );
     } finally {
       setIsSubmitting(false);
     }
@@ -2239,11 +2585,21 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
             {allowUpload && (slot.photoData || slot.existingUrl) && (
               <button
                 type="button"
-                onClick={() => handleClearSlotPhoto(slot.id)}
-                className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 hover:text-rose-800"
+                disabled={clearingSlotId === slot.id || isSubmitting || isStepSyncing}
+                onClick={() => void handleClearSlotPhoto(slot.id)}
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 hover:text-rose-800 disabled:opacity-50"
               >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>Kosongkan</span>
+                {clearingSlotId === slot.id ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Menghapus...</span>
+                  </>
+                ) : (
+                  <>
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Kosongkan</span>
+                  </>
+                )}
               </button>
             )}
           </div>
@@ -2282,6 +2638,16 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                 const matchingFiles = drivePhotos.filter(
                   (f) => f.category === slot.category
                 );
+                const folderErr = driveFolderErrors.find((errText) =>
+                  errText.includes(meta.folderId) || errText.includes(meta.columnKey)
+                );
+                if (folderErr) {
+                  return (
+                    <p className="text-[11px] text-rose-800 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-2">
+                      Akses folder Drive ditolak/bermasalah: {folderErr}
+                    </p>
+                  );
+                }
                 if (matchingFiles.length === 0) {
                   return (
                     <p className="text-[11px] text-slate-500 py-1">
@@ -2393,11 +2759,21 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                   {allowUpload && (
                     <button
                       type="button"
-                      onClick={() => handleClearSlotPhoto(slot.id)}
-                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 hover:underline"
+                      disabled={clearingSlotId === slot.id || isSubmitting || isStepSyncing}
+                      onClick={() => void handleClearSlotPhoto(slot.id)}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 hover:underline disabled:opacity-50"
                     >
-                      <Trash2 className="w-3 h-3" />
-                      <span>Hapus Foto</span>
+                      {clearingSlotId === slot.id ? (
+                        <>
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                          <span>Menghapus...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Trash2 className="w-3 h-3" />
+                          <span>Hapus Foto</span>
+                        </>
+                      )}
                     </button>
                   )}
                 </div>
@@ -2425,11 +2801,21 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                     <div>
                       <button
                         type="button"
-                        onClick={() => handleClearSlotPhoto(slot.id)}
-                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 hover:underline"
+                        disabled={clearingSlotId === slot.id || isSubmitting || isStepSyncing}
+                        onClick={() => void handleClearSlotPhoto(slot.id)}
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 hover:underline disabled:opacity-50"
                       >
-                        <Trash2 className="w-3 h-3" />
-                        <span>Hapus Tautan</span>
+                        {clearingSlotId === slot.id ? (
+                          <>
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                            <span>Menghapus...</span>
+                          </>
+                        ) : (
+                          <>
+                            <Trash2 className="w-3 h-3" />
+                            <span>Hapus Tautan</span>
+                          </>
+                        )}
                       </button>
                     </div>
                   )}
@@ -4142,11 +4528,21 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                             {(slot.photoData || slot.existingUrl) && (
                               <button
                                 type="button"
-                                onClick={() => handleClearSlotPhoto(slot.id)}
-                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 hover:text-rose-800"
+                                disabled={clearingSlotId === slot.id || isSubmitting || isStepSyncing}
+                                onClick={() => void handleClearSlotPhoto(slot.id)}
+                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 hover:text-rose-800 disabled:opacity-50"
                               >
-                                <Trash2 className="w-3.5 h-3.5" />
-                                <span>Kosongkan</span>
+                                {clearingSlotId === slot.id ? (
+                                  <>
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                    <span>Menghapus...</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                    <span>Kosongkan</span>
+                                  </>
+                                )}
                               </button>
                             )}
                           </div>
@@ -4185,6 +4581,16 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                                 const matchingFiles = drivePhotos.filter(
                                   (f) => f.category === slot.category
                                 );
+                                const folderErr = driveFolderErrors.find((errText) =>
+                                  errText.includes(meta.folderId) || errText.includes(meta.columnKey)
+                                );
+                                if (folderErr) {
+                                  return (
+                                    <p className="text-[11px] text-rose-800 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-2">
+                                      Akses folder Drive ditolak/bermasalah: {folderErr}
+                                    </p>
+                                  );
+                                }
                                 if (matchingFiles.length === 0) {
                                   return (
                                     <p className="text-[11px] text-slate-500 py-1">
@@ -4281,11 +4687,23 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                                   </p>
                                   <button
                                     type="button"
-                                    onClick={() => handleClearSlotPhoto(slot.id)}
-                                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 hover:underline"
+                                    disabled={
+                                      clearingSlotId === slot.id || isSubmitting || isStepSyncing
+                                    }
+                                    onClick={() => void handleClearSlotPhoto(slot.id)}
+                                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 hover:underline disabled:opacity-50"
                                   >
-                                    <Trash2 className="w-3 h-3" />
-                                    <span>Hapus Foto</span>
+                                    {clearingSlotId === slot.id ? (
+                                      <>
+                                        <Loader2 className="w-3 h-3 animate-spin" />
+                                        <span>Menghapus...</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Trash2 className="w-3 h-3" />
+                                        <span>Hapus Foto</span>
+                                      </>
+                                    )}
                                   </button>
                                 </div>
                               </div>
@@ -4315,11 +4733,23 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                                   <div>
                                     <button
                                       type="button"
-                                      onClick={() => handleClearSlotPhoto(slot.id)}
-                                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 hover:underline"
+                                      disabled={
+                                        clearingSlotId === slot.id || isSubmitting || isStepSyncing
+                                      }
+                                      onClick={() => void handleClearSlotPhoto(slot.id)}
+                                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 hover:underline disabled:opacity-50"
                                     >
-                                      <Trash2 className="w-3 h-3" />
-                                      <span>Hapus Tautan</span>
+                                      {clearingSlotId === slot.id ? (
+                                        <>
+                                          <Loader2 className="w-3 h-3 animate-spin" />
+                                          <span>Menghapus...</span>
+                                        </>
+                                      ) : (
+                                        <>
+                                          <Trash2 className="w-3 h-3" />
+                                          <span>Hapus Tautan</span>
+                                        </>
+                                      )}
                                     </button>
                                   </div>
                                 </div>

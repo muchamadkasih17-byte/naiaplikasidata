@@ -28,7 +28,9 @@ import {
   UsersRound,
 } from 'lucide-react';
 import {
+  checkDriveFoldersAccess,
   DEFAULT_GAS_API_URL,
+  DriveFolderDiagnosticItem,
   getGasApiUrl,
   setGasApiUrl,
   STAFF_PROFILE_DRIVE_FOLDER_URL,
@@ -178,7 +180,7 @@ interface StaffSettingsViewProps {
   onUpdateBrandLogo?: (nextLogo: string | null) => Promise<void> | void;
   staffAvatars?: Record<string, string>;
   onUpdateStaffAvatar?: (staffId: string, nextAvatar: string | null) => Promise<void> | void;
-  onSaveStaff: (next: StaffMember[]) => void;
+  onSaveStaff: (next: StaffMember[]) => Promise<void> | void;
   onSyncStaffNow?: () => void;
   onLogoutApp?: () => void;
   onNotify: (message: string) => void;
@@ -207,6 +209,10 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
   const [avatarError, setAvatarError] = useState<string | null>(null);
   const [showCodeGs, setShowCodeGs] = useState(false);
   const [copiedCodeGs, setCopiedCodeGs] = useState(false);
+  const [isCheckingDrive, setIsCheckingDrive] = useState(false);
+  const [driveDiagAccount, setDriveDiagAccount] = useState<string>('');
+  const [driveDiagFolders, setDriveDiagFolders] = useState<DriveFolderDiagnosticItem[] | null>(null);
+  const [driveDiagError, setDriveDiagError] = useState<string | null>(null);
 
   // Sesi Verifikasi Karyawan & Master Admin (tersinkron dengan akun login aplikasi)
   const [activeStaffId, setActiveStaffId] = useState<string>(() => loggedInStaff?.id || '');
@@ -343,6 +349,29 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
     onRefreshClients?.();
   };
 
+  const handleCheckDriveAccess = async () => {
+    setIsCheckingDrive(true);
+    setDriveDiagError(null);
+    try {
+      const res = await checkDriveFoldersAccess();
+      if (!res.supported) {
+        setDriveDiagFolders(null);
+        setDriveDiagError(
+          'Code.gs yang aktif di Google Apps Script belum mendukung diagnostik folder Drive. Salin Code.gs terbaru di bawah, jalankan Deploy -> Manage deployments -> Edit -> New version.'
+        );
+      } else {
+        setDriveDiagAccount(res.accountEmail);
+        setDriveDiagFolders(res.folders);
+      }
+    } catch (err) {
+      setDriveDiagError(
+        err instanceof Error ? err.message : 'Gagal memeriksa koneksi 6 folder Google Drive.'
+      );
+    } finally {
+      setIsCheckingDrive(false);
+    }
+  };
+
   const resetForm = () => {
     setEditId('');
     setName('');
@@ -356,7 +385,7 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
     setFormError(null);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
 
@@ -410,7 +439,7 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
             }
           : s
       );
-      onSaveStaff(next);
+      await onSaveStaff(next);
       onNotify(`Data & password karyawan "${trimmed}" berhasil diperbarui.`);
     } else {
       const duplicate = staffMembers.some(
@@ -437,7 +466,7 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
           },
         },
       ];
-      onSaveStaff(next);
+      await onSaveStaff(next);
       if (pendingAvatar) {
         void onUpdateStaffAvatar?.(newStaffId, pendingAvatar);
       }
@@ -1673,8 +1702,73 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
                 <RotateCcw className="w-3.5 h-3.5" />
                 <span>Default</span>
               </button>
+              <button
+                type="button"
+                disabled={isCheckingDrive}
+                onClick={() => void handleCheckDriveAccess()}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-xl transition disabled:opacity-60"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isCheckingDrive ? 'animate-spin' : ''}`} />
+                <span>{isCheckingDrive ? 'Mengecek...' : 'Cek 6 Folder Drive'}</span>
+              </button>
             </div>
           </form>
+
+          {driveDiagError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900"
+            >
+              <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <span>{driveDiagError}</span>
+            </div>
+          )}
+
+          {driveDiagFolders && driveDiagFolders.length > 0 && (
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-900">
+                  Hasil Pengecekan 6 Folder Google Drive
+                </span>
+                {driveDiagAccount && (
+                  <span className="text-[11px] font-mono text-slate-600">
+                    Akun Apps Script: <strong>{driveDiagAccount}</strong>
+                  </span>
+                )}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                {driveDiagFolders.map((item) => {
+                  const ok = item.accessible && item.canEdit;
+                  return (
+                    <div
+                      key={item.key}
+                      className={`rounded-lg border px-3 py-2 text-[11px] ${
+                        ok
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                          : 'bg-rose-50 border-rose-200 text-rose-900'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 font-bold">
+                        <span>{item.label}</span>
+                        <span className="font-mono text-[10px]">
+                          {ok ? item.permission : item.accessible ? item.permission : 'NO ACCESS'}
+                        </span>
+                      </div>
+                      <p className="font-mono text-[10px] opacity-80 truncate mt-0.5">
+                        {item.folderName || item.folderId}
+                      </p>
+                      {!ok && (
+                        <p className="text-[10px] mt-1 font-medium">
+                          {item.error ||
+                            'Hanya bisa lihat (Viewer). Bagikan folder ini sebagai Editor ke akun Apps Script.'}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       )}
 

@@ -1695,18 +1695,98 @@ function parseBoolCell(val) {
   return s === 'TRUE' || s === 'YA' || s === 'YES' || s === '1' || s === 'V';
 }
 
+function getDriveAccountEmailSafe() {
+  try {
+    return String(Session.getEffectiveUser().getEmail() || '').trim();
+  } catch (e) {
+    return '';
+  }
+}
+
 function saveBase64ToDrive(folderId, fileName, mimeType, base64Data) {
-  var folder = DriveApp.getFolderById(folderId);
+  var targetId = String(folderId || '').trim();
+  if (!targetId) {
+    throw new Error('ID Folder Google Drive tujuan kosong.');
+  }
+  var folder;
+  try {
+    folder = DriveApp.getFolderById(targetId);
+  } catch (errGet) {
+    var emailHint = getDriveAccountEmailSafe();
+    throw new Error(
+      'Folder Drive (' + targetId + ') tidak dapat dibuka' +
+      (emailHint ? ' oleh akun ' + emailHint : '') +
+      '. Pastikan folder dibagikan sebagai Editor ke akun pemilik Apps Script. Detail: ' +
+      (errGet && errGet.message ? errGet.message : String(errGet))
+    );
+  }
   var cleanBase64 = String(base64Data || '').replace(/^data:[^;]+;base64,/, '');
+  if (!cleanBase64) {
+    throw new Error('Data gambar Base64 kosong atau tidak valid.');
+  }
   var bytes = Utilities.base64Decode(cleanBase64);
   var blob = Utilities.newBlob(bytes, mimeType || 'image/jpeg', fileName || ('foto_' + Date.now() + '.jpg'));
-  var file = folder.createFile(blob);
+  var file;
+  try {
+    file = folder.createFile(blob);
+  } catch (errCreate) {
+    var emailCreateHint = getDriveAccountEmailSafe();
+    throw new Error(
+      'Gagal menyimpan file ke Folder Drive "' + folder.getName() + '" (' + targetId + ')' +
+      (emailCreateHint ? ' dengan akun ' + emailCreateHint : '') +
+      '. Pastikan akses folder adalah Editor (bukan hanya Viewer). Detail: ' +
+      (errCreate && errCreate.message ? errCreate.message : String(errCreate))
+    );
+  }
   try {
     file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
   } catch (e) {
     // Abaikan jika domain Workspace membatasi sharing publik
   }
   return 'https://drive.google.com/file/d/' + file.getId() + '/view';
+}
+
+function extractDriveFileIdsFromText(text) {
+  var str = String(text || '');
+  var ids = [];
+  var seen = {};
+  var re = /(?:\/d\/|id=)([a-zA-Z0-9_-]{15,})/g;
+  var m;
+  while ((m = re.exec(str)) !== null) {
+    if (m[1] && !seen[m[1]]) {
+      seen[m[1]] = true;
+      ids.push(m[1]);
+    }
+  }
+  return ids;
+}
+
+function trashDriveFilesFromUrls(urlsList) {
+  var trashedCount = 0;
+  var errors = [];
+  var seenIds = {};
+  var list = Array.isArray(urlsList) ? urlsList : [];
+  for (var i = 0; i < list.length; i++) {
+    var ids = extractDriveFileIdsFromText(list[i]);
+    for (var j = 0; j < ids.length; j++) {
+      var fid = ids[j];
+      if (seenIds[fid]) continue;
+      seenIds[fid] = true;
+      try {
+        var f = DriveApp.getFileById(fid);
+        if (f && !f.isTrashed()) {
+          f.setTrashed(true);
+          trashedCount++;
+        }
+      } catch (errTrash) {
+        errors.push(fid + ': ' + (errTrash && errTrash.message ? errTrash.message : String(errTrash)));
+      }
+    }
+  }
+  return {
+    trashedCount: trashedCount,
+    errors: errors,
+  };
 }
 
 function formatDateYmd(val) {
@@ -1754,6 +1834,65 @@ function doGet(e) {
     });
   }
 
+  if (action === 'checkDriveAccess') {
+    var accountEmail = getDriveAccountEmailSafe();
+    var allFolders = [
+      { key: 'datang', label: 'Foto Kedatangan', folderId: DRIVE_FOLDERS.datang },
+      { key: 'konseling', label: 'Foto Konseling', folderId: DRIVE_FOLDERS.konseling },
+      { key: 'pulang', label: 'Foto Kepulangan', folderId: DRIVE_FOLDERS.pulang },
+      { key: 'ktp', label: 'Foto KTP / SIM / Paspor', folderId: DRIVE_FOLDERS.ktp },
+      { key: 'kk', label: 'Foto KK', folderId: DRIVE_FOLDERS.kk },
+      { key: 'staffProfile', label: 'Logo Yayasan & Foto Karyawan', folderId: DRIVE_FOLDERS.staffProfile },
+    ];
+    var results = [];
+    for (var fi = 0; fi < allFolders.length; fi++) {
+      var item = allFolders[fi];
+      var entry = {
+        key: item.key,
+        label: item.label,
+        folderId: item.folderId,
+        accessible: false,
+        canEdit: false,
+        permission: 'UNKNOWN',
+        folderName: '',
+        error: '',
+      };
+      try {
+        var fdr = DriveApp.getFolderById(item.folderId);
+        entry.accessible = true;
+        entry.folderName = fdr.getName();
+        if (accountEmail) {
+          try {
+            var perm = fdr.getAccess(accountEmail);
+            var permStr = String(perm || '').toUpperCase();
+            entry.permission = permStr || 'UNKNOWN';
+            entry.canEdit =
+              perm === DriveApp.Permission.OWNER ||
+              perm === DriveApp.Permission.EDIT ||
+              perm === DriveApp.Permission.ORGANIZER ||
+              perm === DriveApp.Permission.FILE_ORGANIZER;
+          } catch (errPerm) {
+            entry.permission = 'ACCESSIBLE';
+            entry.canEdit = true;
+          }
+        } else {
+          entry.permission = 'ACCESSIBLE';
+          entry.canEdit = true;
+        }
+      } catch (errFolder) {
+        entry.error = errFolder && errFolder.message ? errFolder.message : String(errFolder);
+        entry.permission = 'NONE';
+      }
+      results.push(entry);
+    }
+    return jsonOut({
+      status: 'success',
+      driveAccessSupported: true,
+      accountEmail: accountEmail,
+      folders: results,
+    });
+  }
+
   if (action === 'listDrivePhotos') {
     var categories = [
       { category: 'datang', columnKey: 'FOTO KEDATANGAN', folderId: DRIVE_FOLDERS.datang },
@@ -1763,6 +1902,7 @@ function doGet(e) {
       { category: 'kk', columnKey: 'FOTO KK', folderId: DRIVE_FOLDERS.kk },
     ];
     var photos = [];
+    var folderErrors = [];
     for (var c = 0; c < categories.length; c++) {
       var cat = categories[c];
       try {
@@ -1770,6 +1910,7 @@ function doGet(e) {
         var files = folder.getFiles();
         while (files.hasNext()) {
           var f = files.next();
+          if (f.isTrashed()) continue;
           photos.push({
             id: f.getId(),
             name: f.getName(),
@@ -1780,13 +1921,14 @@ function doGet(e) {
           });
         }
       } catch (err) {
-        // Lewati folder jika tidak dapat diakses
+        folderErrors.push(cat.columnKey + ' (' + cat.folderId + '): ' + (err && err.message ? err.message : String(err)));
       }
     }
     return jsonOut({
       status: 'success',
       driveSupported: true,
       photos: photos,
+      folderErrors: folderErrors,
     });
   }
 
@@ -2038,7 +2180,7 @@ function resequenceClientSheetAndPhotos() {
     if (map['NO REKAM MEDIS'] !== undefined) r[map['NO REKAM MEDIS']] = autoRm;
 
     var clientName = String(r[map['NAMA LENGKAP']] || r[map['NAMA SEMENTARA']] || 'Klien').trim();
-    var photoCols = ['FOTO KEDATANGAN', 'FOTO KONSELING', 'FOTO KEPULANGAN'];
+    var photoCols = ['FOTO KEDATANGAN', 'FOTO KONSELING', 'FOTO KEPULANGAN', 'FOTO KTP / SIM / PASPOR', 'FOTO KK'];
     for (var p = 0; p < photoCols.length; p++) {
       var colName = photoCols[p];
       if (map[colName] === undefined) continue;
@@ -2190,9 +2332,26 @@ function doPost(e) {
     var action = String(payload.action || 'create').trim();
 
     if (action === 'saveStaff') {
-      writeAllStaff(Array.isArray(payload.staff) ? payload.staff : []);
+      var incomingStaff = Array.isArray(payload.staff) ? payload.staff : [];
+      var prevStaffForTrash = readAllStaff();
+      var nextAvatarSet = {};
+      for (var ns = 0; ns < incomingStaff.length; ns++) {
+        var nUrl = String((incomingStaff[ns] && incomingStaff[ns].fotoProfil) || '').trim();
+        if (nUrl) nextAvatarSet[nUrl] = true;
+      }
+      var obsoleteStaffUrls = [];
+      for (var ps = 0; ps < prevStaffForTrash.length; ps++) {
+        var oldAvatar = String(prevStaffForTrash[ps].fotoProfil || '').trim();
+        if (oldAvatar && !nextAvatarSet[oldAvatar] && oldAvatar.indexOf('http') === 0) {
+          obsoleteStaffUrls.push(oldAvatar);
+        }
+      }
+      writeAllStaff(incomingStaff);
+      var staffTrash = trashDriveFilesFromUrls(obsoleteStaffUrls);
       return jsonOut({
         status: 'success',
+        trashSupported: true,
+        deletedDriveCount: staffTrash.trashedCount,
         message: 'Data karyawan & password berhasil disinkronkan ke tab Data Karyawan.',
       });
     }
@@ -2201,6 +2360,15 @@ function doPost(e) {
       var staffList = readAllStaff();
       var targetStaffId = String(payload.staffId || '').trim();
       var targetStaffNameLower = String(payload.staffName || '').trim().toLowerCase();
+      var oldAvatarUrls = [];
+      for (var sa = 0; sa < staffList.length; sa++) {
+        var stf = staffList[sa];
+        if (stf.id === targetStaffId || (targetStaffNameLower && stf.name.toLowerCase() === targetStaffNameLower)) {
+          if (stf.fotoProfil && String(stf.fotoProfil).trim().indexOf('http') === 0) {
+            oldAvatarUrls.push(String(stf.fotoProfil).trim());
+          }
+        }
+      }
       if (payload.remove) {
         var clearedStaff = staffList.map(function (s) {
           if (s.id === targetStaffId || (targetStaffNameLower && s.name.toLowerCase() === targetStaffNameLower)) {
@@ -2209,12 +2377,17 @@ function doPost(e) {
           return s;
         });
         writeAllStaff(clearedStaff);
+        var removedAvatarRes = trashDriveFilesFromUrls(oldAvatarUrls);
         return jsonOut({
           status: 'success',
           action: 'staffAvatarRemoved',
           avatarSupported: true,
+          trashSupported: true,
+          deletedDriveCount: removedAvatarRes.trashedCount,
           fotoUrl: '',
-          message: 'Foto profil berhasil dihapus dari Spreadsheet.',
+          message: removedAvatarRes.trashedCount > 0
+            ? 'Foto profil berhasil dihapus dari Spreadsheet & Google Drive.'
+            : 'Foto profil berhasil dihapus dari Spreadsheet.',
         });
       }
       var avatarUrl = saveBase64ToDrive(
@@ -2230,6 +2403,7 @@ function doPost(e) {
         return s;
       });
       writeAllStaff(updatedStaff);
+      trashDriveFilesFromUrls(oldAvatarUrls);
       return jsonOut({
         status: 'success',
         action: 'staffAvatarUploaded',
@@ -2241,14 +2415,20 @@ function doPost(e) {
 
     if (action === 'uploadBrandLogo') {
       var props = PropertiesService.getScriptProperties();
+      var oldBrandLogoUrl = props.getProperty(BRAND_LOGO_PROP_KEY) || '';
       if (payload.remove) {
         props.deleteProperty(BRAND_LOGO_PROP_KEY);
+        var logoTrashRes = trashDriveFilesFromUrls(oldBrandLogoUrl ? [oldBrandLogoUrl] : []);
         return jsonOut({
           status: 'success',
           action: 'brandLogoRemoved',
           logoSupported: true,
+          trashSupported: true,
+          deletedDriveCount: logoTrashRes.trashedCount,
           logoUrl: '',
-          message: 'Logo yayasan dikembalikan ke ikon bawaan aplikasi.',
+          message: logoTrashRes.trashedCount > 0
+            ? 'Logo yayasan dihapus dari Google Drive & dikembalikan ke ikon bawaan aplikasi.'
+            : 'Logo yayasan dikembalikan ke ikon bawaan aplikasi.',
         });
       }
       var logoUrl = saveBase64ToDrive(
@@ -2258,6 +2438,9 @@ function doPost(e) {
         payload.fotoBase64
       );
       props.setProperty(BRAND_LOGO_PROP_KEY, logoUrl);
+      if (oldBrandLogoUrl && oldBrandLogoUrl !== logoUrl) {
+        trashDriveFilesFromUrls([oldBrandLogoUrl]);
+      }
       return jsonOut({
         status: 'success',
         action: 'brandLogoUploaded',
@@ -2307,6 +2490,7 @@ function doPost(e) {
             var it = DriveApp.getFolderById(syncCats[sc].folderId).getFiles();
             while (it.hasNext()) {
               var fObj = it.next();
+              if (fObj.isTrashed()) continue;
               folderFiles[syncCats[sc].col].push({
                 nameLower: fObj.getName().toLowerCase(),
                 url: 'https://drive.google.com/file/d/' + fObj.getId() + '/view',
@@ -2354,13 +2538,29 @@ function doPost(e) {
       if (delRow < dataStartRow) {
         return jsonOut({ status: 'error', message: 'Baris data klien yang akan dihapus tidak ditemukan.' });
       }
+      var delRowVals = sheet.getRange(delRow, 1, 1, headers.length).getValues()[0];
+      var delPhotoCols = ['FOTO KEDATANGAN', 'FOTO KONSELING', 'FOTO KEPULANGAN', 'FOTO KTP / SIM / PASPOR', 'FOTO KK', 'FOTO'];
+      var delPhotoUrls = [];
+      for (var dpc = 0; dpc < delPhotoCols.length; dpc++) {
+        var dpKey = delPhotoCols[dpc];
+        if (map[dpKey] !== undefined) {
+          var dpVal = String(delRowVals[map[dpKey]] || '').trim();
+          if (dpVal) delPhotoUrls.push(dpVal);
+        }
+      }
+      var delTrashRes = trashDriveFilesFromUrls(delPhotoUrls);
       sheet.deleteRow(delRow);
       formatClientSheetAppearance(sheet, headers, headerRow);
       refreshDurationSummarySheet();
       return jsonOut({
         status: 'success',
         action: 'deleted',
-        message: 'Data klien pada baris ' + delRow + ' berhasil dihapus.',
+        trashSupported: true,
+        deletedDriveCount: delTrashRes.trashedCount,
+        driveTrashErrors: delTrashRes.errors,
+        message: delTrashRes.trashedCount > 0
+          ? 'Data klien pada baris ' + delRow + ' & ' + delTrashRes.trashedCount + ' foto Drive terkait berhasil dihapus.'
+          : 'Data klien pada baris ' + delRow + ' berhasil dihapus.',
       });
     }
 
@@ -2435,13 +2635,56 @@ function doPost(e) {
     if (map['FOTO KTP / SIM / PASPOR'] !== undefined && urls.ktp) rowOut[map['FOTO KTP / SIM / PASPOR']] = urls.ktp;
     if (map['FOTO KK'] !== undefined && urls.kk) rowOut[map['FOTO KK']] = urls.kk;
 
+    var finalDatangUrl = map['FOTO KEDATANGAN'] !== undefined ? String(rowOut[map['FOTO KEDATANGAN']] || '').trim() : '';
+    var finalKonselingUrl = map['FOTO KONSELING'] !== undefined ? String(rowOut[map['FOTO KONSELING']] || '').trim() : '';
+    var finalPulangUrl = map['FOTO KEPULANGAN'] !== undefined ? String(rowOut[map['FOTO KEPULANGAN']] || '').trim() : '';
     var legacyFotos = [];
-    if (urls.datang) legacyFotos.push('Foto Kedatangan: ' + urls.datang);
-    if (urls.konseling) legacyFotos.push('Foto Konseling: ' + urls.konseling);
-    if (urls.pulang) legacyFotos.push('Foto Kepulangan: ' + urls.pulang);
-    if (map['FOTO'] !== undefined && legacyFotos.length > 0) {
+    if (finalDatangUrl) legacyFotos.push('Foto Kedatangan: ' + finalDatangUrl);
+    if (finalKonselingUrl) legacyFotos.push('Foto Konseling: ' + finalKonselingUrl);
+    if (finalPulangUrl) legacyFotos.push('Foto Kepulangan: ' + finalPulangUrl);
+    if (map['FOTO'] !== undefined) {
       rowOut[map['FOTO']] = legacyFotos.join(' | ');
     }
+
+    // Hapus file Google Drive yang tautannya dikosongkan / diganti pada update ini
+    var photoCheckCols = ['FOTO KEDATANGAN', 'FOTO KONSELING', 'FOTO KEPULANGAN', 'FOTO KTP / SIM / PASPOR', 'FOTO KK'];
+    var remainingDriveIds = {};
+    for (var rc = 0; rc < photoCheckCols.length; rc++) {
+      var rcKey = photoCheckCols[rc];
+      if (map[rcKey] === undefined) continue;
+      var remIds = extractDriveFileIdsFromText(rowOut[map[rcKey]]);
+      for (var ri = 0; ri < remIds.length; ri++) {
+        remainingDriveIds[remIds[ri]] = true;
+      }
+    }
+    var urlsToTrash = [];
+    if (targetRow >= dataStartRow) {
+      for (var oc = 0; oc < photoCheckCols.length; oc++) {
+        var ocKey = photoCheckCols[oc];
+        if (map[ocKey] === undefined) continue;
+        var prevVal = String(existingRowArr[map[ocKey]] || '').trim();
+        if (!prevVal) continue;
+        var prevIds = extractDriveFileIdsFromText(prevVal);
+        for (var pi = 0; pi < prevIds.length; pi++) {
+          if (!remainingDriveIds[prevIds[pi]]) {
+            urlsToTrash.push('https://drive.google.com/file/d/' + prevIds[pi] + '/view');
+          }
+        }
+      }
+    }
+    if (Array.isArray(payload.deletedPhotoUrls)) {
+      for (var du = 0; du < payload.deletedPhotoUrls.length; du++) {
+        var delUrlStr = String(payload.deletedPhotoUrls[du] || '').trim();
+        if (!delUrlStr) continue;
+        var delIds = extractDriveFileIdsFromText(delUrlStr);
+        for (var di = 0; di < delIds.length; di++) {
+          if (!remainingDriveIds[delIds[di]]) {
+            urlsToTrash.push('https://drive.google.com/file/d/' + delIds[di] + '/view');
+          }
+        }
+      }
+    }
+    var clientTrashRes = trashDriveFilesFromUrls(urlsToTrash);
 
     // Hitung otomatis JUMLAH HARI SEHARUSNYA (Jumlah Hari Rekomendasi) bila Tgl Rekomendasi Pulang diisi
     var arrivalYmd = formatDateYmd(rowOut[map['TANGGAL KEDATANGAN']] || rowOut[map['TANGGAL']]);
@@ -2537,6 +2780,18 @@ function doPost(e) {
       refreshDurationSummarySheet();
     }
 
+    var photoErrorList = uploadResult.photoErrors || [];
+    var trashErrorsList = (typeof clientTrashRes !== 'undefined' && clientTrashRes.errors) ? clientTrashRes.errors : [];
+    var deletedDriveCount = (typeof clientTrashRes !== 'undefined' && clientTrashRes.trashedCount) ? clientTrashRes.trashedCount : 0;
+    var warningParts = [];
+    if (photoErrorList.length > 0) {
+      warningParts.push('Sebagian foto gagal masuk ke Google Drive: ' + photoErrorList.join('; '));
+    }
+    if (trashErrorsList.length > 0) {
+      warningParts.push('Sebagian file Drive lama gagal dihapus: ' + trashErrorsList.join('; '));
+    }
+    var warningMsg = warningParts.join(' | ');
+
     return jsonOut({
       status: 'success',
       action: targetRow >= dataStartRow && action === 'update' ? 'updated' : 'created',
@@ -2546,7 +2801,11 @@ function doPost(e) {
       fotoKepulanganUrl: urls.pulang || '',
       fotoKtpUrl: urls.ktp || '',
       fotoKkUrl: urls.kk || '',
-      photoErrors: uploadResult.photoErrors,
+      photoErrors: photoErrorList,
+      trashSupported: true,
+      deletedDriveCount: deletedDriveCount,
+      driveTrashErrors: trashErrorsList,
+      warning: warningMsg || undefined,
       resequencedCount: seqSummary.updatedRows,
       renamedPhotosCount: seqSummary.renamedPhotos,
       message: 'Data klien berhasil disimpan ke Google Spreadsheet.',
