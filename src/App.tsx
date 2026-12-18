@@ -58,6 +58,7 @@ import {
   saveStoredBrandLogo,
   saveStoredStaffAvatar,
   syncDischargeSnapshotAndDetectNew,
+  syncServerAdminUploadedClients,
 } from './utils/helpers';
 import { AppLoginScreen } from './components/AppLoginScreen';
 import { BrandLogoImage } from './components/BrandLogoImage';
@@ -174,6 +175,9 @@ function writeCachedProblemReports(reports: ProblemReportRecord[]): void {
 export default function App() {
   const [activeView, setActiveView] = useState<MainView>('dashboard');
   const [klienSubView, setKlienSubView] = useState<KlienSubView>('daftar');
+  const [initialClientCardFilter, setInitialClientCardFilter] = useState<
+    'ALL' | 'AKTIF' | 'PULANG_CEPAT' | 'KLIEN_BARU'
+  >('ALL');
   const [laporanSubView, setLaporanSubView] = useState<LaporanSubView>('diagram');
   const [loginPopupMode, setLoginPopupMode] = useState<'purple' | 'red' | 'admin_report' | null>(null);
   const [clients, setClients] = useState<ClientRecord[]>([]);
@@ -383,10 +387,11 @@ export default function App() {
       setError(null);
     }
     try {
-      const { clients: data, dischargeNotifications } =
+      const { clients: data, dischargeNotifications, adminUploadedClients } =
         await fetchClientsWithNotifications();
       lastClientFetchAtRef.current = Date.now();
       syncDischargeSnapshotAndDetectNew(data, dischargeNotifications);
+      syncServerAdminUploadedClients(adminUploadedClients);
       setClients(data);
       setNotifTick((v) => v + 1);
       if (activeStaffAtStart) {
@@ -1473,7 +1478,11 @@ export default function App() {
               onRetry={() => void loadClients()}
               onOpenForm={handleOpenCreateForm}
               onOpenUpload={isSuperAdmin ? () => handleSelectView('impor') : undefined}
-              onOpenKlien={() => handleSelectView('klien')}
+              onOpenKlien={(filter) => {
+                setInitialClientCardFilter(filter || 'ALL');
+                setKlienSubView('daftar');
+                handleSelectView('klien');
+              }}
               onNotify={(msg) => setToastMessage(msg)}
             />
           )}
@@ -1517,6 +1526,7 @@ export default function App() {
                   error={error}
                   isSuperAdmin={isSuperAdmin}
                   loggedInStaffName={loggedInStaff.name}
+                  initialCardFilter={initialClientCardFilter}
                   canEditClient={canEditClient}
                   canViewDetailClient={(client) =>
                     isSuperAdmin ||

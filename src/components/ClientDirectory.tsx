@@ -25,9 +25,9 @@ import {
   getClient23HariDisplay,
   getClientDisplayName,
   getTanggalKedatanganRaw,
-  isAffirmative,
   isClientDischarged,
   isClientPendingStaffCompletion,
+  isNewClient,
   toDateInputValue,
 } from '../utils/helpers';
 
@@ -40,6 +40,7 @@ interface ClientDirectoryProps {
   error: string | null;
   isSuperAdmin: boolean;
   loggedInStaffName?: string;
+  initialCardFilter?: CardFilter;
   canEditClient: (client: ClientRecord) => boolean;
   canViewDetailClient?: (client: ClientRecord) => boolean;
   isClientInCardsView?: (client: ClientRecord) => boolean;
@@ -110,22 +111,13 @@ function getClientStatusInfo(
   };
 }
 
-function isNewClient(client: ClientRecord, todayIso: string): boolean {
-  const hasPulang =
-    Boolean(toDateInputValue(client['TANGGAL KEPULANGAN'])) || isClientDischarged(client);
-  if (hasPulang) return false;
-  if (isAffirmative(client['BARU']) || isClientPendingStaffCompletion(client)) return true;
-  const arrivalIso = toDateInputValue(getTanggalKedatanganRaw(client));
-  const daysActive = arrivalIso ? calculateDaysBetween(arrivalIso, todayIso) : null;
-  return daysActive !== null && daysActive <= 7;
-}
-
 export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
   clients,
   isLoading,
   error,
   isSuperAdmin,
   loggedInStaffName,
+  initialCardFilter,
   canEditClient,
   canViewDetailClient,
   isClientInCardsView,
@@ -140,7 +132,7 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
   onOpenUpload,
 }) => {
   const [staffScope, setStaffScope] = useState<'MINE' | 'ALL'>('MINE');
-  const [cardFilter, setCardFilter] = useState<CardFilter>('ALL');
+  const [cardFilter, setCardFilter] = useState<CardFilter>(initialCardFilter || 'ALL');
   const [filterNama, setFilterNama] = useState('');
   const [filterRm, setFilterRm] = useState('');
   const [filterKonselor, setFilterKonselor] = useState('');
@@ -149,6 +141,12 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
   const [selectedSet, setSelectedSet] = useState<Set<ClientRecord>>(() => new Set());
 
   const todayIso = useMemo(() => getTodayIso(), []);
+
+  useEffect(() => {
+    if (initialCardFilter) {
+      setCardFilter(initialCardFilter);
+    }
+  }, [initialCardFilter]);
 
   const isOwnedByStaff = useMemo(() => {
     return (client: ClientRecord): boolean => {

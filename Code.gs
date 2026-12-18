@@ -60,6 +60,7 @@ var DRIVE_FOLDERS = {
 
 var BRAND_LOGO_PROP_KEY = 'NAWASENA_BRAND_LOGO_URL';
 var DISCHARGE_NOTIFS_PROP_KEY = 'NAWASENA_DISCHARGE_NOTIFS_V1';
+var ADMIN_CLIENTS_PROP_KEY = 'NAWASENA_ADMIN_UPLOADED_CLIENTS_V1';
 
 var STAFF_HEADERS = [
   'ID', 'NAMA', 'PASSWORD', 'KONSELOR', 'PJ', 'ASST', 'MASTER_ADMIN', 'FOTO_PROFIL'
@@ -2056,6 +2057,7 @@ function doGet(e) {
       status: 'success',
       data: [],
       dischargeNotifications: readDischargeNotifications(),
+      adminUploadedClients: readServerAdminUploadedClients(),
     });
   }
   var lastCol = sheet.getLastColumn();
@@ -2088,6 +2090,7 @@ function doGet(e) {
     status: 'success',
     data: rows,
     dischargeNotifications: readDischargeNotifications(),
+    adminUploadedClients: readServerAdminUploadedClients(),
   });
 }
 
@@ -2138,6 +2141,62 @@ function removeDischargeNotification(noRm, clientName, rowNumber) {
     });
     PropertiesService.getScriptProperties().setProperty(
       DISCHARGE_NOTIFS_PROP_KEY,
+      JSON.stringify(filtered)
+    );
+  } catch (err) {
+    // Abaikan
+  }
+}
+
+function readServerAdminUploadedClients() {
+  try {
+    var raw = PropertiesService.getScriptProperties().getProperty(ADMIN_CLIENTS_PROP_KEY);
+    if (!raw) return [];
+    var parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (err) {
+    return [];
+  }
+}
+
+function recordServerAdminUploadedClient(entry) {
+  try {
+    var list = readServerAdminUploadedClients();
+    var targetRm = String(entry.noRekamMedis || '').trim().toLowerCase();
+    var targetRow = Number(entry.rowNumber || 0);
+    var filtered = list.filter(function (item) {
+      var itemRm = String(item.noRekamMedis || '').trim().toLowerCase();
+      if (targetRm && itemRm && itemRm === targetRm) return false;
+      if (targetRow >= 2 && Number(item.rowNumber || 0) === targetRow) return false;
+      return true;
+    });
+    filtered.push(entry);
+    PropertiesService.getScriptProperties().setProperty(
+      ADMIN_CLIENTS_PROP_KEY,
+      JSON.stringify(filtered.slice(-250))
+    );
+  } catch (err) {
+    // Abaikan
+  }
+}
+
+function removeServerAdminUploadedClient(noRm, clientName, rowNumber) {
+  try {
+    var list = readServerAdminUploadedClients();
+    if (!list.length) return;
+    var targetRm = String(noRm || '').trim().toLowerCase();
+    var targetName = String(clientName || '').trim().toLowerCase();
+    var targetRow = Number(rowNumber || 0);
+    var filtered = list.filter(function (item) {
+      var itemRm = String(item.noRekamMedis || '').trim().toLowerCase();
+      if (targetRm && itemRm && itemRm === targetRm) return false;
+      if (targetRow >= 2 && Number(item.rowNumber || 0) === targetRow) return false;
+      var itemName = String(item.namaLengkap || item.namaSementara || '').trim().toLowerCase();
+      if (!targetRm && targetName && itemName && itemName === targetName) return false;
+      return true;
+    });
+    PropertiesService.getScriptProperties().setProperty(
+      ADMIN_CLIENTS_PROP_KEY,
       JSON.stringify(filtered)
     );
   } catch (err) {
@@ -3051,6 +3110,13 @@ function doPost(e) {
         }
       }
       var delTrashRes = trashDriveFilesFromUrls(delPhotoUrls);
+      var delRmVal = map['NO REKAM MEDIS'] !== undefined ? String(delRowVals[map['NO REKAM MEDIS']] || '').trim() : '';
+      var delNameVal = String(
+        (map['NAMA LENGKAP'] !== undefined ? delRowVals[map['NAMA LENGKAP']] : '') ||
+        (map['NAMA SEMENTARA'] !== undefined ? delRowVals[map['NAMA SEMENTARA']] : '') ||
+        ''
+      ).trim();
+      removeServerAdminUploadedClient(delRmVal, delNameVal, delRow);
       sheet.deleteRow(delRow);
       formatClientSheetAppearance(sheet, headers, headerRow);
       refreshDurationSummarySheet();
@@ -3233,6 +3299,7 @@ function doPost(e) {
       }
     }
 
+    var wasCreatedRow = targetRow < dataStartRow;
     if (targetRow >= dataStartRow) {
       sheet.getRange(targetRow, 1, 1, headers.length).setValues([rowOut]);
     } else {
@@ -3244,6 +3311,28 @@ function doPost(e) {
     var finalStatusUpper = map['STATUS KEPULANGAN'] !== undefined
       ? String(rowOut[map['STATUS KEPULANGAN']] || '').trim().toUpperCase()
       : '';
+    var notifRmForProp = map['NO REKAM MEDIS'] !== undefined ? String(rowOut[map['NO REKAM MEDIS']] || '').trim() : '';
+    var notifNameForProp = String(
+      (map['NAMA LENGKAP'] !== undefined ? rowOut[map['NAMA LENGKAP']] : '') ||
+      (map['NAMA SEMENTARA'] !== undefined ? rowOut[map['NAMA SEMENTARA']] : '') ||
+      ''
+    ).trim();
+    var notifSementaraForProp = map['NAMA SEMENTARA'] !== undefined ? String(rowOut[map['NAMA SEMENTARA']] || '').trim() : '';
+
+    if (wasCreatedRow && Boolean(payload.createdByAdmin) && finalStatusUpper !== 'DIPULANGKAN' && !actualPulangYmd) {
+      recordServerAdminUploadedClient({
+        noRekamMedis: notifRmForProp,
+        namaLengkap: notifNameForProp,
+        namaSementara: notifSementaraForProp,
+        tanggalKedatangan: arrivalYmd,
+        rowNumber: targetRow,
+        source: String(payload.uploadSource || 'form'),
+        uploadedAt: new Date().toISOString(),
+      });
+    } else if (finalStatusUpper === 'DIPULANGKAN' || Boolean(actualPulangYmd)) {
+      removeServerAdminUploadedClient(notifRmForProp, notifNameForProp, targetRow);
+    }
+
     if (cancelDischarge) {
       removeDischargeNotification(
         map['NO REKAM MEDIS'] !== undefined ? rowOut[map['NO REKAM MEDIS']] : '',

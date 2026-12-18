@@ -180,6 +180,8 @@ export interface ClientPostPayload extends ClientRecord {
   skipResequence?: boolean;
   createdById?: string;
   createdByName?: string;
+  createdByAdmin?: boolean;
+  uploadSource?: 'registrasi' | 'form' | 'import';
   dischargedById?: string;
   dischargedByName?: string;
 }

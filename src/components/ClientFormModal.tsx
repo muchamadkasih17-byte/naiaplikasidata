@@ -60,6 +60,7 @@ import {
   generateNextClientNumbers,
   generateNoRekamMedis,
   getClientNoRaw,
+  recordAdminUploadedClient,
   getClientPhotoByCategory,
   getClientPhotoRaw,
   getMonthNameFromDate,
@@ -1902,8 +1903,9 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     const combinedPj = formatPjPenjemputanPair(pj1, pj2) || String(form['PJ PENJEMPUTAN'] || '').trim();
     const resolvedAlamatRumah =
       String(form['ALAMAT RUMAH'] || '').trim() || composeAlamatRumah(form);
-    const resolvedNamaSementara =
-      String(form['NAMA SEMENTARA'] || editingClient?.['NAMA SEMENTARA'] || trimmedName).trim();
+    const resolvedNamaSementara = isEditMode
+      ? String(form['NAMA SEMENTARA'] ?? editingClient?.['NAMA SEMENTARA'] ?? '').trim()
+      : String(form['NAMA SEMENTARA'] || trimmedName).trim();
 
     const manualPulangDate = toDateInputValue(form['TANGGAL KEPULANGAN']);
     const wasDischargedBefore = isClientDischarged(editingClient);
@@ -1958,6 +1960,8 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
       lockKonselorForStaff: !isSuperAdmin,
       createdById: editingClient?._createdById || loggedInStaff?.id,
       createdByName: editingClient?._createdByName || loggedInStaff?.name,
+      createdByAdmin: isSuperAdmin && !isEditMode,
+      uploadSource: options?.onlyPhotoCategories ? undefined : 'form',
       dischargedById:
         !wasDischargedBefore && resolvedStatusKepulangan === 'DIPULANGKAN'
           ? loggedInStaff?.id
@@ -2662,7 +2666,10 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
 
     setIsSubmitting(true);
     try {
-      const payload = buildClientPayload(trimmedName, false, { skipResequence: true });
+      const payload: ClientPostPayload = {
+        ...buildClientPayload(trimmedName, false, { skipResequence: true }),
+        uploadSource: 'registrasi',
+      };
       const res = await saveClient(payload);
       let savedRow =
         typeof res.rowNumber === 'number' && res.rowNumber >= 2
@@ -2693,6 +2700,14 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
           rowNumber: savedRow,
           noRekamMedis: String(form['NO REKAM MEDIS'] || '').trim(),
           namaLengkap: trimmedName,
+        });
+        recordAdminUploadedClient({
+          noRekamMedis: String(form['NO REKAM MEDIS'] || '').trim(),
+          namaLengkap: trimmedName,
+          namaSementara: String(form['NAMA SEMENTARA'] || trimmedName).trim(),
+          tanggalKedatangan: String(form['TANGGAL KEDATANGAN'] || '').trim(),
+          rowNumber: savedRow,
+          source: 'registrasi',
         });
       }
       maybeNotifyCounselorAfterSave(trimmedName, savedRow);
@@ -2782,6 +2797,16 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
           noRekamMedis: String(form['NO REKAM MEDIS'] || '').trim(),
           namaLengkap: trimmedName,
         });
+        if (isSuperAdmin) {
+          recordAdminUploadedClient({
+            noRekamMedis: String(form['NO REKAM MEDIS'] || '').trim(),
+            namaLengkap: trimmedName,
+            namaSementara: String(form['NAMA SEMENTARA'] || trimmedName).trim(),
+            tanggalKedatangan: String(form['TANGGAL KEDATANGAN'] || '').trim(),
+            rowNumber: savedRow,
+            source: 'form',
+          });
+        }
       }
       maybeNotifyCounselorAfterSave(trimmedName, savedRow);
       clearDraftStorage();

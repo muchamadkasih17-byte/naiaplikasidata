@@ -76,10 +76,21 @@ export interface DischargeNotificationServerItem {
   createdAt?: string;
 }
 
+export interface AdminUploadedClientServerItem {
+  noRekamMedis?: string;
+  namaLengkap?: string;
+  namaSementara?: string;
+  tanggalKedatangan?: string;
+  rowNumber?: number;
+  source?: 'registrasi' | 'form' | 'import';
+  uploadedAt?: string;
+}
+
 export interface GetClientsResponse {
   status: string;
   data?: ClientRecord[];
   dischargeNotifications?: DischargeNotificationServerItem[];
+  adminUploadedClients?: AdminUploadedClientServerItem[];
   message?: string;
 }
 
@@ -157,6 +168,7 @@ function hasSubstantiveClientData(row: ClientRecord): boolean {
 export async function fetchClientsWithNotifications(): Promise<{
   clients: ClientRecord[];
   dischargeNotifications: DischargeNotificationServerItem[];
+  adminUploadedClients: AdminUploadedClientServerItem[];
 }> {
   let response: Response;
   try {
@@ -192,6 +204,7 @@ export async function fetchClientsWithNotifications(): Promise<{
 
   let rawRows: ClientRecord[] = [];
   let dischargeNotifications: DischargeNotificationServerItem[] = [];
+  let adminUploadedClients: AdminUploadedClientServerItem[] = [];
   if (Array.isArray(parsedJson)) {
     rawRows = parsedJson as ClientRecord[];
   } else if (parsedJson && typeof parsedJson === 'object') {
@@ -202,6 +215,9 @@ export async function fetchClientsWithNotifications(): Promise<{
     rawRows = Array.isArray(obj.data) ? obj.data : [];
     if (Array.isArray(obj.dischargeNotifications)) {
       dischargeNotifications = obj.dischargeNotifications;
+    }
+    if (Array.isArray(obj.adminUploadedClients)) {
+      adminUploadedClients = obj.adminUploadedClients;
     }
   } else {
     throw new Error('Format data dari server tidak dikenali.');
@@ -231,7 +247,7 @@ export async function fetchClientsWithNotifications(): Promise<{
     }
   }
 
-  return { clients, dischargeNotifications };
+  return { clients, dischargeNotifications, adminUploadedClients };
 }
 
 /**

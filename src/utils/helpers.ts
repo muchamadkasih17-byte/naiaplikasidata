@@ -1562,26 +1562,192 @@ function buildClientNotificationKey(
   return `name:${String(clientName || '').trim().toLowerCase()}`;
 }
 
+const STAFF_COMPLETION_DETAIL_KEYS: Array<keyof ClientRecord> = [
+  'NIK',
+  'NAMA IBU',
+  'NAMA AYAH',
+  'TEMPAT LAHIR',
+  'TANGGAL LAHIR',
+  'JL/DESA - RT/RW',
+  'DESA/KELURAHAN',
+  'KECAMATAN',
+  'KABUPATEN',
+  'NO TELEPON/ HP',
+  'NAMA KELUARGA (BS DIHUB)',
+];
+
+export function hasClientStaffDetailsEmpty(client: ClientRecord): boolean {
+  return STAFF_COMPLETION_DETAIL_KEYS.every((k) => String(client[k] ?? '').trim() === '');
+}
+
 export function isClientPendingStaffCompletion(client: ClientRecord): boolean {
   const nama = getClientDisplayName(client);
   const konselor = String(client['NAMA KONSELOR'] || '').trim();
   const pulang = String(client['TANGGAL KEPULANGAN'] || '').trim();
   if (!nama || !konselor || pulang) return false;
+  return hasClientStaffDetailsEmpty(client);
+}
 
-  const staffDetailKeys: Array<keyof ClientRecord> = [
-    'NIK',
-    'NAMA IBU',
-    'NAMA AYAH',
-    'TEMPAT LAHIR',
-    'TANGGAL LAHIR',
-    'JL/DESA - RT/RW',
-    'DESA/KELURAHAN',
-    'KECAMATAN',
-    'KABUPATEN',
-    'NO TELEPON/ HP',
-    'NAMA KELUARGA (BS DIHUB)',
-  ];
-  return staffDetailKeys.every((k) => String(client[k] ?? '').trim() === '');
+const ADMIN_UPLOADED_CLIENTS_KEY = 'nawasena_admin_uploaded_clients_v1';
+
+export interface AdminUploadedClientEntry {
+  noRekamMedis?: string;
+  namaLengkap?: string;
+  namaSementara?: string;
+  tanggalKedatangan?: string;
+  rowNumber?: number;
+  source: 'registrasi' | 'form' | 'import';
+  uploadedAt: string;
+}
+
+let cachedAdminUploadedClients: AdminUploadedClientEntry[] | null = null;
+
+function readAdminUploadedClients(): AdminUploadedClientEntry[] {
+  if (cachedAdminUploadedClients) return cachedAdminUploadedClients;
+  try {
+    const raw = localStorage.getItem(ADMIN_UPLOADED_CLIENTS_KEY);
+    if (!raw) {
+      cachedAdminUploadedClients = [];
+      return cachedAdminUploadedClients;
+    }
+    const parsed = JSON.parse(raw);
+    cachedAdminUploadedClients = Array.isArray(parsed)
+      ? (parsed as AdminUploadedClientEntry[])
+      : [];
+    return cachedAdminUploadedClients;
+  } catch {
+    return [];
+  }
+}
+
+export function recordAdminUploadedClient(params: {
+  noRekamMedis?: string;
+  namaLengkap?: string;
+  namaSementara?: string;
+  tanggalKedatangan?: string;
+  rowNumber?: number | null;
+  source: 'registrasi' | 'form' | 'import';
+}): void {
+  const rm = String(params.noRekamMedis || '').trim();
+  const namaLengkap = String(params.namaLengkap || '').trim();
+  const namaSementara = String(params.namaSementara || '').trim();
+  const tglDatang = toDateInputValue(params.tanggalKedatangan) || String(params.tanggalKedatangan || '').trim();
+  const rowNum =
+    typeof params.rowNumber === 'number' && params.rowNumber >= 2 ? params.rowNumber : undefined;
+  if (!rm && !namaLengkap && !namaSementara && !rowNum) return;
+
+  try {
+    const list = readAdminUploadedClients();
+    const filtered = list.filter((entry) => {
+      if (rm && entry.noRekamMedis && entry.noRekamMedis.toLowerCase() === rm.toLowerCase()) {
+        return false;
+      }
+      if (rowNum && entry.rowNumber === rowNum) return false;
+      return true;
+    });
+    filtered.push({
+      noRekamMedis: rm || undefined,
+      namaLengkap: namaLengkap || undefined,
+      namaSementara: namaSementara || undefined,
+      tanggalKedatangan: tglDatang || undefined,
+      rowNumber: rowNum,
+      source: params.source,
+      uploadedAt: new Date().toISOString(),
+    });
+    const nextList = filtered.slice(-300);
+    cachedAdminUploadedClients = nextList;
+    localStorage.setItem(ADMIN_UPLOADED_CLIENTS_KEY, JSON.stringify(nextList));
+  } catch {
+    // Abaikan jika localStorage tidak tersedia
+  }
+}
+
+export function syncServerAdminUploadedClients(
+  serverEntries: Array<{
+    noRekamMedis?: string;
+    namaLengkap?: string;
+    namaSementara?: string;
+    tanggalKedatangan?: string;
+    rowNumber?: number;
+    source?: 'registrasi' | 'form' | 'import';
+    uploadedAt?: string;
+  }> = []
+): void {
+  if (!Array.isArray(serverEntries) || serverEntries.length === 0) return;
+  try {
+    const localList = readAdminUploadedClients();
+    const merged = [...localList];
+    serverEntries.forEach((srv) => {
+      const rm = String(srv.noRekamMedis || '').trim();
+      const namaLengkap = String(srv.namaLengkap || '').trim();
+      const namaSementara = String(srv.namaSementara || '').trim();
+      const rowNum =
+        typeof srv.rowNumber === 'number' && srv.rowNumber >= 2 ? srv.rowNumber : undefined;
+      if (!rm && !namaLengkap && !namaSementara && !rowNum) return;
+
+      const exists = merged.some((loc) => {
+        if (rm && loc.noRekamMedis && loc.noRekamMedis.toLowerCase() === rm.toLowerCase()) {
+          return true;
+        }
+        if (rowNum && loc.rowNumber === rowNum) return true;
+        return false;
+      });
+      if (!exists) {
+        merged.push({
+          noRekamMedis: rm || undefined,
+          namaLengkap: namaLengkap || undefined,
+          namaSementara: namaSementara || undefined,
+          tanggalKedatangan: toDateInputValue(srv.tanggalKedatangan) || srv.tanggalKedatangan || undefined,
+          rowNumber: rowNum,
+          source: srv.source || 'form',
+          uploadedAt: srv.uploadedAt || new Date().toISOString(),
+        });
+      }
+    });
+    const nextList = merged.slice(-300);
+    cachedAdminUploadedClients = nextList;
+    localStorage.setItem(ADMIN_UPLOADED_CLIENTS_KEY, JSON.stringify(nextList));
+  } catch {
+    // Abaikan jika localStorage tidak tersedia
+  }
+}
+
+function findMatchingAdminUploadedEntry(
+  client: ClientRecord,
+  entries: AdminUploadedClientEntry[]
+): AdminUploadedClientEntry | null {
+  const rm = String(client['NO REKAM MEDIS'] || '').trim().toLowerCase();
+  const namaLengkap = String(client['NAMA LENGKAP'] || '').trim().toLowerCase();
+  const namaSementara = String(client['NAMA SEMENTARA'] || '').trim().toLowerCase();
+  const tglDatang = toDateInputValue(getTanggalKedatanganRaw(client));
+  const rowNum = typeof client._rowNumber === 'number' ? client._rowNumber : undefined;
+
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const entry = entries[i];
+    const entryRm = String(entry.noRekamMedis || '').trim().toLowerCase();
+    if (rm && entryRm && rm === entryRm) return entry;
+
+    const entryNameA = String(entry.namaLengkap || '').trim().toLowerCase();
+    const entryNameB = String(entry.namaSementara || '').trim().toLowerCase();
+    const nameMatched =
+      (namaLengkap && (namaLengkap === entryNameA || namaLengkap === entryNameB)) ||
+      (namaSementara && (namaSementara === entryNameA || namaSementara === entryNameB));
+    if (nameMatched) {
+      if (
+        !entry.rowNumber ||
+        !rowNum ||
+        entry.rowNumber === rowNum ||
+        (tglDatang && entry.tanggalKedatangan && tglDatang === entry.tanggalKedatangan)
+      ) {
+        return entry;
+      }
+    }
+  }
+  return null;
+}
+
+export function isNewClient(client: ClientRecord, _todayIso?: string): boolean {
+  return Boolean(client);
 }
 
 export function addStaffAssignmentNotification(params: {

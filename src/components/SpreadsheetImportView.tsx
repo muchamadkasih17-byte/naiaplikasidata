@@ -23,6 +23,7 @@ import {
   formatFamilyContactsNamesOnly,
   generateNextClientNumbers,
   parseFamilyContactsString,
+  recordAdminUploadedClient,
 } from '../utils/helpers';
 import {
   buildImportedClients,
@@ -370,6 +371,8 @@ export const SpreadsheetImportView: React.FC<SpreadsheetImportViewProps> = ({
         folderId: DEFAULT_DRIVE_FOLDER_ID,
         driveFolderId: DEFAULT_DRIVE_FOLDER_ID,
         skipResequence: true,
+        createdByAdmin: !useUpdate,
+        uploadSource: !useUpdate ? 'import' : undefined,
       };
 
       // Bila update dan suatu kelompok tidak dicentang, pertahankan data lama untuk kelompok tersebut
@@ -389,9 +392,17 @@ export const SpreadsheetImportView: React.FC<SpreadsheetImportViewProps> = ({
       }
 
       try {
-        await saveClient(payload);
+        const saveRes = await saveClient(payload);
         if (!useUpdate) {
           runningClients.push(payload);
+          recordAdminUploadedClient({
+            noRekamMedis: String(payload['NO REKAM MEDIS'] || '').trim(),
+            namaLengkap: String(payload['NAMA LENGKAP'] || '').trim(),
+            namaSementara: String(payload['NAMA SEMENTARA'] || '').trim(),
+            tanggalKedatangan: String(payload['TANGGAL KEDATANGAN'] || '').trim(),
+            rowNumber: typeof saveRes.rowNumber === 'number' ? saveRes.rowNumber : null,
+            source: 'import',
+          });
         }
         if (useUpdate) updated++;
         else created++;

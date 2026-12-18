@@ -13,14 +13,12 @@ import {
 } from 'lucide-react';
 import { ClientRecord, TAT_OPTIONS } from '../types/client';
 import {
-  calculateDaysBetween,
   exportClientsToCsv,
   formatCellValue,
   getClient23HariDisplay,
   getTanggalKedatanganRaw,
-  isAffirmative,
   isClientDischarged,
-  isClientPendingStaffCompletion,
+  isNewClient,
   toDateInputValue,
 } from '../utils/helpers';
 
@@ -33,7 +31,7 @@ interface DashboardViewProps {
   onRetry: () => void;
   onOpenForm: () => void;
   onOpenUpload?: () => void;
-  onOpenKlien?: () => void;
+  onOpenKlien?: (initialFilter?: 'ALL' | 'AKTIF' | 'PULANG_CEPAT' | 'KLIEN_BARU') => void;
   onNotify?: (message: string) => void;
 }
 
@@ -73,16 +71,6 @@ function getTodayIso(): string {
   const mm = String(now.getMonth() + 1).padStart(2, '0');
   const dd = String(now.getDate()).padStart(2, '0');
   return `${yyyy}-${mm}-${dd}`;
-}
-
-function isNewClient(client: ClientRecord, todayIso: string): boolean {
-  const hasPulang =
-    Boolean(toDateInputValue(client['TANGGAL KEPULANGAN'])) || isClientDischarged(client);
-  if (hasPulang) return false;
-  if (isAffirmative(client['BARU']) || isClientPendingStaffCompletion(client)) return true;
-  const arrivalIso = toDateInputValue(getTanggalKedatanganRaw(client));
-  const daysActive = arrivalIso ? calculateDaysBetween(arrivalIso, todayIso) : null;
-  return daysActive !== null && daysActive <= 7;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
@@ -341,7 +329,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <button
           type="button"
-          onClick={onOpenKlien}
+          onClick={() => onOpenKlien?.('ALL')}
           className="text-left p-4 sm:p-5 rounded-2xl bg-[#6AAE1F] text-white shadow-sm hover:opacity-95 transition flex items-center justify-between gap-3"
         >
           <div className="min-w-0">
@@ -357,7 +345,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
         <button
           type="button"
-          onClick={onOpenKlien}
+          onClick={() => onOpenKlien?.('AKTIF')}
           className="text-left p-4 sm:p-5 rounded-2xl bg-white border border-slate-200 hover:border-[#8CC63F] shadow-xs transition flex items-center justify-between gap-3"
         >
           <div className="min-w-0">
@@ -373,7 +361,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
         <button
           type="button"
-          onClick={onOpenKlien}
+          onClick={() => onOpenKlien?.('PULANG_CEPAT')}
           className="text-left p-4 sm:p-5 rounded-2xl bg-white border border-rose-200 hover:border-rose-300 shadow-xs transition flex items-center justify-between gap-3"
         >
           <div className="min-w-0">
@@ -389,7 +377,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
         <button
           type="button"
-          onClick={onOpenKlien}
+          onClick={() => onOpenKlien?.('KLIEN_BARU')}
           className="text-left p-4 sm:p-5 rounded-2xl bg-white border border-[#5E217A]/30 hover:border-[#5E217A] shadow-xs transition flex items-center justify-between gap-3"
         >
           <div className="min-w-0">
