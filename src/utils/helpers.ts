@@ -751,6 +751,7 @@ export function generateNoRekamMedis(
   const mmyyCode = `${monthTwo}${yearTwo}`;
   const filtered = filterOutExcludedClient(existingClients, excludeClient);
 
+  const usedSeqsInMonth = new Set<number>();
   let sameMonthEarlierOrEqual = 0;
   let hasLaterInSameMonth = false;
   let maxSeqInMonth = 0;
@@ -764,25 +765,35 @@ export function generateNoRekamMedis(
     const rmMatchesMonth = rmStr.includes(`/${mmyyCode}/`);
 
     if (dateMatches || rmMatchesMonth) {
-      if (clientIso && clientIso > targetIso) {
-        hasLaterInSameMonth = true;
-      } else {
-        sameMonthEarlierOrEqual++;
+      if (dateMatches) {
+        if (clientIso && clientIso > targetIso) {
+          hasLaterInSameMonth = true;
+        } else {
+          sameMonthEarlierOrEqual++;
+        }
       }
 
-      const seqMatch = rmStr.match(/\/(\d{2,})$/);
-      if (seqMatch) {
-        const parsedSeq = parseInt(seqMatch[1], 10);
-        if (!Number.isNaN(parsedSeq) && parsedSeq > maxSeqInMonth) {
-          maxSeqInMonth = parsedSeq;
+      if (rmMatchesMonth) {
+        const seqMatch = rmStr.match(/\/(\d{2,})$/);
+        if (seqMatch) {
+          const parsedSeq = parseInt(seqMatch[1], 10);
+          if (!Number.isNaN(parsedSeq) && parsedSeq > 0) {
+            usedSeqsInMonth.add(parsedSeq);
+            if (parsedSeq > maxSeqInMonth) {
+              maxSeqInMonth = parsedSeq;
+            }
+          }
         }
       }
     }
   });
 
-  const nextSeq = hasLaterInSameMonth
+  let nextSeq = hasLaterInSameMonth
     ? sameMonthEarlierOrEqual + 1
     : Math.max(sameMonthEarlierOrEqual + 1, maxSeqInMonth + 1);
+  while (usedSeqsInMonth.has(nextSeq)) {
+    nextSeq++;
+  }
   const seqPadded = String(nextSeq).padStart(2, '0');
   return `NAI/${genderCode}/${mmyyCode}/${seqPadded}`;
 }

@@ -358,22 +358,31 @@ export const SpreadsheetImportView: React.FC<SpreadsheetImportViewProps> = ({
         ? formatFamilyContactsNamesOnly(parsedFamily)
         : String(item.record['NAMA KELUARGA (BS DIHUB)'] || '').trim();
 
-      const payload: ClientPostPayload = {
-        ...item.record,
-        action: useUpdate ? 'update' : 'create',
-        'NO': resolvedNo,
-        'NO.': resolvedNo,
-        'NO. 2': resolvedNo2,
-        'NAMA KELUARGA (BS DIHUB)': resolvedFamily,
-        'NO TELEPON/ HP': resolvedPhone,
-        'TANGGAL': item.record['TANGGAL KEDATANGAN'],
-        'TANGGAL KEDATANGAN': item.record['TANGGAL KEDATANGAN'],
-        folderId: DEFAULT_DRIVE_FOLDER_ID,
-        driveFolderId: DEFAULT_DRIVE_FOLDER_ID,
-        skipResequence: true,
-        createdByAdmin: !useUpdate,
-        uploadSource: !useUpdate ? 'import' : undefined,
-      };
+        const importedRm = String(item.record['NO REKAM MEDIS'] || '').trim();
+        const isManualImportRm = Boolean(importedRm);
+        const payload: ClientPostPayload = {
+          ...item.record,
+          action: useUpdate ? 'update' : 'create',
+          'NO': resolvedNo,
+          'NO.': resolvedNo,
+          'NO. 2': resolvedNo2,
+          'MODE NO RM': isManualImportRm
+            ? 'MANUAL'
+            : useUpdate && item.matchedExistingClient?.['MODE NO RM']
+              ? String(item.matchedExistingClient['MODE NO RM'])
+              : 'AUTO',
+          'NAMA KELUARGA (BS DIHUB)': resolvedFamily,
+          'NO TELEPON/ HP': resolvedPhone,
+          'TANGGAL': item.record['TANGGAL KEDATANGAN'],
+          'TANGGAL KEDATANGAN': item.record['TANGGAL KEDATANGAN'],
+          folderId: DEFAULT_DRIVE_FOLDER_ID,
+          driveFolderId: DEFAULT_DRIVE_FOLDER_ID,
+          skipResequence: true,
+          isRmManual: isManualImportRm,
+          rmMode: isManualImportRm ? 'MANUAL' : 'AUTO',
+          createdByAdmin: !useUpdate,
+          uploadSource: !useUpdate ? 'import' : undefined,
+        };
 
       // Bila update dan suatu kelompok tidak dicentang, pertahankan data lama untuk kelompok tersebut
       if (useUpdate && item.matchedExistingClient) {
@@ -416,7 +425,10 @@ export const SpreadsheetImportView: React.FC<SpreadsheetImportViewProps> = ({
     }
 
     let reseqNote = '';
-    if (created > 0 || updated > 0) {
+    const hasAnyManualImportRm = selectedCandidates.some((c) =>
+      Boolean(String(c.record['NO REKAM MEDIS'] || '').trim())
+    );
+    if ((created > 0 || updated > 0) && !hasAnyManualImportRm) {
       try {
         const reseqRes = await resequenceClientRecords();
         if (reseqRes.supported) {

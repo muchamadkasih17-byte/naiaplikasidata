@@ -107,7 +107,8 @@ var EXTRA_HEADERS = [
   'TANGGAL SEHARUSNYA PULANG',
   'JUMLAH HARI SEHARUSNYA',
   'ALASAN PULANG',
-  'CATATAN KEPULANGAN'
+  'CATATAN KEPULANGAN',
+  'MODE NO RM'
 ];
 
 var BULAN_NAMES = [
@@ -591,6 +592,7 @@ function formatClientSheetAppearance(sheet, headers, explicitHeaderRow) {
     'NO.': 60,
     'NO. 2': 65,
     'NO REKAM MEDIS': 155,
+    'MODE NO RM': 105,
     'TAT / TAT MEDIS': 125,
     'JENIS PERAWATAN': 130,
     'BULAN': 105,
@@ -612,7 +614,7 @@ function formatClientSheetAppearance(sheet, headers, explicitHeaderRow) {
   };
 
   var regEmeraldCols = {
-    'NO': true, 'NO.': true, 'NO. 2': true, 'NO REKAM MEDIS': true, 'NOMOR REKOM': true,
+    'NO': true, 'NO.': true, 'NO. 2': true, 'NO REKAM MEDIS': true, 'MODE NO RM': true, 'NOMOR REKOM': true,
     'BULAN': true, 'SUMBER PASIEN': true, 'SUMBER BIAYA': true,
     'NAMA SEMENTARA': true, 'PENJELASAN DARI GRUP': true,
   };
@@ -2314,6 +2316,25 @@ function resequenceClientSheetAndPhotos() {
     return a.idx - b.idx;
   });
 
+  // Kumpulkan nomor RM manual yang sudah dipakai tiap bulan agar nomor otomatis tidak bentrok
+  var usedMonthlySeqs = {};
+  for (var u = 0; u < entries.length; u++) {
+    var uRow = entries[u].row;
+    var uMode = map['MODE NO RM'] !== undefined ? String(uRow[map['MODE NO RM']] || '').trim().toUpperCase() : '';
+    var uRm = map['NO REKAM MEDIS'] !== undefined ? String(uRow[map['NO REKAM MEDIS']] || '').trim().toUpperCase() : '';
+    if (uMode === 'MANUAL' && uRm) {
+      var uMatch = uRm.match(/\/(\d{4})\/(\d{2,})$/);
+      if (uMatch) {
+        var uMonthCode = uMatch[1];
+        var uSeq = parseInt(uMatch[2], 10);
+        if (!isNaN(uSeq) && uSeq > 0) {
+          if (!usedMonthlySeqs[uMonthCode]) usedMonthlySeqs[uMonthCode] = {};
+          usedMonthlySeqs[uMonthCode][uSeq] = true;
+        }
+      }
+    }
+  }
+
   var monthCounters = {};
   var updatedRows = 0;
   var renamedPhotos = 0;
@@ -2339,10 +2360,24 @@ function resequenceClientSheetAndPhotos() {
     }
     var mmStr = parts[1] || '01';
     var yyStr = yyyy.slice(-2);
-    var padMonthSeq = monthCounters[monthKey] < 10 ? ('0' + monthCounters[monthKey]) : String(monthCounters[monthKey]);
-    var autoRm = 'NAI/' + gender + '/' + mmStr + yyStr + '/' + padMonthSeq;
+    var monthCode = mmStr + yyStr;
+    var curMode = map['MODE NO RM'] !== undefined ? String(r[map['MODE NO RM']] || '').trim().toUpperCase() : '';
+    var curRmVal = map['NO REKAM MEDIS'] !== undefined ? String(r[map['NO REKAM MEDIS']] || '').trim() : '';
+    var isManualRow = curMode === 'MANUAL' && curRmVal !== '';
 
-    if (String(r[map['NO']] || '') !== noVal || String(r[map['NO. 2']] || '') !== no2Val || String(r[map['NO REKAM MEDIS']] || '') !== autoRm) {
+    var effectiveRm = curRmVal;
+    if (!isManualRow) {
+      if (!usedMonthlySeqs[monthCode]) usedMonthlySeqs[monthCode] = {};
+      var seqCandidate = monthCounters[monthKey];
+      while (usedMonthlySeqs[monthCode][seqCandidate]) {
+        seqCandidate++;
+      }
+      usedMonthlySeqs[monthCode][seqCandidate] = true;
+      var padMonthSeq = seqCandidate < 10 ? ('0' + seqCandidate) : String(seqCandidate);
+      effectiveRm = 'NAI/' + gender + '/' + monthCode + '/' + padMonthSeq;
+    }
+
+    if (String(r[map['NO']] || '') !== noVal || String(r[map['NO. 2']] || '') !== no2Val || String(r[map['NO REKAM MEDIS']] || '') !== effectiveRm) {
       updatedRows++;
     }
 
@@ -2350,7 +2385,10 @@ function resequenceClientSheetAndPhotos() {
     if (map['NO.'] !== undefined) r[map['NO.']] = noVal;
     if (map['NO. 2'] !== undefined) r[map['NO. 2']] = no2Val;
     if (map['BULAN'] !== undefined && monthName) r[map['BULAN']] = monthName;
-    if (map['NO REKAM MEDIS'] !== undefined) r[map['NO REKAM MEDIS']] = autoRm;
+    if (map['NO REKAM MEDIS'] !== undefined) r[map['NO REKAM MEDIS']] = effectiveRm;
+    if (map['MODE NO RM'] !== undefined && !curMode) {
+      r[map['MODE NO RM']] = isManualRow ? 'MANUAL' : 'AUTO';
+    }
 
     var clientName = String(r[map['NAMA LENGKAP']] || r[map['NAMA SEMENTARA']] || 'Klien').trim();
     var photoCols = ['FOTO KEDATANGAN', 'FOTO KONSELING', 'FOTO KEPULANGAN', 'FOTO KTP / SIM / PASPOR', 'FOTO KK'];
@@ -2362,7 +2400,7 @@ function resequenceClientSheetAndPhotos() {
       if (match && match[1]) {
         try {
           var f = DriveApp.getFileById(match[1]);
-          var expectedPrefix = clientName.replace(/[^a-zA-Z0-9_-]+/g, '_') + '_' + autoRm.replace(/[^a-zA-Z0-9_-]+/g, '_');
+          var expectedPrefix = clientName.replace(/[^a-zA-Z0-9_-]+/g, '_') + '_' + effectiveRm.replace(/[^a-zA-Z0-9_-]+/g, '_');
           if (f.getName().indexOf(expectedPrefix) !== 0) {
             f.setName(expectedPrefix + '_' + colName.replace(/\s+/g, '_') + '.jpg');
             renamedPhotos++;
@@ -3162,6 +3200,7 @@ function doPost(e) {
       'SUMBER PASIEN': true,
       'SUMBER BIAYA': true,
       'NO REKAM MEDIS': true,
+      'MODE NO RM': true,
       'L/P': true,
       'TANGGAL SEHARUSNYA PULANG': true,
       'JUMLAH HARI SEHARUSNYA': true,
@@ -3187,6 +3226,17 @@ function doPost(e) {
       }
       if (Object.prototype.hasOwnProperty.call(payload, hKey) && payload[hKey] !== undefined) {
         rowOut[k] = payload[hKey];
+      }
+    }
+
+    if (map['MODE NO RM'] !== undefined && !lockKonselorForStaff) {
+      var incomingRmMode = String(
+        payload['MODE NO RM'] || payload.rmMode || (payload.isRmManual ? 'MANUAL' : '')
+      ).trim().toUpperCase();
+      if (incomingRmMode === 'MANUAL' || incomingRmMode === 'AUTO') {
+        rowOut[map['MODE NO RM']] = incomingRmMode;
+      } else if (!String(rowOut[map['MODE NO RM']] || '').trim()) {
+        rowOut[map['MODE NO RM']] = 'AUTO';
       }
     }
 

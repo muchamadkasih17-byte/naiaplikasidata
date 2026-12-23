@@ -83,6 +83,7 @@ export interface ClientRecord {
   'JUMLAH HARI SEHARUSNYA'?: string;
   'ALASAN PULANG'?: string;
   'CATATAN KEPULANGAN'?: string;
+  'MODE NO RM'?: 'AUTO' | 'MANUAL' | string;
 
   _rowNumber?: number;
   _createdById?: string;
@@ -178,6 +179,8 @@ export interface ClientPostPayload extends ClientRecord {
   photos?: PhotoUploadItem[];
   deletedPhotoUrls?: string[];
   skipResequence?: boolean;
+  isRmManual?: boolean;
+  rmMode?: 'AUTO' | 'MANUAL';
   createdById?: string;
   createdByName?: string;
   createdByAdmin?: boolean;

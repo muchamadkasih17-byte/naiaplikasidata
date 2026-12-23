@@ -750,7 +750,14 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
         setFamilyContacts(prefilled.contacts);
         setCustomHubunganIdx(buildCustomHubunganMap(prefilled.contacts));
         const rmStr = String(prefilled.form['NO REKAM MEDIS'] || '').trim();
-        setIsRmManual(Boolean(rmStr && !/^NAI\/(L|P)\/\d{4}\/\d+/i.test(rmStr)));
+        const savedRmMode = String(editingClient['MODE NO RM'] || '').trim().toUpperCase();
+        setIsRmManual(
+          savedRmMode === 'MANUAL'
+            ? true
+            : savedRmMode === 'AUTO'
+              ? false
+              : Boolean(rmStr)
+        );
         setSyncedRowNumber(editingClient._rowNumber ?? null);
         setHasCreatedRowInSession(true);
         setSyncedOrigRm(String(editingClient['NO REKAM MEDIS'] || '').trim());
@@ -1042,7 +1049,6 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
       }
     }
     if (key === 'NO REKAM MEDIS') {
-      setIsRmManual(Boolean(nextValue.trim()));
       if (/\/P(\/|$)/i.test(nextValue)) {
         setGenderCode('P');
       } else if (/\/L(\/|$)/i.test(nextValue)) {
@@ -1242,42 +1248,56 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     setGenderCode(nextGender);
     setForm((prev) => {
       const next = { ...prev, 'L/P': nextGender };
-      const curRm = String(prev['NO REKAM MEDIS'] || '').trim();
-      if (/\/(L|P)\//i.test(curRm)) {
-        next['NO REKAM MEDIS'] = curRm.replace(/\/(L|P)\//i, `/${nextGender}/`);
-      } else if (curRm && /(^|[-_/])(L|P)([-_/]|$)/i.test(curRm)) {
-        next['NO REKAM MEDIS'] = curRm.replace(/(^|[-_/])(L|P)([-_/]|$)/i, `$1${nextGender}$3`);
-      } else {
-        const today = new Date();
-        const fallbackIso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(
-          2,
-          '0'
-        )}-${String(today.getDate()).padStart(2, '0')}`;
-        const autoRm = generateNoRekamMedis(
-          prev['TANGGAL KEDATANGAN'] || fallbackIso,
-          nextGender,
-          existingClients,
-          editingClient
-        );
-        if (autoRm) {
-          next['NO REKAM MEDIS'] = autoRm;
-        }
+      // Jika mode Manual, jangan timpa Nomor Rekam Medis yang diedit pengguna
+      if (isRmManual) {
+        return next;
+      }
+      const today = new Date();
+      const fallbackIso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(
+        2,
+        '0'
+      )}-${String(today.getDate()).padStart(2, '0')}`;
+      const autoRm = generateNoRekamMedis(
+        prev['TANGGAL KEDATANGAN'] || fallbackIso,
+        nextGender,
+        existingClients,
+        editingClient
+      );
+      if (autoRm) {
+        next['NO REKAM MEDIS'] = autoRm;
       }
       return next;
     });
   };
 
-  const handleRegenerateRm = () => {
+  const handleSetRmMode = (mode: 'AUTO' | 'MANUAL') => {
+    if (isRegistrationLocked) return;
+    if (mode === 'MANUAL') {
+      setIsRmManual(true);
+      setForm((prev) => ({ ...prev, 'MODE NO RM': 'MANUAL' }));
+      return;
+    }
     setIsRmManual(false);
+    const today = new Date();
+    const fallbackIso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(
+      2,
+      '0'
+    )}-${String(today.getDate()).padStart(2, '0')}`;
     const autoRm = generateNoRekamMedis(
-      form['TANGGAL KEDATANGAN'],
+      form['TANGGAL KEDATANGAN'] || fallbackIso,
       genderCode,
       existingClients,
       editingClient
     );
-    if (autoRm) {
-      setForm((prev) => ({ ...prev, 'NO REKAM MEDIS': autoRm }));
-    }
+    setForm((prev) => ({
+      ...prev,
+      'MODE NO RM': 'AUTO',
+      'NO REKAM MEDIS': autoRm || prev['NO REKAM MEDIS'],
+    }));
+  };
+
+  const handleRegenerateRm = () => {
+    handleSetRmMode('AUTO');
   };
 
   const extractDriveFileIdFromUrl = (rawUrl: string): string => {
@@ -1750,7 +1770,14 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
       setFamilyContacts(prefilled.contacts);
       setCustomHubunganIdx(buildCustomHubunganMap(prefilled.contacts));
       const rmStr = String(prefilled.form['NO REKAM MEDIS'] || '').trim();
-      setIsRmManual(Boolean(rmStr && !/^NAI\/(L|P)\/\d{4}\/\d+/i.test(rmStr)));
+      const savedRmMode = String(editingClient['MODE NO RM'] || '').trim().toUpperCase();
+      setIsRmManual(
+        savedRmMode === 'MANUAL'
+          ? true
+          : savedRmMode === 'AUTO'
+            ? false
+            : Boolean(rmStr)
+      );
       setSyncedRowNumber(editingClient._rowNumber ?? null);
       setHasCreatedRowInSession(true);
       setSyncedOrigRm(String(editingClient['NO REKAM MEDIS'] || '').trim());
@@ -1954,9 +1981,12 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
         ? String(editingClient?.['JUMLAH HARI SEHARUSNYA'] ?? form['JUMLAH HARI SEHARUSNYA'] ?? '').trim()
         : String(form['JUMLAH HARI SEHARUSNYA'] || '').trim(),
       'FOTO': existingOnlyFotoStr,
+      'MODE NO RM': isRmManual ? 'MANUAL' : 'AUTO',
       folderId: DEFAULT_DRIVE_FOLDER_ID,
       driveFolderId: DEFAULT_DRIVE_FOLDER_ID,
       skipResequence: options?.skipResequence,
+      isRmManual,
+      rmMode: isRmManual ? 'MANUAL' : 'AUTO',
       lockKonselorForStaff: !isSuperAdmin,
       createdById: editingClient?._createdById || loggedInStaff?.id,
       createdByName: editingClient?._createdByName || loggedInStaff?.name,
@@ -2688,7 +2718,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
 
       const finalRes = await saveClient(
         buildClientPayload(trimmedName, false, {
-          skipResequence: false,
+          skipResequence: true,
           overrideRowNumber: savedRow,
           forceUpdate: Boolean(savedRow || hasCreatedRowInSession || isEditMode),
           overrideUrls: photoSync.updatedUrls,
@@ -2772,7 +2802,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
       }
 
       const finalPayload = buildClientPayload(trimmedName, false, {
-        skipResequence: false,
+        skipResequence: true,
         overrideRowNumber: activeRowNumber,
         forceUpdate: Boolean(activeRowNumber || hasCreatedRowInSession || isEditMode),
         overrideUrls: uploadedUrls,
@@ -3616,34 +3646,67 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                     })()}
                   </div>
 
-                  {/* 6) Nomor Rekam Medis */}
+                  {/* 6) Nomor Rekam Medis (Otomatis per Bulan / Manual Bebas Edit) */}
                   <div>
-                    <div className="flex items-center justify-between mb-1">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 mb-1">
                       <label htmlFor="m-rm" className="text-xs font-semibold text-slate-700">
                         6. NOMOR REKAM MEDIS
                       </label>
-                      {isRmManual && !isRegistrationLocked && (
-                        <button
-                          type="button"
-                          onClick={handleRegenerateRm}
-                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-nawasena-700 hover:underline"
-                        >
-                          <RefreshCw className="w-3 h-3" />
-                          <span>Auto</span>
-                        </button>
+                      {!isRegistrationLocked && (
+                        <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-[11px] font-semibold">
+                          <button
+                            type="button"
+                            onClick={handleRegenerateRm}
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md transition ${
+                              !isRmManual
+                                ? 'bg-[#6AAE1F] text-white shadow-xs'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            <RefreshCw className="w-2.5 h-2.5" />
+                            <span>Otomatis</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleSetRmMode('MANUAL')}
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md transition ${
+                              isRmManual
+                                ? 'bg-[#5E217A] text-white shadow-xs'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            <Edit3 className="w-2.5 h-2.5" />
+                            <span>Manual</span>
+                          </button>
+                        </div>
                       )}
                     </div>
                     <input
                       id="m-rm"
                       type="text"
                       disabled={isRegistrationLocked}
+                      readOnly={!isRegistrationLocked && !isRmManual}
                       value={form['NO REKAM MEDIS']}
-                      onChange={(e) => updateField('NO REKAM MEDIS', e.target.value)}
+                      onChange={(e) => {
+                        if (!isRmManual) return;
+                        updateField('NO REKAM MEDIS', e.target.value);
+                      }}
                       placeholder="NAI/L/1226/01"
-                      className={`${INPUT_CLASS} font-mono font-semibold text-nawasena-800 tabular-nums ${
-                        isRegistrationLocked ? 'bg-slate-100 text-slate-600 cursor-not-allowed' : ''
+                      className={`${INPUT_CLASS} font-mono font-semibold tabular-nums ${
+                        isRegistrationLocked
+                          ? 'bg-slate-100 text-slate-600 cursor-not-allowed'
+                          : !isRmManual
+                            ? 'bg-[#F7F9F2] border-[#8CC63F]/60 text-[#3E1252] cursor-default'
+                            : 'bg-white border-[#5E217A]/50 text-[#5E217A] focus:ring-[#5E217A]'
                       }`}
                     />
+                    {!isRegistrationLocked && (
+                      <p className="mt-1 text-[11px] text-slate-500">
+                        {isRmManual
+                          ? 'Mode Manual: nomor bebas diedit dan tidak akan tertimpa otomatis.'
+                          : 'Mode Otomatis: berurutan per bulan dan otomatis reset ke 01 saat ganti bulan.'}
+                      </p>
+                    )}
                   </div>
 
                   {/* 7) Penjelasan Dari Grup (WhatsApp) */}
