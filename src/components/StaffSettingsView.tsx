@@ -311,17 +311,18 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
       setPwError(`Password lama tidak cocok untuk ${target.name}. (Default awal: 123456)`);
       return;
     }
-    if (newPassword.trim().length < 4) {
-      setPwError('Password baru minimal 4 karakter.');
+    const cleanNewPassword = newPassword.replace(/\D/g, '');
+    if (cleanNewPassword.length < 4) {
+      setPwError('Password baru minimal 4 angka.');
       return;
     }
-    if (newPassword !== confirmPassword) {
+    if (cleanNewPassword !== confirmPassword.replace(/\D/g, '')) {
       setPwError('Konfirmasi password baru tidak sama.');
       return;
     }
 
     const next = staffMembers.map((s) =>
-      s.id === target.id ? { ...s, password: newPassword.trim() } : s
+      s.id === target.id ? { ...s, password: cleanNewPassword } : s
     );
     onSaveStaff(next);
     setOldPassword('');
@@ -416,9 +417,9 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
       return;
     }
 
-    const cleanPassword = staffPassword.trim() || DEFAULT_STAFF_PASSWORD;
+    const cleanPassword = staffPassword.replace(/\D/g, '') || DEFAULT_STAFF_PASSWORD;
     if (cleanPassword.length < 4) {
-      setFormError('Password karyawan minimal 4 karakter.');
+      setFormError('Password karyawan minimal 4 angka.');
       return;
     }
 
@@ -971,11 +972,13 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
                     <input
                       id="login-staff-pw"
                       type={showLoginPass ? 'text' : 'password'}
+                      inputMode="numeric"
+                      pattern="[0-9]*"
                       required
                       value={loginPassword}
-                      onChange={(e) => setLoginPassword(e.target.value)}
-                      placeholder="Masukkan password..."
-                      className="w-full pl-3 pr-9 py-2 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-nawasena-500 focus:outline-none"
+                      onChange={(e) => setLoginPassword(e.target.value.replace(/\D/g, ''))}
+                      placeholder="Masukkan password angka..."
+                      className="w-full pl-3 pr-9 py-2 text-xs font-mono tabular-nums tracking-wider border border-slate-300 rounded-xl focus:ring-2 focus:ring-nawasena-500 focus:outline-none placeholder:font-sans placeholder:tracking-normal"
                     />
                     <button
                       type="button"
@@ -1073,11 +1076,13 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
                 <input
                   id="pw-old"
                   type={showChangePass ? 'text' : 'password'}
+                  inputMode="numeric"
+                  pattern="[0-9]*"
                   required
                   value={oldPassword}
-                  onChange={(e) => setOldPassword(e.target.value)}
+                  onChange={(e) => setOldPassword(e.target.value.replace(/\D/g, ''))}
                   placeholder="Awal: 123456"
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-nawasena-500 focus:outline-none"
+                  className="w-full px-3 py-2 text-xs font-mono tabular-nums tracking-wider border border-slate-300 rounded-xl focus:ring-2 focus:ring-nawasena-500 focus:outline-none placeholder:font-sans placeholder:tracking-normal"
                 />
               </div>
 
@@ -1091,12 +1096,14 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
                 <input
                   id="pw-new"
                   type={showChangePass ? 'text' : 'password'}
+                  inputMode="numeric"
+                  pattern="[0-9]*"
                   required
                   minLength={4}
                   value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="Minimal 4 karakter"
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-nawasena-500 focus:outline-none"
+                  onChange={(e) => setNewPassword(e.target.value.replace(/\D/g, ''))}
+                  placeholder="Minimal 4 angka"
+                  className="w-full px-3 py-2 text-xs font-mono tabular-nums tracking-wider border border-slate-300 rounded-xl focus:ring-2 focus:ring-nawasena-500 focus:outline-none placeholder:font-sans placeholder:tracking-normal"
                 />
               </div>
 
@@ -1110,12 +1117,14 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
                 <input
                   id="pw-confirm"
                   type={showChangePass ? 'text' : 'password'}
+                  inputMode="numeric"
+                  pattern="[0-9]*"
                   required
                   minLength={4}
                   value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  placeholder="Ketik ulang password baru"
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-nawasena-500 focus:outline-none"
+                  onChange={(e) => setConfirmPassword(e.target.value.replace(/\D/g, ''))}
+                  placeholder="Ketik ulang password angka"
+                  className="w-full px-3 py-2 text-xs font-mono tabular-nums tracking-wider border border-slate-300 rounded-xl focus:ring-2 focus:ring-nawasena-500 focus:outline-none placeholder:font-sans placeholder:tracking-normal"
                 />
               </div>
             </div>
@@ -1233,10 +1242,12 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
                 <input
                   id="staff-password"
                   type={showFormPass ? 'text' : 'password'}
+                  inputMode="numeric"
+                  pattern="[0-9]*"
                   value={staffPassword}
-                  onChange={(e) => setStaffPassword(e.target.value)}
+                  onChange={(e) => setStaffPassword(e.target.value.replace(/\D/g, ''))}
                   placeholder="123456"
-                  className="w-full pl-3.5 pr-9 py-2 text-sm font-mono border border-slate-300 rounded-xl focus:ring-2 focus:ring-nawasena-500 focus:border-nawasena-500 focus:outline-none"
+                  className="w-full pl-3.5 pr-9 py-2 text-sm font-mono tabular-nums tracking-wider border border-slate-300 rounded-xl focus:ring-2 focus:ring-nawasena-500 focus:border-nawasena-500 focus:outline-none"
                 />
                 <button
                   type="button"

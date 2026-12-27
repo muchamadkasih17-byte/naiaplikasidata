@@ -175,15 +175,18 @@ export const AppLoginScreen: React.FC<AppLoginScreenProps> = ({
                 <input
                   id="app-login-password"
                   type={showPassword ? 'text' : 'password'}
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  autoComplete="current-password"
                   required
                   autoFocus
                   value={password}
                   onChange={(e) => {
-                    setPassword(e.target.value);
+                    setPassword(e.target.value.replace(/\D/g, ''));
                     if (error) setError(null);
                   }}
-                  placeholder="Masukkan password karyawan..."
-                  className="w-full pl-3.5 pr-10 py-2.5 text-sm border border-slate-300 rounded-xl text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#8CC63F] focus:border-[#6AAE1F]"
+                  placeholder="Masukkan password angka..."
+                  className="w-full pl-3.5 pr-10 py-2.5 text-sm font-mono tabular-nums tracking-wider border border-slate-300 rounded-xl text-slate-900 placeholder:text-slate-400 placeholder:font-sans placeholder:tracking-normal focus:outline-none focus:ring-2 focus:ring-[#8CC63F] focus:border-[#6AAE1F]"
                 />
                 <button
                   type="button"
@@ -195,8 +198,9 @@ export const AppLoginScreen: React.FC<AppLoginScreenProps> = ({
                 </button>
               </div>
               <p className="text-[11px] text-slate-400 mt-1.5">
-                Password awal standar: <span className="font-mono font-semibold text-[#5E217A]">123456</span>{' '}
-                (dapat diubah di menu Pengaturan).
+                Password hanya angka. Password awal standar:{' '}
+                <span className="font-mono font-semibold text-[#5E217A]">123456</span> (dapat
+                diubah di menu Pengaturan).
               </p>
             </div>
 
