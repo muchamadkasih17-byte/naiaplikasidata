@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  CheckCircle2,
   CheckSquare,
+  Clock,
   Download,
   Eye,
   FileSpreadsheet,
@@ -30,6 +32,7 @@ import {
   isNewClient,
   toDateInputValue,
 } from '../utils/helpers';
+import { useOfflineSync } from '../hooks/useOfflineSync';
 
 type CardFilter = 'ALL' | 'AKTIF' | 'PULANG_CEPAT' | 'KLIEN_BARU';
 type ClientLifecycleStatus = 'AKTIF' | 'OBSERVASI' | 'PULANG_CEPAT' | 'SUDAH_PULANG';
@@ -132,6 +135,7 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
   onOpenUpload,
 }) => {
   const [staffScope, setStaffScope] = useState<'MINE' | 'ALL'>('MINE');
+  const { getClientStatus } = useOfflineSync(false);
   const [cardFilter, setCardFilter] = useState<CardFilter>(initialCardFilter || 'ALL');
   const [filterNama, setFilterNama] = useState('');
   const [filterRm, setFilterRm] = useState('');
@@ -764,11 +768,33 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
                           {rm}
                         </p>
                       </div>
-                      <span
-                        className={`px-2.5 py-0.5 text-[11px] font-bold rounded-lg whitespace-nowrap shrink-0 ${statusInfo.badgeClass}`}
-                      >
-                        {statusInfo.label}
-                      </span>
+                      <div className="flex flex-col items-end gap-1 shrink-0">
+                        <span
+                          className={`px-2.5 py-0.5 text-[11px] font-bold rounded-lg whitespace-nowrap ${statusInfo.badgeClass}`}
+                        >
+                          {statusInfo.label}
+                        </span>
+                        {(() => {
+                          const syncStat = getClientStatus(client['NO REKAM MEDIS']);
+                          if (syncStat.status === 'pending') {
+                            return (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold rounded-md bg-amber-100 text-amber-800 border border-amber-300 whitespace-nowrap">
+                                <Clock className="w-3 h-3" />
+                                Pending ({syncStat.pendingCount})
+                              </span>
+                            );
+                          }
+                          if (syncStat.status === 'sent') {
+                            return (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold rounded-md bg-[#8CC63F]/20 text-[#3E1252] border border-[#6AAE1F]/40 whitespace-nowrap">
+                                <CheckCircle2 className="w-3 h-3 text-[#6AAE1F]" />
+                                Terkirim
+                              </span>
+                            );
+                          }
+                          return null;
+                        })()}
+                      </div>
                     </div>
 
                     <div className="flex flex-col gap-0.5 text-xs text-slate-600 pt-2 border-t border-slate-200/70">
@@ -933,11 +959,33 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
                         )}
                       </td>
                       <td className="py-3 px-4">
-                        <span
-                          className={`inline-flex px-2.5 py-0.5 text-xs font-bold rounded-lg whitespace-nowrap ${statusInfo.badgeClass}`}
-                        >
-                          {statusInfo.label}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span
+                            className={`inline-flex px-2.5 py-0.5 text-xs font-bold rounded-lg whitespace-nowrap ${statusInfo.badgeClass}`}
+                          >
+                            {statusInfo.label}
+                          </span>
+                          {(() => {
+                            const syncStat = getClientStatus(client['NO REKAM MEDIS']);
+                            if (syncStat.status === 'pending') {
+                              return (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold rounded-md bg-amber-100 text-amber-800 border border-amber-300 whitespace-nowrap">
+                                  <Clock className="w-3 h-3" />
+                                  Pending ({syncStat.pendingCount})
+                                </span>
+                              );
+                            }
+                            if (syncStat.status === 'sent') {
+                              return (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold rounded-md bg-[#8CC63F]/20 text-[#3E1252] border border-[#6AAE1F]/40 whitespace-nowrap">
+                                  <CheckCircle2 className="w-3 h-3 text-[#6AAE1F]" />
+                                  Terkirim
+                                </span>
+                              );
+                            }
+                            return null;
+                          })()}
+                        </div>
                       </td>
                       <td className="py-3 px-4 font-mono text-xs text-slate-700 tabular-nums">
                         {tglDatang}

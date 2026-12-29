@@ -5,8 +5,10 @@ import {
   ArrowRight,
   Bell,
   CheckCircle2,
+  Clock,
   Edit3,
   ExternalLink,
+  FileText,
   FolderOpen,
   Image as ImageIcon,
   Info,
@@ -83,6 +85,19 @@ import {
 } from '../services/api';
 import { ClientAvatar } from './ClientAvatar';
 import { StaffMember } from './StaffSettingsView';
+import {
+  compressDocPhotoToJpegBlob,
+  deleteOfflineDraft,
+  enqueueSyncItems,
+  generateQueueId,
+  getOfflineDraft,
+  OfflineDocBlobEntry,
+  saveOfflineDraft,
+  SyncQueueItem,
+  validateAndPreparePdfBlob,
+} from '../utils/offlineDb';
+import { requestBackgroundSync, syncQueue } from '../utils/offlineSync';
+import { useOfflineSync } from '../hooks/useOfflineSync';
 
 type FormTabId = 1 | 2 | 3 | 4 | 5;
 
@@ -129,7 +144,8 @@ interface ClientFormModalProps {
     isEdit?: boolean,
     photoWarning?: string,
     customSuccessMessage?: string,
-    savedRecord?: ClientRecord
+    savedRecord?: ClientRecord,
+    isOfflineQueued?: boolean
   ) => void;
 }
 
@@ -169,6 +185,8 @@ interface ClientPhotoSlot {
   id: string;
   category: PhotoCategory;
   photoData: CompressedPhotoResult | null;
+  offlineBlob?: OfflineDocBlobEntry | null;
+  previewUrl?: string;
   existingUrl: string;
   error: string | null;
   isCompressing: boolean;
@@ -342,6 +360,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
   const isRegistrationLocked = !isSuperAdmin;
   const isKonselorLocked = !isSuperAdmin;
   const draftStorageKey = useMemo(() => getDraftStorageKey(editingClient), [editingClient]);
+  const { getClientStatus } = useOfflineSync(false);
 
   const buildInitialForm = (clientsList: ClientRecord[]): ClientRecord => {
     const today = new Date();
@@ -541,7 +560,10 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
   const isCompressing =
     photoSlots.some((s) => s.isCompressing) || docPhotoSlots.some((s) => s.isCompressing);
   const photoSlotsDraftSignature = [...photoSlots, ...docPhotoSlots]
-    .map((s) => `${s.category}|${s.existingUrl}`)
+    .map(
+      (s) =>
+        `${s.category}|${s.existingUrl}|${s.offlineBlob?.fileName || ''}|${s.offlineBlob?.sizeKB || 0}`
+    )
     .join('||');
 
   const assignedKonselorName = String(
@@ -598,7 +620,22 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
         activeTab: targetTab,
         savedAt: now.toISOString(),
       };
-      localStorage.setItem(draftStorageKey, JSON.stringify(draft));
+      if (!isSuperAdmin) {
+        const docBlobs: Partial<Record<PhotoCategory, OfflineDocBlobEntry>> = {};
+        [...photoSlots, ...docPhotoSlots].forEach((s) => {
+          if (s.offlineBlob) {
+            docBlobs[s.category] = s.offlineBlob;
+          }
+        });
+        void saveOfflineDraft({
+          draftKey: draftStorageKey,
+          payload: draft as unknown as Record<string, unknown>,
+          docBlobs,
+          savedAt: now.toISOString(),
+        }).catch(() => {});
+      } else {
+        localStorage.setItem(draftStorageKey, JSON.stringify(draft));
+      }
       if (statusLabel !== false) {
         const hh = String(now.getHours()).padStart(2, '0');
         const mm = String(now.getMinutes()).padStart(2, '0');
@@ -606,7 +643,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
         setStepSavedTime(statusLabel || `Tersimpan otomatis pukul ${hh}:${mm}:${ss}`);
       }
     } catch {
-      // Abaikan jika localStorage penuh/tidak tersedia
+      // Abaikan jika penyimpanan penuh/tidak tersedia
     }
   };
 
@@ -625,6 +662,9 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     } catch {
       // Abaikan error localStorage
     }
+    if (!isSuperAdmin) {
+      void deleteOfflineDraft(draftStorageKey).catch(() => {});
+    }
   };
 
   // Sinkronkan state formulir setiap kali modal dibuka atau berganti mode (Tambah / Edit)
@@ -636,7 +676,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
 
     let restored = false;
     try {
-      const rawDraft = localStorage.getItem(draftStorageKey);
+      const rawDraft = isSuperAdmin ? localStorage.getItem(draftStorageKey) : null;
       if (rawDraft) {
         const parsed = JSON.parse(rawDraft) as SavedFormDraft;
         if (parsed && parsed.form) {
@@ -811,6 +851,98 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     setClearingSlotId(null);
     deletedPhotoUrlsRef.current = [];
     hasInitializedRef.current = true;
+
+    // Untuk Konselor: pulihkan draf teks + Blob dokumen dari IndexedDB jika aplikasi sempat tertutup
+    let cancelled = false;
+    if (!isSuperAdmin) {
+      void getOfflineDraft(draftStorageKey)
+        .then((idbDraft) => {
+          if (cancelled || !idbDraft || !idbDraft.payload) return;
+          const parsed = idbDraft.payload as unknown as SavedFormDraft;
+          if (!parsed || !parsed.form) return;
+
+          const restoredForm = { ...parsed.form };
+          if (editingClient) {
+            restoredForm['NAMA KONSELOR'] = String(editingClient['NAMA KONSELOR'] || '').trim();
+            if (String(editingClient['NAMA SEMENTARA'] || '').trim()) {
+              restoredForm['NAMA SEMENTARA'] = String(editingClient['NAMA SEMENTARA'] || '').trim();
+            }
+            if (String(editingClient['PENJELASAN DARI GRUP'] || '').trim()) {
+              restoredForm['PENJELASAN DARI GRUP'] = String(editingClient['PENJELASAN DARI GRUP'] || '').trim();
+            }
+            if (isClientDischarged(editingClient)) {
+              restoredForm['STATUS KEPULANGAN'] = 'DIPULANGKAN';
+              restoredForm['TANGGAL KEPULANGAN'] = toDateInputValue(editingClient['TANGGAL KEPULANGAN']);
+              restoredForm['LAMA PERAWATAN'] = String(editingClient['LAMA PERAWATAN'] || '').trim();
+              restoredForm['JML PULANG'] = String(editingClient['JML PULANG'] || '').trim();
+              restoredForm['23 HARI'] = String(editingClient['23 HARI'] || '').trim();
+            }
+          }
+
+          setForm(restoredForm);
+          setGenderCode(parsed.genderCode === 'P' ? 'P' : 'L');
+          setIsRmManual(Boolean(parsed.isRmManual));
+          const parsedPj = parsePjPenjemputanPair(restoredForm['PJ PENJEMPUTAN']);
+          setPj1(parsed.pj1 !== undefined ? parsed.pj1 : parsedPj.pj1);
+          setPj2(parsed.pj2 !== undefined ? parsed.pj2 : parsedPj.pj2);
+          const biayaVal = String(restoredForm['SUMBER BIAYA'] || '').trim();
+          setSumberBiayaCustomSelected(Boolean(biayaVal && biayaVal.toUpperCase() !== 'MANDIRI'));
+          if (parsed.isAlamatManual !== undefined) {
+            setIsAlamatManual(Boolean(parsed.isAlamatManual));
+          }
+          if (Array.isArray(parsed.familyContacts) && parsed.familyContacts.length > 0) {
+            setFamilyContacts(parsed.familyContacts);
+            setCustomHubunganIdx(buildCustomHubunganMap(parsed.familyContacts));
+          }
+
+          const docBlobs = idbDraft.docBlobs || {};
+          const hydrateSlots = (baseSlots: ClientPhotoSlot[]) =>
+            baseSlots.map((slot) => {
+              const bEntry = docBlobs[slot.category];
+              if (!bEntry || !bEntry.blob) return slot;
+              const isImg = String(bEntry.mimeType || '').startsWith('image/');
+              return {
+                ...slot,
+                photoData: null,
+                offlineBlob: bEntry,
+                previewUrl: isImg ? URL.createObjectURL(bEntry.blob) : undefined,
+              };
+            });
+
+          const basePhotoSlots =
+            Array.isArray(parsed.photoSlotsMeta) && parsed.photoSlotsMeta.length > 0
+              ? normalizeThreePhotoSlots(parsed.photoSlotsMeta)
+              : buildFixedPhotoSlots(editingClient || parsed.form);
+          const baseDocSlots =
+            Array.isArray(parsed.docPhotoSlotsMeta) && parsed.docPhotoSlotsMeta.length > 0
+              ? normalizeDocPhotoSlots(parsed.docPhotoSlotsMeta)
+              : buildDocumentPhotoSlots(editingClient || parsed.form);
+          setPhotoSlots(hydrateSlots(basePhotoSlots));
+          setDocPhotoSlots(hydrateSlots(baseDocSlots));
+
+          const tabVal = initialTab ?? parsed.activeTab;
+          const safeTab: FormTabId = tabVal >= 2 && tabVal <= 5 ? tabVal : 2;
+          setActiveTab(safeTab);
+          stepHistoryRef.current = [safeTab];
+
+          const savedDate = idbDraft.savedAt ? new Date(idbDraft.savedAt) : null;
+          const timeLabel =
+            savedDate && !Number.isNaN(savedDate.getTime())
+              ? ` (tersimpan pukul ${String(savedDate.getHours()).padStart(2, '0')}:${String(
+                  savedDate.getMinutes()
+                ).padStart(2, '0')})`
+              : '';
+          setDraftNotice(
+            isEditMode
+              ? `Melanjutkan draf perubahan dari HP${timeLabel}.`
+              : `Draf pengisian sebelumnya dipulihkan dari HP${timeLabel}.`
+          );
+        })
+        .catch(() => {});
+    }
+    return () => {
+      cancelled = true;
+    };
   }, [isOpen, editingClient, initialTab, draftStorageKey, isEditMode, isSuperAdmin]);
 
   // Daftarkan handler tombol Back / gestur geser HP saat modal formulir terbuka
@@ -1423,16 +1555,23 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
         }
       }
 
+      if (targetSlot.previewUrl) {
+        URL.revokeObjectURL(targetSlot.previewUrl);
+      }
       setForm((prev) => ({ ...prev, [meta.columnKey]: '' }));
       syncIndependentPhotoState(targetSlot.category, '', '');
       setPhotoSlots((prev) =>
         prev.map((s) =>
-          s.id === slotId ? { ...s, photoData: null, existingUrl: '', error: null } : s
+          s.id === slotId
+            ? { ...s, photoData: null, offlineBlob: null, previewUrl: undefined, existingUrl: '', error: null }
+            : s
         )
       );
       setDocPhotoSlots((prev) =>
         prev.map((s) =>
-          s.id === slotId ? { ...s, photoData: null, existingUrl: '', error: null } : s
+          s.id === slotId
+            ? { ...s, photoData: null, offlineBlob: null, previewUrl: undefined, existingUrl: '', error: null }
+            : s
         )
       );
       syncClearedSlotToLocalDraft(meta.columnKey, slotId);
@@ -1613,15 +1752,22 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
       return;
     }
 
+    const isPdfFile =
+      file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
     const isImageFile =
       file.type.startsWith('image/') ||
       /\.(jpe?g|png|webp|gif|bmp|avif|jfif)$/i.test(file.name);
 
-    if (!isImageFile) {
+    if (!isImageFile && !(!isSuperAdmin && isPdfFile)) {
       setTargetSlots((prev) =>
         prev.map((s) =>
           s.id === slotId
-            ? { ...s, error: 'Harap pilih file gambar yang valid (JPG, PNG, atau WebP).' }
+            ? {
+                ...s,
+                error: !isSuperAdmin
+                  ? 'Harap pilih file gambar (JPG, PNG, WebP) atau PDF (maks. 5 MB).'
+                  : 'Harap pilih file gambar yang valid (JPG, PNG, atau WebP).',
+              }
             : s
         )
       );
@@ -1671,26 +1817,50 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
         }
       }
 
-      // Kompres otomatis: Mode Konselor resize max lebar 800px, kualitas 70%, maks 300KB, format JPG
-      const compressed =
-        !isSuperAdmin
-          ? await compressImageOnCanvas(file, 800, 0.7, 300)
-          : isDocSlot
-            ? await compressImageOnCanvas(file, 1200, 0.7, 420)
-            : await compressImageOnCanvas(file, 800, 0.7, 300);
+      if (!isSuperAdmin) {
+        // Mode Konselor Offline-First: simpan sebagai Blob (BUKAN base64)
+        // Foto dikompres maks lebar 1200px JPEG 0.75; PDF maks 5 MB
+        const docEntry = isPdfFile
+          ? validateAndPreparePdfBlob(file)
+          : await compressDocPhotoToJpegBlob(file, 1200, 0.75);
+        const previewUrl =
+          docEntry.mimeType.startsWith('image/') ? URL.createObjectURL(docEntry.blob) : undefined;
+        if (targetSlot?.previewUrl) {
+          URL.revokeObjectURL(targetSlot.previewUrl);
+        }
+        setTargetSlots((prev) =>
+          prev.map((s) =>
+            s.id === slotId
+              ? {
+                  ...s,
+                  photoData: null,
+                  offlineBlob: docEntry,
+                  previewUrl,
+                  existingUrl: '',
+                  isCompressing: false,
+                }
+              : s
+          )
+        );
+      } else {
+        // Mode Admin tidak diubah
+        const compressed = isDocSlot
+          ? await compressImageOnCanvas(file, 1200, 0.7, 420)
+          : await compressImageOnCanvas(file, 800, 0.7, 300);
 
-      if (targetSlot) {
-        syncIndependentPhotoState(targetSlot.category, compressed.dataUrl, '');
+        if (targetSlot) {
+          syncIndependentPhotoState(targetSlot.category, compressed.dataUrl, '');
+        }
+        setTargetSlots((prev) =>
+          prev.map((s) =>
+            s.id === slotId
+              ? { ...s, photoData: compressed, existingUrl: '', isCompressing: false }
+              : s
+          )
+        );
       }
-      setTargetSlots((prev) =>
-        prev.map((s) =>
-          s.id === slotId
-            ? { ...s, photoData: compressed, existingUrl: '', isCompressing: false }
-            : s
-        )
-      );
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Gagal memproses gambar.';
+      const msg = err instanceof Error ? err.message : 'Gagal memproses file dokumen.';
       setTargetSlots((prev) =>
         prev.map((s) => (s.id === slotId ? { ...s, error: msg, isCompressing: false } : s))
       );
@@ -2320,6 +2490,9 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     setIsAlamatManual(false);
     setFamilyContacts([{ nama: '', hubungan: '', telp: '' }]);
     setCustomHubunganIdx({});
+    [...photoSlots, ...docPhotoSlots].forEach((s) => {
+      if (s.previewUrl) URL.revokeObjectURL(s.previewUrl);
+    });
     setPhotoSlots(buildFixedPhotoSlots(null));
     setDocPhotoSlots(buildDocumentPhotoSlots(null));
     setFotoKlien('');
@@ -2555,40 +2728,126 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     setStepSyncWarning(null);
     if (!validateBeforeSave()) return;
     const trimmedName = String(form['NAMA LENGKAP'] || form['NAMA SEMENTARA'] || '').trim();
+    const waktuInput = new Date().toISOString();
 
-    setIsSubmitting(true);
     try {
       const konselorPayload = buildKonselorSavePayload(trimmedName);
-      const res = await saveKonselorClient(konselorPayload);
+      const noRekamMedis = String(
+        konselorPayload.identitas['NO REKAM MEDIS'] || editingClient?.['NO REKAM MEDIS'] || ''
+      ).trim();
+      const namaKonselor = String(
+        konselorPayload.konselor['NAMA KONSELOR'] ||
+          editingClient?.['NAMA KONSELOR'] ||
+          loggedInStaff?.name ||
+          ''
+      ).trim();
 
-      const savedRow =
-        typeof res.rowNumber === 'number' && res.rowNumber >= 2
-          ? res.rowNumber
-          : konselorPayload.rowNumber;
+      // Hitung hanya data teks yang berubah dibanding snapshot editingClient (jangan kirim ulang data lama)
+      const allTextFields: Record<string, string | number> = {
+        ...konselorPayload.konselor,
+        ...konselorPayload.identitas,
+        ...konselorPayload.alamat,
+        ...konselorPayload.riwayat,
+      };
+      const changedFields: Record<string, string | number> = {};
+      const normalizeCmp = (val: unknown) => {
+        if (val === undefined || val === null) return '';
+        return String(val).replace(/\s+/g, ' ').trim();
+      };
+      Object.entries(allTextFields).forEach(([key, nextVal]) => {
+        if (!editingClient) {
+          if (normalizeCmp(nextVal) !== '') {
+            changedFields[key] = nextVal;
+          }
+          return;
+        }
+        const prevRaw =
+          key === 'TANGGAL'
+            ? editingClient['TANGGAL'] || editingClient['TANGGAL KEDATANGAN']
+            : editingClient[key];
+        const prevCmp =
+          key === 'TANGGAL KEDATANGAN' ||
+          key === 'TANGGAL' ||
+          key === 'TANGGAL LAHIR' ||
+          key === 'TANGGAL KEPULANGAN' ||
+          key === 'TANGGAL SEHARUSNYA PULANG'
+            ? toDateInputValue(prevRaw as string)
+            : normalizeCmp(prevRaw);
+        const nextCmp =
+          key === 'TANGGAL KEDATANGAN' ||
+          key === 'TANGGAL' ||
+          key === 'TANGGAL LAHIR' ||
+          key === 'TANGGAL KEPULANGAN' ||
+          key === 'TANGGAL SEHARUSNYA PULANG'
+            ? toDateInputValue(nextVal as string)
+            : normalizeCmp(nextVal);
+        if (nextCmp !== prevCmp) {
+          changedFields[key] = nextVal;
+        }
+      });
 
-      if (!isEditMode) {
-        onRecordCreatedByMe?.({
-          rowNumber: savedRow ?? null,
-          noRekamMedis: String(konselorPayload.identitas['NO REKAM MEDIS'] || '').trim(),
-          namaLengkap: trimmedName,
+      const queueItems: SyncQueueItem[] = [];
+      const hasDeletes =
+        Array.isArray(konselorPayload.deletedPhotoUrls) &&
+        konselorPayload.deletedPhotoUrls.length > 0;
+
+      // 1. Antrian TEKS (selalu dikirim duluan)
+      if (Object.keys(changedFields).length > 0 || hasDeletes) {
+        queueItems.push({
+          idAntrian: generateQueueId(),
+          type: 'text',
+          status: 'pending',
+          noRekamMedis,
+          namaKlien: trimmedName,
+          namaKonselor,
+          waktuInput,
+          rowNumber: konselorPayload.rowNumber,
+          originalNamaLengkap: konselorPayload.originalNamaLengkap,
+          changedFields,
+          deletedPhotoUrls: konselorPayload.deletedPhotoUrls,
+          createdById: konselorPayload.createdById,
+          createdByName: konselorPayload.createdByName,
+          dischargedById: konselorPayload.dischargedById,
+          dischargedByName: konselorPayload.dischargedByName,
+          attempts: 0,
+          createdAt: waktuInput,
         });
       }
 
-      const finalDatang = String(
-        res.fotoKedatanganUrl ?? konselorPayload.foto.datang?.existingUrl ?? ''
-      ).trim();
-      const finalKonseling = String(
-        res.fotoKonselingUrl ?? konselorPayload.foto.konseling?.existingUrl ?? ''
-      ).trim();
-      const finalPulang = String(
-        res.fotoKepulanganUrl ?? konselorPayload.foto.pulang?.existingUrl ?? ''
-      ).trim();
-      const finalKtp = String(
-        res.fotoKtpUrl ?? konselorPayload.foto.ktp?.existingUrl ?? ''
-      ).trim();
-      const finalKk = String(
-        res.fotoKkUrl ?? konselorPayload.foto.kk?.existingUrl ?? ''
-      ).trim();
+      // 2. Antrian DOKUMEN terpisah per file sebagai Blob (BUKAN base64)
+      const safeClientTag =
+        trimmedName.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'Klien';
+      const safeRmTag = noRekamMedis
+        .replace(/[^a-zA-Z0-9_-]+/g, '_')
+        .replace(/^_+|_+$/g, '');
+
+      const allSlots = [...photoSlots.slice(0, 3), ...docPhotoSlots.slice(0, 2)];
+      allSlots.forEach((slot, idx) => {
+        if (!slot.offlineBlob || !slot.offlineBlob.blob) return;
+        const meta = getPhotoCategoryMeta(slot.category);
+        const colTag = meta.columnKey.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+        const prefixedFileName = [safeClientTag, safeRmTag, colTag, slot.offlineBlob.fileName]
+          .filter(Boolean)
+          .join('_');
+        queueItems.push({
+          idAntrian: generateQueueId(),
+          type: 'document',
+          status: 'pending',
+          noRekamMedis,
+          namaKlien: trimmedName,
+          namaKonselor,
+          waktuInput,
+          rowNumber: konselorPayload.rowNumber,
+          jenisDokumen: slot.category,
+          columnKey: meta.columnKey,
+          folderId: meta.folderId,
+          fileName: prefixedFileName,
+          mimeType: slot.offlineBlob.mimeType,
+          fileBlob: slot.offlineBlob.blob,
+          attempts: 0,
+          createdAt: new Date(Date.now() + idx + 1).toISOString(),
+        });
+      });
 
       const updatedRecord: ClientRecord = {
         ...form,
@@ -2596,51 +2855,49 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
         ...konselorPayload.identitas,
         ...konselorPayload.alamat,
         ...konselorPayload.riwayat,
-        'FOTO KEDATANGAN': finalDatang,
-        'FOTO KONSELING': finalKonseling,
-        'FOTO KEPULANGAN': finalPulang,
-        'FOTO KTP / SIM / PASPOR': finalKtp,
-        'FOTO KK': finalKk,
-        _rowNumber: savedRow,
+        _rowNumber: konselorPayload.rowNumber,
         _createdById: editingClient?._createdById || loggedInStaff?.id,
         _createdByName: editingClient?._createdByName || loggedInStaff?.name,
       };
 
-      const serverPhotoWarnings = Array.isArray(res.photoErrors)
-        ? res.photoErrors.filter(Boolean)
-        : [];
-      const warningParts: string[] = [];
-      if (serverPhotoWarnings.length > 0) {
-        warningParts.push(
-          `Sebagian foto gagal masuk ke Google Drive: ${serverPhotoWarnings.join('; ')}`
-        );
-      } else if (res.warning) {
-        warningParts.push(res.warning);
+      if (queueItems.length > 0) {
+        await enqueueSyncItems(queueItems);
       }
-      if (res.konselorSupported !== true) {
-        warningParts.push(
-          'Perbarui Code.gs di Pengaturan & Deploy Versi Baru di Apps Script agar penyimpanan 1x request Konselor aktif penuh.'
-        );
-      }
-      const combinedWarning =
-        warningParts.length > 0 ? warningParts.join(' | ') : undefined;
 
+      if (!isEditMode) {
+        onRecordCreatedByMe?.({
+          rowNumber: konselorPayload.rowNumber ?? null,
+          noRekamMedis,
+          namaLengkap: trimmedName,
+        });
+      }
+
+      clearDraftStorage();
       clearFormStateAfterSave();
+
+      // Langsung tutup form tanpa menunggu upload/loading!
       onSuccess(
         trimmedName,
         isEditMode,
-        combinedWarning,
-        `Data klien "${trimmedName}" berhasil disimpan ke Google Spreadsheet.`,
-        updatedRecord
+        undefined,
+        queueItems.length > 0
+          ? 'Tersimpan, menunggu terkirim'
+          : 'Tidak ada perubahan baru untuk dikirim.',
+        updatedRecord,
+        true
       );
+
+      if (queueItems.length > 0) {
+        // Trigger sinkronisasi otomatis di belakang layar (fire-and-forget)
+        void requestBackgroundSync();
+        void syncQueue();
+      }
     } catch (saveErr) {
       setErrorMsg(
         saveErr instanceof Error
           ? saveErr.message
-          : 'Terjadi kesalahan saat menyimpan data ke Google Spreadsheet.'
+          : 'Gagal menyimpan data ke penyimpanan HP. Coba lagi.'
       );
-    } finally {
-      setIsSubmitting(false);
     }
   };
 
@@ -2875,8 +3132,20 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     const allowUpload = opts.allowUpload !== false;
     const showUrlInput = opts.showUrlInput !== false;
     const activeDriveId = getStoredDriveFileIdForCategory(slot.category, slot.existingUrl);
-    const hasPhoto = Boolean(slot.photoData || slot.existingUrl.trim());
+    const hasPhoto = Boolean(slot.photoData || slot.offlineBlob || slot.existingUrl.trim());
     const driveDeletedNotice = driveDeleteNoticeBySlot[slot.id];
+    const clientRmForBadge = String(
+      form['NO REKAM MEDIS'] || editingClient?.['NO REKAM MEDIS'] || ''
+    ).trim();
+    const docQueueStatus = !isSuperAdmin ? getClientStatus(clientRmForBadge) : null;
+    const isThisDocPending = Boolean(
+      docQueueStatus?.pendingDocs.includes(slot.category)
+    );
+    const isThisDocSent = Boolean(
+      !isThisDocPending &&
+        (docQueueStatus?.sentDocs.includes(slot.category) ||
+          (!slot.offlineBlob && slot.existingUrl.trim()))
+    );
 
     return (
       <div
@@ -2901,6 +3170,18 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
               )}
               <span className="text-xs font-bold text-slate-900">{opts.title}</span>
               <span className="text-[11px] text-slate-500">({labelText})</span>
+              {!isSuperAdmin && isThisDocPending && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 border border-amber-300 text-[10px] font-bold">
+                  <Clock className="w-3 h-3" />
+                  Pending
+                </span>
+              )}
+              {!isSuperAdmin && isThisDocSent && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#8CC63F]/20 text-[#3E1252] border border-[#6AAE1F]/40 text-[10px] font-bold">
+                  <CheckCircle2 className="w-3 h-3 text-[#6AAE1F]" />
+                  Terkirim
+                </span>
+              )}
             </div>
             {opts.subtitle && (
               <p className="text-[11px] text-slate-500 mt-1">{opts.subtitle}</p>
@@ -3056,7 +3337,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
               <input
                 id={inputId}
                 type="file"
-                accept="image/*"
+                accept={!isSuperAdmin ? 'image/*,application/pdf,.pdf' : 'image/*'}
                 onChange={(e) => void handleSlotPhotoChange(slot.id, e)}
                 className="sr-only"
               />
@@ -3072,7 +3353,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                   <>
                     <Loader2 className="w-5 h-5 text-[#6AAE1F] animate-spin mb-1" />
                     <span className="text-xs font-medium text-slate-700">
-                      Mengompres gambar...
+                      Memproses file...
                     </span>
                   </>
                 ) : (
@@ -3086,9 +3367,11 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                       {hasPhoto ? `Ganti ${meta.columnKey}` : `Pilih ${meta.columnKey}`}
                     </span>
                     <span className="text-[11px] text-slate-500 mt-0.5">
-                      {slot.category === 'ktp' || slot.category === 'kk'
-                        ? 'Kompresi maks. 1200px · Kualitas 70%'
-                        : 'JPG / PNG / WebP · Maks. 800px'}
+                      {!isSuperAdmin
+                        ? 'Foto maks. 1200px (JPEG 0.75) · PDF maks. 5 MB'
+                        : slot.category === 'ktp' || slot.category === 'kk'
+                          ? 'Kompresi maks. 1200px · Kualitas 70%'
+                          : 'JPG / PNG / WebP · Maks. 800px'}
                     </span>
                   </>
                 )}
@@ -3097,7 +3380,53 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
           )}
 
           <div className="rounded-xl border border-slate-200 bg-[#F7F9F2]/60 p-2.5">
-            {slot.photoData ? (
+            {slot.offlineBlob ? (
+              <div className="flex items-center gap-3">
+                {slot.offlineBlob.mimeType === 'application/pdf' ? (
+                  <div className="w-16 h-16 rounded-xl bg-[#5E217A]/10 border border-[#5E217A]/25 flex flex-col items-center justify-center shrink-0 text-[#5E217A]">
+                    <FileText className="w-7 h-7" />
+                    <span className="text-[9px] font-bold">PDF</span>
+                  </div>
+                ) : (
+                  <img
+                    src={slot.previewUrl || ''}
+                    alt={labelText}
+                    className="w-16 h-16 rounded-xl object-cover border border-slate-200 shrink-0"
+                  />
+                )}
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <p className="text-xs font-semibold text-slate-900 truncate">
+                    {slot.offlineBlob.fileName}
+                  </p>
+                  <p className="text-[11px] text-slate-500 font-mono tabular-nums">
+                    {slot.offlineBlob.width && slot.offlineBlob.height
+                      ? `${slot.offlineBlob.width}×${slot.offlineBlob.height}px · `
+                      : 'PDF · '}
+                    {slot.offlineBlob.sizeKB} KB · Siap dikirim
+                  </p>
+                  {allowUpload && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label
+                        htmlFor={inputId}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#5E217A] hover:bg-[#3E1252] text-white text-[11px] font-semibold cursor-pointer transition"
+                      >
+                        <RefreshCw className="w-3 h-3" />
+                        <span>Ganti</span>
+                      </label>
+                      <button
+                        type="button"
+                        disabled={clearingSlotId === slot.id || isSubmitting || isStepSyncing}
+                        onClick={() => void handleClearSlotPhoto(slot.id)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold transition disabled:opacity-50"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        <span>Hapus</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : slot.photoData ? (
               <div className="flex items-center gap-3">
                 <img
                   src={slot.photoData.dataUrl}

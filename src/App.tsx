@@ -9,6 +9,7 @@ import {
   BarChart3,
   Bell,
   CheckCircle2,
+  Clock,
   Download,
   ExternalLink,
   HelpCircle,
@@ -23,6 +24,7 @@ import {
   Table,
   TrendingUp,
   Users,
+  WifiOff,
   X,
 } from 'lucide-react';
 import { ClientRecord } from './types/client';
@@ -81,6 +83,8 @@ import {
   StaffMember,
   StaffSettingsView,
 } from './components/StaffSettingsView';
+import { PWAInstallBanner } from './components/PWAInstallBanner';
+import { useOfflineSync } from './hooks/useOfflineSync';
 
 type MainView = 'dashboard' | 'klien' | 'notifikasi' | 'laporan' | 'impor' | 'pengaturan';
 type KlienSubView = 'daftar' | 'spreadsheet';
@@ -201,6 +205,12 @@ export default function App() {
   const [notifTick, setNotifTick] = useState(0);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [toastVariant, setToastVariant] = useState<'success' | 'warning'>('success');
+  const {
+    pendingCount: offlinePendingCount,
+    isSyncing: isOfflineSyncing,
+    isOnline: isDeviceOnline,
+    triggerSyncNow,
+  } = useOfflineSync(true);
   const [staffMembers, setStaffMembers] = useState<StaffMember[]>(() => {
     try {
       const saved = localStorage.getItem(STAFF_STORAGE_KEY);
@@ -929,7 +939,8 @@ export default function App() {
     isEdit = false,
     photoWarning?: string,
     customSuccessMessage?: string,
-    savedRecord?: ClientRecord
+    savedRecord?: ClientRecord,
+    isOfflineQueued = false
   ) => {
     const prevEditing = editingClient;
     setIsFormModalOpen(false);
@@ -970,7 +981,9 @@ export default function App() {
             : `Data klien "${savedName}" berhasil disimpan ke Google Spreadsheet.`)
       );
     }
-    await loadClients(true);
+    if (!isOfflineQueued) {
+      await loadClients(true);
+    }
   };
 
   const handleUpdateBrandLogo = async (nextLogo: string | null) => {
@@ -1351,6 +1364,35 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            <PWAInstallBanner variant="header-button" />
+            {(offlinePendingCount > 0 || !isDeviceOnline) && (
+              <button
+                type="button"
+                onClick={() => void triggerSyncNow()}
+                title={
+                  !isDeviceOnline
+                    ? 'Sedang offline — data tersimpan aman di HP'
+                    : `${offlinePendingCount} data menunggu terkirim — ketuk untuk kirim sekarang`
+                }
+                aria-label="Status antrian sinkronisasi"
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition shrink-0 ${
+                  !isDeviceOnline
+                    ? 'bg-rose-50 border-rose-200 text-rose-700'
+                    : 'bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100'
+                }`}
+              >
+                {!isDeviceOnline ? (
+                  <WifiOff className="w-3.5 h-3.5 shrink-0" />
+                ) : isOfflineSyncing ? (
+                  <RefreshCw className="w-3.5 h-3.5 shrink-0 animate-spin" />
+                ) : (
+                  <Clock className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span className="tabular-nums">
+                  {offlinePendingCount > 0 ? `${offlinePendingCount} Pending` : 'Offline'}
+                </span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => handleSelectView('notifikasi')}
@@ -1440,12 +1482,14 @@ export default function App() {
         </nav>
 
         <div className="p-3 border-t border-white/25 space-y-2">
+          <PWAInstallBanner variant="sidebar" />
           <button
             type="button"
             onClick={() => {
               void loadClients();
               void loadProblemReports();
               void syncStaffWithServer(false);
+              void triggerSyncNow();
             }}
             disabled={isLoading}
             className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-white bg-[#6AAE1F] hover:bg-[#5E217A] rounded-xl transition disabled:opacity-50"
@@ -1466,6 +1510,7 @@ export default function App() {
 
       {/* Main Content Area */}
       <div className="md:pl-60 pb-24 md:pb-12">
+        <PWAInstallBanner variant="ios-banner" />
         <main className="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-5">
           {/* Screen 1: Dashboard (Statistik + Diagram Kedatangan Klien, tanpa daftar klien) */}
           {activeView === 'dashboard' && (
@@ -2263,8 +2308,22 @@ export default function App() {
           setFormInitialTab(undefined);
         }}
         onStepSynced={() => void loadClients()}
-        onSuccess={(name, isEdit, photoWarning, customSuccessMessage, savedRecord) =>
-          void handleFormSuccess(name, isEdit, photoWarning, customSuccessMessage, savedRecord)
+        onSuccess={(
+          name,
+          isEdit,
+          photoWarning,
+          customSuccessMessage,
+          savedRecord,
+          isOfflineQueued
+        ) =>
+          void handleFormSuccess(
+            name,
+            isEdit,
+            photoWarning,
+            customSuccessMessage,
+            savedRecord,
+            isOfflineQueued
+          )
         }
       />
 

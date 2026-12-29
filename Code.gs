@@ -2821,6 +2821,359 @@ function saveKonselorRecordFast(payload) {
   });
 }
 
+var SHEET_QUEUE_LOG = 'Log_Antrian';
+
+function getQueueLogSheet() {
+  var ss = getSpreadsheet();
+  var sheet = findSheetByNameInsensitive(ss, SHEET_QUEUE_LOG);
+  if (!sheet) {
+    sheet = ss.insertSheet(SHEET_QUEUE_LOG);
+    sheet.getRange(1, 1, 1, 6).setValues([[
+      'ID_ANTRIAN',
+      'TIPE',
+      'NO_REKAM_MEDIS',
+      'NAMA_KONSELOR',
+      'WAKTU_INPUT_HP',
+      'WAKTU_TERIMA_SERVER',
+    ]]);
+    sheet.setFrozenRows(1);
+    try {
+      sheet.hideSheet();
+    } catch (e) {
+      // Abaikan jika tidak bisa menyembunyikan sheet
+    }
+  }
+  return sheet;
+}
+
+function hasProcessedQueueId(idAntrian) {
+  var cleanId = String(idAntrian || '').trim();
+  if (!cleanId) return false;
+  var sheet = getQueueLogSheet();
+  var lastRow = sheet.getLastRow();
+  if (lastRow < 2) return false;
+  // Cek dari baris paling bawah (paling sering duplikat berada di baris terbaru)
+  var values = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
+  for (var i = values.length - 1; i >= 0; i--) {
+    if (String(values[i][0] || '').trim() === cleanId) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function recordProcessedQueueId(idAntrian, tipe, noRekamMedis, namaKonselor, waktuInput) {
+  var cleanId = String(idAntrian || '').trim();
+  if (!cleanId) return;
+  var sheet = getQueueLogSheet();
+  sheet.appendRow([
+    cleanId,
+    String(tipe || ''),
+    String(noRekamMedis || ''),
+    String(namaKonselor || ''),
+    String(waktuInput || ''),
+    new Date().toISOString(),
+  ]);
+}
+
+function findRowNumberStrictlyByRm(sheet, headers, map, noRekamMedis, dataStartRow) {
+  var targetRm = String(noRekamMedis || '').replace(/\s+/g, ' ').trim().toUpperCase();
+  if (!targetRm) return 0;
+  var rmColIdx = map['NO REKAM MEDIS'];
+  if (rmColIdx === undefined) return 0;
+  var lastRow = sheet.getLastRow();
+  if (lastRow < dataStartRow) return 0;
+  var rmValues = sheet.getRange(dataStartRow, rmColIdx + 1, lastRow - dataStartRow + 1, 1).getValues();
+  for (var i = 0; i < rmValues.length; i++) {
+    var cellRm = String(rmValues[i][0] || '').replace(/\s+/g, ' ').trim().toUpperCase();
+    if (cellRm && cellRm === targetRm) {
+      return dataStartRow + i;
+    }
+  }
+  return 0;
+}
+
+function handleKonselorOfflineTextSync(payload) {
+  var idAntrian = String(payload.idAntrian || '').trim();
+  var noRekamMedis = String(payload.noRekamMedis || '').trim();
+  var namaKonselor = String(payload.namaKonselor || '').trim();
+  var waktuInput = String(payload.waktuInput || new Date().toISOString()).trim();
+
+  if (idAntrian && hasProcessedQueueId(idAntrian)) {
+    return jsonOut({
+      status: 'success',
+      offlineSyncSupported: true,
+      duplicateIgnored: true,
+      idAntrian: idAntrian,
+      message: 'Kiriman teks duplikat diabaikan (sudah pernah diproses).',
+    });
+  }
+
+  var sheet = getClientsSheetFast();
+  var headerRow = findClientHeaderRowFast(sheet);
+  if (!headerRow) {
+    sheet = getClientsSheet();
+    headerRow = findClientHeaderRow(sheet) || CLIENT_HEADER_ROW;
+  }
+  var dataStartRow = headerRow + 1;
+  var lastCol = sheet.getLastColumn();
+  var headers = sheet.getRange(headerRow, 1, 1, lastCol).getValues()[0].map(function (h) {
+    return String(h || '').replace(/\s+/g, ' ').trim();
+  });
+  var map = getHeaderMap(headers);
+
+  var targetRow = findRowNumberStrictlyByRm(sheet, headers, map, noRekamMedis, dataStartRow);
+  if (targetRow < dataStartRow) {
+    return jsonOut({
+      status: 'error',
+      offlineSyncSupported: true,
+      message: 'Baris klien dengan No. Rekam Medis "' + noRekamMedis + '" belum ditemukan di Spreadsheet. Tidak membuat baris baru.',
+    });
+  }
+
+  var existingRowArr = sheet.getRange(targetRow, 1, 1, headers.length).getValues()[0];
+  var existingStatus = map['STATUS KEPULANGAN'] !== undefined
+    ? String(existingRowArr[map['STATUS KEPULANGAN']] || '').trim().toUpperCase()
+    : '';
+  var existingPulangYmd = map['TANGGAL KEPULANGAN'] !== undefined
+    ? formatDateYmd(existingRowArr[map['TANGGAL KEPULANGAN']])
+    : '';
+  var alreadyDischarged = existingStatus === 'DIPULANGKAN';
+
+  var adminLockedCols = {
+    'NAMA KONSELOR': true,
+    'NAMA SEMENTARA': true,
+    'PENJELASAN DARI GRUP': true,
+    'TANGGAL KEDATANGAN': true,
+    'TANGGAL': true,
+    'BULAN': true,
+    'SUMBER PASIEN': true,
+    'SUMBER BIAYA': true,
+    'NO REKAM MEDIS': true,
+    'L/P': true,
+    'TANGGAL SEHARUSNYA PULANG': true,
+    'JUMLAH HARI SEHARUSNYA': true,
+  };
+
+  var changedFields = (payload.changedFields && typeof payload.changedFields === 'object')
+    ? payload.changedFields
+    : {};
+  var merged = {};
+  for (var key in changedFields) {
+    if (Object.prototype.hasOwnProperty.call(changedFields, key) && changedFields[key] !== undefined) {
+      merged[key] = changedFields[key];
+    }
+  }
+  if (merged['SHABU'] !== undefined && map['SHABU'] === undefined && map['SABU'] !== undefined) {
+    merged['SABU'] = merged['SHABU'];
+  }
+  if (merged['EKSTASI'] !== undefined && map['EKSTASI'] === undefined && map['EXTASI'] !== undefined) {
+    merged['EXTASI'] = merged['EKSTASI'];
+  }
+
+  var rowOut = existingRowArr.slice();
+  for (var k = 0; k < headers.length; k++) {
+    var hKey = headers[k];
+    if (!hKey) continue;
+    if (alreadyDischarged && (
+      hKey === 'STATUS KEPULANGAN' ||
+      hKey === 'TANGGAL KEPULANGAN' ||
+      hKey === '23 HARI' ||
+      hKey === 'LAMA PERAWATAN' ||
+      hKey === 'JML PULANG' ||
+      hKey === 'ALASAN PULANG' ||
+      hKey === 'CATATAN KEPULANGAN'
+    )) {
+      continue;
+    }
+    if (adminLockedCols[hKey] && String(existingRowArr[k] || '').trim() !== '') {
+      continue;
+    }
+    if (Object.prototype.hasOwnProperty.call(merged, hKey)) {
+      rowOut[k] = merged[hKey];
+    }
+  }
+
+  var arrivalYmd = formatDateYmd(rowOut[map['TANGGAL KEDATANGAN']] || rowOut[map['TANGGAL']]);
+  var actualPulangYmd = map['TANGGAL KEPULANGAN'] !== undefined
+    ? formatDateYmd(rowOut[map['TANGGAL KEPULANGAN']])
+    : '';
+  if (!alreadyDischarged && arrivalYmd && actualPulangYmd) {
+    var effectiveDays = calcDaysBetweenYmd(arrivalYmd, actualPulangYmd);
+    if (effectiveDays !== null) {
+      if (map['LAMA PERAWATAN'] !== undefined && !String(rowOut[map['LAMA PERAWATAN']] || '').trim()) {
+        rowOut[map['LAMA PERAWATAN']] = effectiveDays + ' Hari';
+      }
+      if (map['JML PULANG'] !== undefined && map['LAMA PERAWATAN'] !== undefined) {
+        rowOut[map['JML PULANG']] = rowOut[map['LAMA PERAWATAN']];
+      }
+      if (map['23 HARI'] !== undefined) {
+        rowOut[map['23 HARI']] = calc23HariString(arrivalYmd, actualPulangYmd);
+      }
+    }
+  }
+
+  sheet.getRange(targetRow, 1, 1, headers.length).setValues([rowOut]);
+
+  var deletedList = Array.isArray(payload.deletedPhotoUrls) ? payload.deletedPhotoUrls : [];
+  if (deletedList.length > 0) {
+    trashDriveFilesFromUrls(deletedList);
+  }
+
+  var finalStatusUpper = map['STATUS KEPULANGAN'] !== undefined
+    ? String(rowOut[map['STATUS KEPULANGAN']] || '').trim().toUpperCase()
+    : '';
+  if (!alreadyDischarged && !existingPulangYmd && (finalStatusUpper === 'DIPULANGKAN' || Boolean(actualPulangYmd))) {
+    var notifDays = (arrivalYmd && actualPulangYmd) ? calcDaysBetweenYmd(arrivalYmd, actualPulangYmd) : null;
+    var notifName = String(
+      (map['NAMA LENGKAP'] !== undefined ? rowOut[map['NAMA LENGKAP']] : '') ||
+      (map['NAMA SEMENTARA'] !== undefined ? rowOut[map['NAMA SEMENTARA']] : '') ||
+      'Klien'
+    ).trim();
+    var notifKonselor = map['NAMA KONSELOR'] !== undefined ? String(rowOut[map['NAMA KONSELOR']] || '').trim() : namaKonselor;
+    recordDischargeNotification({
+      id: 'dchg-' + Date.now() + '-' + Math.floor(Math.random() * 10000),
+      clientName: notifName,
+      noRekamMedis: noRekamMedis,
+      tanggalKedatangan: arrivalYmd,
+      tanggalKepulangan: actualPulangYmd,
+      lamaPerawatan: map['LAMA PERAWATAN'] !== undefined ? String(rowOut[map['LAMA PERAWATAN']] || '').trim() : '',
+      status23Hari: map['23 HARI'] !== undefined ? String(rowOut[map['23 HARI']] || '').trim() : '',
+      daysCount: notifDays,
+      konselorName: notifKonselor,
+      dischargedById: String(payload.dischargedById || payload.createdById || '').trim(),
+      dischargedByName: String(payload.dischargedByName || payload.createdByName || notifKonselor || 'Konselor').trim(),
+      rowNumber: targetRow,
+      createdAt: waktuInput || new Date().toISOString(),
+    });
+  }
+
+  recordProcessedQueueId(idAntrian, 'text', noRekamMedis, namaKonselor, waktuInput);
+
+  return jsonOut({
+    status: 'success',
+    action: 'updated',
+    offlineSyncSupported: true,
+    idAntrian: idAntrian,
+    rowNumber: targetRow,
+    waktuInput: waktuInput,
+    message: 'Perubahan teks Konselor berhasil diperbarui berdasarkan No. RM.',
+  });
+}
+
+function handleKonselorOfflineDocUpload(payload) {
+  var idAntrian = String(payload.idAntrian || '').trim();
+  var noRekamMedis = String(payload.noRekamMedis || '').trim();
+  var namaKonselor = String(payload.namaKonselor || '').trim();
+  var waktuInput = String(payload.waktuInput || new Date().toISOString()).trim();
+  var jenisDokumen = String(payload.jenisDokumen || '').trim().toLowerCase();
+  var mimeType = String(payload.mimeType || 'image/jpeg').trim();
+  var fileName = String(payload.fileName || ('dokumen_' + jenisDokumen + '_' + Date.now())).trim();
+  var fileBase64 = String(payload.fileBase64 || '').trim();
+
+  if (idAntrian && hasProcessedQueueId(idAntrian)) {
+    return jsonOut({
+      status: 'success',
+      offlineSyncSupported: true,
+      duplicateIgnored: true,
+      idAntrian: idAntrian,
+      message: 'Unggahan dokumen duplikat diabaikan (sudah pernah diproses).',
+    });
+  }
+
+  if (!fileBase64) {
+    return jsonOut({
+      status: 'error',
+      offlineSyncSupported: true,
+      message: 'Data file dokumen kosong.',
+    });
+  }
+
+  // Batas aman PDF maks 5 MB (sekitar 6.990.506 karakter base64)
+  if (mimeType === 'application/pdf' && fileBase64.length > 7200000) {
+    return jsonOut({
+      status: 'error',
+      offlineSyncSupported: true,
+      message: 'Ukuran file PDF melebihi batas maksimal 5 MB.',
+    });
+  }
+
+  var colMapByCat = {
+    datang: 'FOTO KEDATANGAN',
+    konseling: 'FOTO KONSELING',
+    pulang: 'FOTO KEPULANGAN',
+    ktp: 'FOTO KTP / SIM / PASPOR',
+    kk: 'FOTO KK',
+  };
+  var columnKey = colMapByCat[jenisDokumen] || String(payload.columnKey || '').trim();
+  if (!columnKey) {
+    return jsonOut({
+      status: 'error',
+      offlineSyncSupported: true,
+      message: 'Jenis dokumen tidak dikenali: ' + jenisDokumen,
+    });
+  }
+
+  var sheet = getClientsSheetFast();
+  var headerRow = findClientHeaderRowFast(sheet);
+  if (!headerRow) {
+    sheet = getClientsSheet();
+    headerRow = findClientHeaderRow(sheet) || CLIENT_HEADER_ROW;
+  }
+  var dataStartRow = headerRow + 1;
+  var lastCol = sheet.getLastColumn();
+  var headers = sheet.getRange(headerRow, 1, 1, lastCol).getValues()[0].map(function (h) {
+    return String(h || '').replace(/\s+/g, ' ').trim();
+  });
+  var map = getHeaderMap(headers);
+
+  var targetRow = findRowNumberStrictlyByRm(sheet, headers, map, noRekamMedis, dataStartRow);
+  if (targetRow < dataStartRow) {
+    return jsonOut({
+      status: 'error',
+      offlineSyncSupported: true,
+      message: 'Baris klien dengan No. Rekam Medis "' + noRekamMedis + '" belum ditemukan di Spreadsheet.',
+    });
+  }
+
+  var folderId = getFolderIdForPhotoCategory(jenisDokumen, payload.folderId || '');
+  var uploadedUrl = saveBase64ToDrive(folderId, fileName, mimeType, fileBase64);
+
+  var colIdx = map[columnKey];
+  if (colIdx !== undefined) {
+    sheet.getRange(targetRow, colIdx + 1).setValue(uploadedUrl);
+  }
+
+  // Segarkan ringkasan kolom FOTO lama jika ada perubahan foto datang/konseling/pulang
+  if (map['FOTO'] !== undefined && (jenisDokumen === 'datang' || jenisDokumen === 'konseling' || jenisDokumen === 'pulang')) {
+    var rowSnap = sheet.getRange(targetRow, 1, 1, headers.length).getValues()[0];
+    var fDat = map['FOTO KEDATANGAN'] !== undefined ? String(rowSnap[map['FOTO KEDATANGAN']] || '').trim() : '';
+    var fKon = map['FOTO KONSELING'] !== undefined ? String(rowSnap[map['FOTO KONSELING']] || '').trim() : '';
+    var fPul = map['FOTO KEPULANGAN'] !== undefined ? String(rowSnap[map['FOTO KEPULANGAN']] || '').trim() : '';
+    var leg = [];
+    if (fDat) leg.push('Foto Kedatangan: ' + fDat);
+    if (fKon) leg.push('Foto Konseling: ' + fKon);
+    if (fPul) leg.push('Foto Kepulangan: ' + fPul);
+    sheet.getRange(targetRow, map['FOTO'] + 1).setValue(leg.join(' | '));
+  }
+
+  recordProcessedQueueId(idAntrian, 'doc:' + jenisDokumen, noRekamMedis, namaKonselor, waktuInput);
+
+  return jsonOut({
+    status: 'success',
+    action: 'documentUploaded',
+    offlineSyncSupported: true,
+    idAntrian: idAntrian,
+    rowNumber: targetRow,
+    jenisDokumen: jenisDokumen,
+    columnKey: columnKey,
+    fileUrl: uploadedUrl,
+    url: uploadedUrl,
+    waktuInput: waktuInput,
+    message: 'Dokumen ' + columnKey + ' berhasil diunggah ke Google Drive.',
+  });
+}
+
 function doPost(e) {
   var lock = LockService.getScriptLock();
   lock.waitLock(25000);
@@ -2828,6 +3181,14 @@ function doPost(e) {
     var rawBody = (e && e.postData && e.postData.contents) ? e.postData.contents : '{}';
     var payload = JSON.parse(rawBody);
     var action = String(payload.action || 'create').trim();
+
+    if (action === 'konselorOfflineSync') {
+      return handleKonselorOfflineTextSync(payload);
+    }
+
+    if (action === 'konselorOfflineUploadDoc') {
+      return handleKonselorOfflineDocUpload(payload);
+    }
 
     if (action === 'saveKonselor' || (payload.konselor && payload.identitas && payload.alamat && payload.riwayat)) {
       return saveKonselorRecordFast(payload);

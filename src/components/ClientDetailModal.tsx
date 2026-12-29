@@ -4,6 +4,7 @@ import autoTable from 'jspdf-autotable';
 import {
   AlertTriangle,
   CheckCircle2,
+  Clock,
   Download,
   FileText,
   Loader2,
@@ -17,8 +18,11 @@ import {
   ALL_55_COLUMNS,
   ClientPostPayload,
   ClientRecord,
+  DOCUMENT_PHOTO_OPTIONS,
+  PHOTO_CATEGORY_OPTIONS,
   SECTION_METADATA,
 } from '../types/client';
+import { useOfflineSync } from '../hooks/useOfflineSync';
 import { saveClient } from '../services/api';
 import {
   calculate23HariStatus,
@@ -82,6 +86,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
 }) => {
   const [activeFilterSection, setActiveFilterSection] = useState<'all' | 1 | 2 | 3 | 4 | 5>('all');
   const [pdfSavedToast, setPdfSavedToast] = useState(false);
+  const { getClientStatus } = useOfflineSync(false);
 
   const [isDischargeModalOpen, setIsDischargeModalOpen] = useState(false);
   const [dischargeDate, setDischargeDate] = useState<string>(() => getTodayIso());
@@ -451,6 +456,65 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
 
           {/* Konten Detail (Tanpa Foto Sama Sekali) */}
           <div className="p-5 overflow-y-auto space-y-4 text-sm flex-1">
+            {(() => {
+              const syncStat = getClientStatus(client['NO REKAM MEDIS']);
+              const docItems = [...PHOTO_CATEGORY_OPTIONS, ...DOCUMENT_PHOTO_OPTIONS];
+              const hasAnyDocStatus = docItems.some((d) => {
+                const url = String(client[d.columnKey] || '').trim();
+                return (
+                  Boolean(url) ||
+                  syncStat.pendingDocs.includes(d.id) ||
+                  syncStat.sentDocs.includes(d.id)
+                );
+              });
+              if (syncStat.status === 'none' && !hasAnyDocStatus) return null;
+              return (
+                <div className="p-3.5 bg-white rounded-xl border border-slate-200 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-[#5E217A]">
+                      Status Sinkronisasi Data &amp; Dokumen
+                    </span>
+                    {syncStat.status === 'pending' ? (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 border border-amber-300 text-[10px] font-bold">
+                        <Clock className="w-3 h-3" />
+                        Pending ({syncStat.pendingCount})
+                      </span>
+                    ) : syncStat.status === 'sent' ? (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#8CC63F]/20 text-[#3E1252] border border-[#6AAE1F]/40 text-[10px] font-bold">
+                        <CheckCircle2 className="w-3 h-3 text-[#6AAE1F]" />
+                        Terkirim
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {docItems.map((doc) => {
+                      const isPending = syncStat.pendingDocs.includes(doc.id);
+                      const hasServerUrl = Boolean(String(client[doc.columnKey] || '').trim());
+                      const isSent = !isPending && (syncStat.sentDocs.includes(doc.id) || hasServerUrl);
+                      if (!isPending && !isSent) return null;
+                      return (
+                        <span
+                          key={doc.id}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold border ${
+                            isPending
+                              ? 'bg-amber-50 text-amber-800 border-amber-300'
+                              : 'bg-[#F7F9F2] text-[#3E1252] border-[#6AAE1F]/40'
+                          }`}
+                        >
+                          {isPending ? (
+                            <Clock className="w-3 h-3 shrink-0" />
+                          ) : (
+                            <CheckCircle2 className="w-3 h-3 text-[#6AAE1F] shrink-0" />
+                          )}
+                          <span>{doc.label}:</span>
+                          <strong>{isPending ? 'Pending' : 'Terkirim'}</strong>
+                        </span>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
             {visibleSections.map((section) => {
               const cols = ALL_55_COLUMNS.filter(
                 (col) => col.section === section.id && !col.isPhoto
