@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { getTahapanScheduleFromArrival } from '../utils/tahapan';
 import {
   AlertCircle,
   ArrowLeft,
@@ -121,6 +122,14 @@ interface ClientFormModalProps {
     noRekamMedis: string;
     tanggalKedatangan: string;
     sumberPasien: string;
+    rowNumber?: number;
+  }) => void;
+  onNotifyAssignedAssistant?: (info: {
+    targetStaffName: string;
+    clientName: string;
+    noRekamMedis: string;
+    tanggalKedatangan: string;
+    assignedByName: string;
     rowNumber?: number;
   }) => void;
   onNotifyClientDischarged?: (info: {
@@ -351,6 +360,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
   onPushBackHistory,
   onRecordCreatedByMe,
   onNotifyAssignedCounselor,
+  onNotifyAssignedAssistant,
   onClose,
   onStepSynced,
   onSuccess,
@@ -2871,6 +2881,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
           namaLengkap: trimmedName,
         });
       }
+      maybeNotifyAssistantAfterSave(trimmedName, konselorPayload.rowNumber ?? null);
 
       clearDraftStorage();
       clearFormStateAfterSave();
@@ -2944,6 +2955,27 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     }
   };
 
+  const maybeNotifyAssistantAfterSave = (
+    savedName: string,
+    savedRowNumber?: number | null
+  ) => {
+    const assignedAssistant = String(form['ASST. KONSELOR'] || '').trim();
+    if (!assignedAssistant) return;
+    const prevAssistant = String(editingClient?.['ASST. KONSELOR'] || '').trim();
+    const shouldNotify =
+      !isEditMode || assignedAssistant.toLowerCase() !== prevAssistant.toLowerCase();
+    if (shouldNotify) {
+      onNotifyAssignedAssistant?.({
+        targetStaffName: assignedAssistant,
+        clientName: savedName,
+        noRekamMedis: String(form['NO REKAM MEDIS'] || '').trim(),
+        tanggalKedatangan: String(form['TANGGAL KEDATANGAN'] || '').trim(),
+        assignedByName: String(loggedInStaff?.name || form['NAMA KONSELOR'] || 'Konselor').trim(),
+        rowNumber: typeof savedRowNumber === 'number' ? savedRowNumber : undefined,
+      });
+    }
+  };
+
   const handleQuickSaveRegistration = async () => {
     if (!isSuperAdmin) return;
     setErrorMsg(null);
@@ -2998,6 +3030,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
         });
       }
       maybeNotifyCounselorAfterSave(trimmedName, savedRow);
+      maybeNotifyAssistantAfterSave(trimmedName, savedRow);
       clearDraftStorage();
       const counselorTarget = String(form['NAMA KONSELOR'] || '').trim();
       const successMsg = counselorTarget
@@ -3096,6 +3129,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
         }
       }
       maybeNotifyCounselorAfterSave(trimmedName, savedRow);
+      maybeNotifyAssistantAfterSave(trimmedName, savedRow);
       clearDraftStorage();
       setIsConfirmingSubmit(false);
       onSuccess(trimmedName, isEditMode, photoWarning);
@@ -3828,6 +3862,37 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                         isRegistrationLocked ? 'bg-slate-100 text-slate-600 cursor-not-allowed' : ''
                       }`}
                     />
+                    {isSuperAdmin && (() => {
+                      const sched = getTahapanScheduleFromArrival(form['TANGGAL KEDATANGAN']);
+                      return (
+                        <div className="mt-2.5 rounded-xl border border-[#8CC63F]/50 bg-[#F7F9F2] p-3 space-y-1.5">
+                          <div className="flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wide text-[#3E1252]">
+                            <Clock className="w-3.5 h-3.5 text-[#6AAE1F]" />
+                            <span>Jadwal Tahapan Otomatis</span>
+                          </div>
+                          {sched.asesmen ? (
+                            <div className="grid grid-cols-1 gap-1 text-xs text-slate-700">
+                              <div className="flex items-center justify-between gap-2">
+                                <span>Asesmen (+3 hari)</span>
+                                <strong className="font-mono text-[#3E1252]">{sched.asesmen}</strong>
+                              </div>
+                              <div className="flex items-center justify-between gap-2">
+                                <span>URICA dan WHOQOL Ke-1 (+7 hari)</span>
+                                <strong className="font-mono text-[#3E1252]">{sched.urica1}</strong>
+                              </div>
+                              <div className="flex items-center justify-between gap-2 text-slate-500">
+                                <span>URICA dan WHOQOL Ke-2 (opsional)</span>
+                                <strong className="font-mono text-slate-700">{sched.urica2}</strong>
+                              </div>
+                            </div>
+                          ) : (
+                            <p className="text-[11px] text-slate-500">
+                              Pilih Tanggal Kedatangan untuk menghitung batas tahapan otomatis.
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   <div>

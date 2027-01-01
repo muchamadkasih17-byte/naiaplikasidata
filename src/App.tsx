@@ -8,6 +8,7 @@ import {
   AlertTriangle,
   BarChart3,
   Bell,
+  Check,
   CheckCircle2,
   Clock,
   Download,
@@ -35,10 +36,35 @@ import {
   ProblemReportRecord,
   replyProblemReportInGas,
   saveStaffToGas,
+  saveTahapanStepToGas,
+  sendAssistantNotificationToGas,
+  setTahapanCukup1xInGas,
   submitProblemReportToGas,
   uploadBrandLogoToGas,
   uploadStaffAvatarToGas,
 } from './services/api';
+import {
+  AssistantAssignmentNotification,
+  TahapanClientRow,
+  TahapanCukup1xDecision,
+  TahapanStepKey,
+} from './types/tahapan';
+import {
+  addLocalAssistantNotification,
+  buildTahapanClientNotifCards,
+  createEmptyTahapanRow,
+  dismissAssistantNotification,
+  formatIsoToDdMmYyyy,
+  getStoredAssistantNotifications,
+  getStoredTahapanDecisions,
+  getStoredTahapanRows,
+  getTodayIsoLocal,
+  getUnreadAssistantNotificationsForStaff,
+  normalizeTahapanRm,
+  saveStoredAssistantNotifications,
+  saveStoredTahapanDecisions,
+  saveStoredTahapanRows,
+} from './utils/tahapan';
 import {
   addEarlyDischargeNotification,
   addStaffAssignmentNotification,
@@ -185,6 +211,15 @@ export default function App() {
   const [laporanSubView, setLaporanSubView] = useState<LaporanSubView>('diagram');
   const [loginPopupMode, setLoginPopupMode] = useState<'purple' | 'red' | 'admin_report' | null>(null);
   const [clients, setClients] = useState<ClientRecord[]>([]);
+  const [tahapanRows, setTahapanRows] = useState<TahapanClientRow[]>(() =>
+    getStoredTahapanRows()
+  );
+  const [tahapanDecisions, setTahapanDecisions] = useState<
+    Record<string, TahapanCukup1xDecision>
+  >(() => getStoredTahapanDecisions());
+  const [serverAsstNotifs, setServerAsstNotifs] = useState<
+    AssistantAssignmentNotification[]
+  >(() => getStoredAssistantNotifications());
   const [problemReports, setProblemReports] = useState<ProblemReportRecord[]>(() =>
     readCachedProblemReports()
   );
@@ -289,9 +324,146 @@ export default function App() {
     ).length;
   }, [staffVisibleReports, isSuperAdmin]);
 
+  const tahapanClientCards = useMemo(
+    () =>
+      buildTahapanClientNotifCards({
+        clients,
+        tahapanRows,
+        decisionsMap: tahapanDecisions,
+        loggedInStaff,
+      }),
+    [clients, tahapanRows, tahapanDecisions, loggedInStaff, notifTick]
+  );
+
+  const unreadAssistantNotifs = useMemo(
+    () =>
+      getUnreadAssistantNotificationsForStaff(
+        loggedInStaff?.name,
+        serverAsstNotifs
+      ),
+    [loggedInStaff?.name, serverAsstNotifs, notifTick]
+  );
+
+  // Gabungkan notifikasi kedatangan / klien baru langsung ke dalam 1 kartu Tahapan Klien per klien
+  const combinedSortedNotifCards = useMemo(() => {
+    type AdminTask = (typeof pendingTasks)[number];
+    type CombinedCard =
+      | {
+          priority: 1 | 2 | 3 | 4;
+          kind: 'tahapan_client';
+          id: string;
+          card: (typeof tahapanClientCards)[number];
+          adminTask?: AdminTask;
+          asstNotif?: AssistantAssignmentNotification;
+        }
+      | {
+          priority: 3;
+          kind: 'klien_baru_admin';
+          id: string;
+          task: AdminTask;
+        }
+      | {
+          priority: 3;
+          kind: 'klien_baru_asisten';
+          id: string;
+          notif: AssistantAssignmentNotification;
+        };
+
+    const adminTaskByKey = new Map<string, AdminTask>();
+    pendingTasks.forEach((task) => {
+      const rmKey = normalizeTahapanRm(task.noRekamMedis);
+      const nameKey = normalizeTahapanRm(task.clientName);
+      if (rmKey && !adminTaskByKey.has(rmKey)) adminTaskByKey.set(rmKey, task);
+      if (nameKey && !adminTaskByKey.has(`N:${nameKey}`)) adminTaskByKey.set(`N:${nameKey}`, task);
+    });
+
+    const asstNotifByKey = new Map<string, AssistantAssignmentNotification>();
+    unreadAssistantNotifs.forEach((notif) => {
+      const rmKey = normalizeTahapanRm(notif.noRekamMedis);
+      const nameKey = normalizeTahapanRm(notif.clientName);
+      if (rmKey && !asstNotifByKey.has(rmKey)) asstNotifByKey.set(rmKey, notif);
+      if (nameKey && !asstNotifByKey.has(`N:${nameKey}`)) asstNotifByKey.set(`N:${nameKey}`, notif);
+    });
+
+    const matchedAdminIds = new Set<string>();
+    const matchedAsstIds = new Set<string>();
+    const items: CombinedCard[] = [];
+
+    tahapanClientCards.forEach((tc) => {
+      const rmKey = normalizeTahapanRm(tc.noRekamMedis);
+      const nameKey = normalizeTahapanRm(tc.clientName);
+      const matchedAdmin =
+        (rmKey && adminTaskByKey.get(rmKey)) ||
+        (nameKey && adminTaskByKey.get(`N:${nameKey}`)) ||
+        undefined;
+      const matchedAsst =
+        !matchedAdmin
+          ? (rmKey && asstNotifByKey.get(rmKey)) ||
+            (nameKey && asstNotifByKey.get(`N:${nameKey}`)) ||
+            undefined
+          : undefined;
+
+      if (matchedAdmin) matchedAdminIds.add(matchedAdmin.notificationId);
+      if (matchedAsst) matchedAsstIds.add(matchedAsst.id);
+
+      const mergedPriority: 1 | 2 | 3 | 4 =
+        tc.priority === 1
+          ? 1
+          : tc.priority === 2
+            ? 2
+            : matchedAdmin || matchedAsst
+              ? 3
+              : 4;
+
+      items.push({
+        priority: mergedPriority,
+        kind: 'tahapan_client',
+        id: tc.id,
+        card: tc,
+        adminTask: matchedAdmin,
+        asstNotif: matchedAsst,
+      });
+    });
+
+    const seenNewClientKeys = new Set<string>();
+    pendingTasks.forEach((task) => {
+      if (matchedAdminIds.has(task.notificationId)) return;
+      const k = normalizeTahapanRm(task.noRekamMedis || task.clientName);
+      if (k) seenNewClientKeys.add(k);
+      items.push({
+        priority: 3,
+        kind: 'klien_baru_admin',
+        id: `kb-adm-${task.notificationId}`,
+        task,
+      });
+    });
+
+    unreadAssistantNotifs.forEach((notif) => {
+      if (matchedAsstIds.has(notif.id)) return;
+      const k = normalizeTahapanRm(notif.noRekamMedis || notif.clientName);
+      if (k && seenNewClientKeys.has(k)) return;
+      items.push({
+        priority: 3,
+        kind: 'klien_baru_asisten',
+        id: `kb-ast-${notif.id}`,
+        notif,
+      });
+    });
+
+    return items.sort((a, b) => {
+      if (a.priority !== b.priority) return a.priority - b.priority;
+      if (a.kind === 'tahapan_client' && b.kind === 'tahapan_client') {
+        return a.card.minDaysDiff - b.card.minDaysDiff;
+      }
+      return 0;
+    });
+  }, [tahapanClientCards, pendingTasks, unreadAssistantNotifs]);
+
   const totalNotificationCount = isSuperAdmin
-    ? earlyDischargeAlerts.length + pendingProblemReports.length
-    : pendingTasks.length + staffRepliedReportsCount;
+    ? earlyDischargeAlerts.length +
+      pendingProblemReports.length +
+      tahapanClientCards.filter((c) => c.priority === 1).length
+    : combinedSortedNotifCards.length + staffRepliedReportsCount;
 
   const canEditClient = useCallback(
     (client: ClientRecord) => canStaffEditClient(client, loggedInStaff),
@@ -397,12 +569,30 @@ export default function App() {
       setError(null);
     }
     try {
-      const { clients: data, dischargeNotifications, adminUploadedClients } =
-        await fetchClientsWithNotifications();
+      const {
+        clients: data,
+        dischargeNotifications,
+        adminUploadedClients,
+        tahapanSupported,
+        tahapanKlien,
+        tahapanDecisions: srvDecisions,
+        assistantNotifications: srvAsstNotifs,
+      } = await fetchClientsWithNotifications();
       lastClientFetchAtRef.current = Date.now();
       syncDischargeSnapshotAndDetectNew(data, dischargeNotifications);
       syncServerAdminUploadedClients(adminUploadedClients);
       setClients(data);
+      if (tahapanSupported) {
+        setTahapanRows(tahapanKlien);
+        saveStoredTahapanRows(tahapanKlien);
+        const mergedDecisions = { ...getStoredTahapanDecisions(), ...srvDecisions };
+        setTahapanDecisions(mergedDecisions);
+        saveStoredTahapanDecisions(mergedDecisions);
+        if (Array.isArray(srvAsstNotifs)) {
+          setServerAsstNotifs(srvAsstNotifs);
+          saveStoredAssistantNotifications(srvAsstNotifs);
+        }
+      }
       setNotifTick((v) => v + 1);
       if (activeStaffAtStart) {
         setLoadedForStaffId(activeStaffAtStart);
@@ -421,6 +611,120 @@ export default function App() {
       }
     }
   }, []);
+
+  const handleSaveTahapanStep = useCallback(
+    async (params: {
+      client: ClientRecord;
+      stepKey: TahapanStepKey;
+      date: string;
+      checked: boolean;
+    }) => {
+      const rm = String(params.client['NO REKAM MEDIS'] || '').trim();
+      const rmKey = normalizeTahapanRm(rm);
+      if (!rmKey) throw new Error('Nomor RM klien belum tersedia.');
+
+      // Update optimis agar responsif di UI
+      const fieldMap: Record<TahapanStepKey, { d: keyof TahapanClientRow; c: keyof TahapanClientRow }> = {
+        assist: { d: 'assistDate', c: 'assistDone' },
+        asesmen: { d: 'asesmenDate', c: 'asesmenDone' },
+        rt1: { d: 'rt1Date', c: 'rt1Done' },
+        konseling1: { d: 'konseling1Date', c: 'konseling1Done' },
+        urica1: { d: 'urica1Date', c: 'urica1Done' },
+        rt2: { d: 'rt2Date', c: 'rt2Done' },
+        konseling2: { d: 'konseling2Date', c: 'konseling2Done' },
+        urica2: { d: 'urica2Date', c: 'urica2Done' },
+      };
+
+      setTahapanRows((prev) => {
+        const idx = prev.findIndex((r) => normalizeTahapanRm(r.rm) === rmKey);
+        const target: TahapanClientRow =
+          idx >= 0 ? { ...prev[idx] } : createEmptyTahapanRow(params.client);
+        const pair = fieldMap[params.stepKey];
+        const updated: TahapanClientRow = {
+          ...target,
+          [pair.d]: params.date,
+          [pair.c]: params.checked,
+        };
+        const next = idx >= 0 ? prev.map((r, i) => (i === idx ? updated : r)) : [...prev, updated];
+        saveStoredTahapanRows(next);
+        return next;
+      });
+      setNotifTick((v) => v + 1);
+
+      const res = await saveTahapanStepToGas({
+        rm,
+        stepKey: params.stepKey,
+        date: params.date,
+        checked: params.checked,
+        clientFallback: {
+          nama: String(params.client['NAMA LENGKAP'] || params.client['NAMA SEMENTARA'] || '').trim(),
+          konselor: String(params.client['NAMA KONSELOR'] || '').trim(),
+          tglKedatangan: String(params.client['TANGGAL KEDATANGAN'] || params.client['TANGGAL'] || '').trim(),
+          tglKepulangan: String(params.client['TANGGAL KEPULANGAN'] || '').trim(),
+        },
+      });
+
+      if (res.supported && res.row) {
+        const serverRow = res.row;
+        setTahapanRows((prev) => {
+          const idx = prev.findIndex((r) => normalizeTahapanRm(r.rm) === rmKey);
+          const next =
+            idx >= 0 ? prev.map((r, i) => (i === idx ? serverRow : r)) : [...prev, serverRow];
+          saveStoredTahapanRows(next);
+          return next;
+        });
+      }
+      setToastVariant(res.supported ? 'success' : 'warning');
+      setToastMessage(res.message);
+    },
+    []
+  );
+
+  const handleToggleCukup1x = useCallback(
+    async (params: { client: ClientRecord; enabled: boolean }) => {
+      if (!loggedInStaff) return;
+      const assignedRole = getStaffAssignmentRoleForClient(params.client, loggedInStaff);
+      if (!isSuperAdmin && assignedRole !== 'KONSELOR') {
+        throw new Error('Hanya Konselor atau Admin yang dapat menekan Cukup 1x.');
+      }
+      const rm = String(params.client['NO REKAM MEDIS'] || '').trim();
+      const rmKey = normalizeTahapanRm(rm);
+      if (!rmKey) throw new Error('Nomor RM klien belum tersedia.');
+
+      const decidedAt = getTodayIsoLocal();
+      setTahapanDecisions((prev) => {
+        const next = { ...prev };
+        if (params.enabled) {
+          next[rmKey] = {
+            rm,
+            decidedBy: loggedInStaff.name,
+            decidedAt,
+            decidedAtIso: new Date().toISOString(),
+          };
+        } else {
+          delete next[rmKey];
+        }
+        saveStoredTahapanDecisions(next);
+        return next;
+      });
+      setNotifTick((v) => v + 1);
+
+      const res = await setTahapanCukup1xInGas({
+        rm,
+        enabled: params.enabled,
+        decidedBy: loggedInStaff.name,
+        decidedAt,
+      });
+
+      if (res.supported && res.tahapanDecisions) {
+        setTahapanDecisions(res.tahapanDecisions);
+        saveStoredTahapanDecisions(res.tahapanDecisions);
+      }
+      setToastVariant('success');
+      setToastMessage(res.message);
+    },
+    [loggedInStaff, isSuperAdmin]
+  );
 
   const syncStaffWithServer = useCallback(async (pushIfEmpty = false) => {
     setIsSyncingStaff(true);
@@ -1529,6 +1833,10 @@ export default function App() {
                 handleSelectView('klien');
               }}
               onNotify={(msg) => setToastMessage(msg)}
+              tahapanRows={tahapanRows}
+              tahapanDecisions={tahapanDecisions}
+              loggedInStaff={loggedInStaff}
+              onSelectClient={handleOpenDetailClient}
             />
           )}
 
@@ -1590,6 +1898,8 @@ export default function App() {
                   onNotify={(msg) => setToastMessage(msg)}
                   onOpenForm={handleOpenCreateForm}
                   onOpenUpload={isSuperAdmin ? () => handleSelectView('impor') : undefined}
+                  tahapanRows={tahapanRows}
+                  tahapanDecisions={tahapanDecisions}
                 />
               )}
 
@@ -1641,55 +1951,367 @@ export default function App() {
                 </button>
               </div>
 
-              {/* Notifikasi Konselor: Klien Baru (Ungu #5E217A) */}
-              {pendingTasks.length > 0 && (
-                <section className="space-y-3" aria-label="Notifikasi Klien Baru Untuk Konselor">
-                  <div className="flex items-center justify-between">
+              {/* Kartu Notifikasi: 1 kartu ringkas per klien memuat semua tahapan dengan sinyal bulat berwarna */}
+              {combinedSortedNotifCards.length > 0 && (
+                <section className="space-y-3" aria-label="Notifikasi Tahapan dan Klien Baru">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="text-sm font-bold text-[#3E1252]">
-                      Klien Baru Untuk Kamu ({pendingTasks.length})
+                      Notifikasi Tahapan &amp; Klien Baru ({combinedSortedNotifCards.length})
                     </h3>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-medium text-slate-600">
+                      <span className="inline-flex items-center gap-1">
+                        <span className="w-4 h-4 rounded-full bg-white border border-slate-300 inline-block" />
+                        Belum
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <span className="w-4 h-4 rounded-full bg-amber-400 border border-amber-500 inline-block" />
+                        Mendekati
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <span className="w-4 h-4 rounded-full bg-rose-500 border border-rose-600 inline-block" />
+                        Terlambat
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <span className="w-4 h-4 rounded-full bg-emerald-500 border border-emerald-600 text-white inline-flex items-center justify-center">
+                          <Check className="w-2.5 h-2.5" strokeWidth={3} />
+                        </span>
+                        Tepat waktu
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <span className="w-4 h-4 rounded-full bg-rose-500 border border-rose-600 text-white inline-flex items-center justify-center">
+                          <Check className="w-2.5 h-2.5" strokeWidth={3} />
+                        </span>
+                        Selesai telat
+                      </span>
+                    </div>
                   </div>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    {pendingTasks.map((task) => {
-                      const tglDisplay =
-                        formatCellValue(task.tanggalKedatangan, true) || '-';
+                    {combinedSortedNotifCards.map((card) => {
+                      if (card.kind === 'tahapan_client') {
+                        const tc = card.card;
+                        const hasArrival = Boolean(card.adminTask || card.asstNotif);
+                        const isLate = tc.priority === 1;
+                        const isSoon = tc.priority === 2;
+                        const allComplete = tc.doneCount === tc.steps.length;
+                        const borderCls = isLate
+                          ? 'border-rose-300 bg-rose-50/30'
+                          : isSoon
+                            ? 'border-amber-300 bg-amber-50/30'
+                            : hasArrival
+                              ? 'border-blue-300 bg-blue-50/35'
+                              : allComplete
+                                ? 'border-emerald-200 bg-emerald-50/25'
+                                : 'border-slate-200 bg-white';
+                        const badgeCls = isLate
+                          ? 'bg-rose-100 text-rose-800 border border-rose-300'
+                          : isSoon
+                            ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                            : hasArrival
+                              ? 'bg-blue-100 text-blue-800 border border-blue-200'
+                              : allComplete
+                                ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                                : 'bg-slate-100 text-slate-700 border border-slate-200';
+                        const badgeText = isLate
+                          ? `${tc.lateCount} Terlambat`
+                          : isSoon
+                            ? `${tc.soonCount} Mendekati`
+                            : hasArrival
+                              ? 'Klien Baru'
+                              : allComplete
+                                ? 'Selesai'
+                                : 'Berjalan';
+                        const btnCls = isLate
+                          ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                          : isSoon
+                            ? 'bg-amber-600 hover:bg-amber-700 text-white'
+                            : hasArrival
+                              ? 'bg-blue-600 hover:bg-blue-700 text-white'
+                              : 'bg-[#5E217A] hover:bg-[#4B1A62] text-white';
+
+                        const arrivalDateDisplay = card.adminTask
+                          ? formatCellValue(card.adminTask.tanggalKedatangan, true) || '-'
+                          : card.asstNotif
+                            ? formatIsoToDdMmYyyy(card.asstNotif.tanggalKedatangan) || '-'
+                            : '';
+
+                        return (
+                          <div
+                            key={card.id}
+                            className={`border rounded-2xl p-4 shadow-xs flex flex-col justify-between gap-3 ${borderCls}`}
+                          >
+                            <div className="space-y-2.5">
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                  <p className="text-sm font-bold text-slate-900 truncate">
+                                    {tc.clientName}
+                                  </p>
+                                  <p className="text-[11px] text-slate-500 font-mono tabular-nums truncate">
+                                    {tc.noRekamMedis}
+                                    {isSuperAdmin && tc.konselorName ? ` · ${tc.konselorName}` : ''}
+                                  </p>
+                                </div>
+                                <span className={`shrink-0 px-2 py-0.5 rounded-md text-[11px] font-bold ${badgeCls}`}>
+                                  {badgeText}
+                                </span>
+                              </div>
+
+                              {hasArrival && (
+                                <div className="flex items-start justify-between gap-2 rounded-xl border border-blue-200 bg-blue-50/80 px-3 py-2">
+                                  <div className="min-w-0 text-[11px] text-blue-900 space-y-0.5">
+                                    <p className="font-bold">
+                                      {card.adminTask ? 'Klien Baru' : 'Klien Baru (Asisten)'}
+                                      <span className="font-mono font-semibold text-blue-700 ml-1.5 tabular-nums">
+                                        Datang: {arrivalDateDisplay}
+                                      </span>
+                                    </p>
+                                    <p className="text-blue-800 truncate">
+                                      {card.adminTask
+                                        ? `Dibagi oleh Admin ${card.adminTask.assignedBy}`
+                                        : `Ditunjuk oleh ${card.asstNotif?.assignedByName} sebagai Asisten Konselor`}
+                                    </p>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (card.adminTask) {
+                                        dismissStaffAssignmentNotification(
+                                          loggedInStaff.name,
+                                          card.adminTask.client
+                                        );
+                                      } else if (card.asstNotif) {
+                                        dismissAssistantNotification(
+                                          loggedInStaff.name,
+                                          card.asstNotif.noRekamMedis || card.asstNotif.clientName
+                                        );
+                                      }
+                                      setNotifTick((v) => v + 1);
+                                    }}
+                                    className="shrink-0 px-2 py-1 text-[11px] font-semibold text-blue-700 bg-white hover:bg-blue-100 border border-blue-200 rounded-lg transition"
+                                  >
+                                    Tutup
+                                  </button>
+                                </div>
+                              )}
+
+                              <ul className="divide-y divide-slate-200/70 rounded-xl bg-white/85 border border-slate-200/70 px-3">
+                                {tc.steps.map(({ step, signal, signalTitle }) => {
+                                  const displayDate =
+                                    step.deadlineDisplay || step.actualDateDisplay || '-';
+                                  let dotEl;
+                                  if (signal === 'selesai_tepat') {
+                                    dotEl = (
+                                      <span
+                                        title={signalTitle}
+                                        aria-label={signalTitle}
+                                        className="w-5 h-5 rounded-full bg-emerald-500 border border-emerald-600 text-white inline-flex items-center justify-center shrink-0"
+                                      >
+                                        <Check className="w-3 h-3" strokeWidth={3} />
+                                      </span>
+                                    );
+                                  } else if (signal === 'selesai_telat') {
+                                    dotEl = (
+                                      <span
+                                        title={signalTitle}
+                                        aria-label={signalTitle}
+                                        className="w-5 h-5 rounded-full bg-rose-500 border border-rose-600 text-white inline-flex items-center justify-center shrink-0"
+                                      >
+                                        <Check className="w-3 h-3" strokeWidth={3} />
+                                      </span>
+                                    );
+                                  } else if (signal === 'cukup_1x') {
+                                    dotEl = (
+                                      <span
+                                        title={signalTitle}
+                                        aria-label={signalTitle}
+                                        className="w-5 h-5 rounded-full bg-[#5E217A]/15 border border-[#5E217A]/40 text-[#5E217A] inline-flex items-center justify-center shrink-0"
+                                      >
+                                        <Check className="w-3 h-3" strokeWidth={3} />
+                                      </span>
+                                    );
+                                  } else if (signal === 'terlambat') {
+                                    dotEl = (
+                                      <span
+                                        title={signalTitle}
+                                        aria-label={signalTitle}
+                                        className="w-5 h-5 rounded-full bg-rose-500 border border-rose-600 inline-block shrink-0"
+                                      />
+                                    );
+                                  } else if (signal === 'mendekati') {
+                                    dotEl = (
+                                      <span
+                                        title={signalTitle}
+                                        aria-label={signalTitle}
+                                        className="w-5 h-5 rounded-full bg-amber-400 border border-amber-500 inline-block shrink-0"
+                                      />
+                                    );
+                                  } else if (signal === 'opsional_lewat') {
+                                    dotEl = (
+                                      <span
+                                        title={signalTitle}
+                                        aria-label={signalTitle}
+                                        className="w-5 h-5 rounded-full bg-slate-300 border border-slate-400 inline-block shrink-0"
+                                      />
+                                    );
+                                  } else {
+                                    dotEl = (
+                                      <span
+                                        title={signalTitle}
+                                        aria-label={signalTitle}
+                                        className="w-5 h-5 rounded-full bg-white border-2 border-slate-300 inline-block shrink-0"
+                                      />
+                                    );
+                                  }
+
+                                  return (
+                                    <li
+                                      key={step.def.key}
+                                      className="flex items-center justify-between gap-2 py-1.5"
+                                    >
+                                      <span className="text-xs font-medium text-slate-800 truncate">
+                                        {step.def.shortLabel}
+                                        <span className="ml-1.5 font-mono text-[11px] text-slate-500 tabular-nums">
+                                          {displayDate}
+                                        </span>
+                                      </span>
+                                      {dotEl}
+                                    </li>
+                                  );
+                                })}
+                              </ul>
+                            </div>
+                            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/70">
+                              <span className="text-[11px] font-semibold text-slate-500 tabular-nums">
+                                {tc.doneCount}/{tc.steps.length} selesai
+                              </span>
+                              <div className="flex items-center gap-2">
+                                {tc.canMarkCukup1x && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      void handleToggleCukup1x({
+                                        client: tc.client,
+                                        enabled: true,
+                                      }).catch((err) => {
+                                        setToastVariant('warning');
+                                        setToastMessage(
+                                          err instanceof Error ? err.message : 'Gagal menyimpan Cukup 1x.'
+                                        );
+                                      });
+                                    }}
+                                    className="px-3 py-1.5 text-xs font-bold text-[#5E217A] bg-white hover:bg-purple-50 border border-[#5E217A]/35 rounded-xl transition"
+                                  >
+                                    Cukup 1x
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenDetailClient(tc.client)}
+                                  className={`px-3.5 py-1.5 text-xs font-semibold rounded-xl transition ${btnCls}`}
+                                >
+                                  Buka Klien
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      }
+
+                      if (card.kind === 'klien_baru_admin') {
+                        const task = card.task;
+                        const tglDisplay = formatCellValue(task.tanggalKedatangan, true) || '-';
+                        return (
+                          <div
+                            key={card.id}
+                            className="bg-blue-50/50 border border-blue-200 rounded-2xl p-4 shadow-xs flex flex-col justify-between gap-3"
+                          >
+                            <div className="space-y-1">
+                              <span className="inline-block px-2 py-0.5 rounded-md bg-blue-100 text-blue-800 border border-blue-200 text-[11px] font-bold">
+                                Klien Baru
+                              </span>
+                              <p className="text-sm font-bold text-slate-900">
+                                {task.clientName}
+                              </p>
+                              <p className="text-xs text-slate-600">
+                                Dibagi oleh Admin <span className="font-semibold">{task.assignedBy}</span>
+                              </p>
+                              <p className="text-xs text-slate-600 font-mono tabular-nums">
+                                {task.noRekamMedis || 'Belum ada No. RM'} · Datang: {tglDisplay}
+                              </p>
+                            </div>
+                            <div className="flex items-center justify-end gap-2 pt-2 border-t border-blue-100">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  dismissStaffAssignmentNotification(loggedInStaff.name, task.client);
+                                  setNotifTick((v) => v + 1);
+                                }}
+                                className="px-3 py-2 text-xs font-semibold text-slate-600 bg-white hover:bg-slate-100 border border-slate-200 rounded-xl transition"
+                              >
+                                Tutup
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleEditClient(task.client, 2)}
+                                className="px-3.5 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl transition"
+                              >
+                                Buka Klien
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      }
+
+                      // Klien Baru untuk Asisten Konselor (dipilih oleh Konselor)
+                      const n = card.notif;
+                      const matchClient =
+                        clients.find(
+                          (c) =>
+                            normalizeTahapanRm(c['NO REKAM MEDIS']) ===
+                            normalizeTahapanRm(n.noRekamMedis)
+                        ) || null;
+                      const tglDisplay = formatIsoToDdMmYyyy(n.tanggalKedatangan) || '-';
                       return (
                         <div
-                          key={task.notificationId}
-                          className="bg-white border border-[#5E217A]/30 rounded-2xl p-4 shadow-xs flex flex-col justify-between gap-3"
+                          key={card.id}
+                          className="bg-blue-50/50 border border-blue-200 rounded-2xl p-4 shadow-xs flex flex-col justify-between gap-3"
                         >
                           <div className="space-y-1">
-                            <span className="inline-block px-2 py-0.5 rounded-md bg-purple-100 text-[#5E217A] text-[11px] font-bold">
-                              Klien Baru
+                            <span className="inline-block px-2 py-0.5 rounded-md bg-blue-100 text-blue-800 border border-blue-200 text-[11px] font-bold">
+                              Klien Baru (Asisten)
                             </span>
                             <p className="text-sm font-bold text-slate-900">
-                              {task.clientName}
+                              {n.clientName}
                             </p>
                             <p className="text-xs text-slate-600">
-                              Dibagi oleh Admin <span className="font-semibold">{task.assignedBy}</span>
+                              Ditunjuk oleh <span className="font-semibold">{n.assignedByName}</span> sebagai Asisten Konselor
                             </p>
-                            <p className="text-xs text-slate-500 font-mono tabular-nums">
-                              {task.noRekamMedis || 'Belum ada No. RM'} · Datang: {tglDisplay}
+                            <p className="text-xs text-slate-600 font-mono tabular-nums">
+                              {n.noRekamMedis || 'Belum ada No. RM'} · Datang: {tglDisplay}
                             </p>
                           </div>
-                          <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                          <div className="flex items-center justify-end gap-2 pt-2 border-t border-blue-100">
                             <button
                               type="button"
                               onClick={() => {
-                                dismissStaffAssignmentNotification(loggedInStaff.name, task.client);
+                                dismissAssistantNotification(
+                                  loggedInStaff.name,
+                                  n.noRekamMedis || n.clientName
+                                );
                                 setNotifTick((v) => v + 1);
                               }}
-                              className="px-3 py-2 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl transition"
+                              className="px-3 py-2 text-xs font-semibold text-slate-600 bg-white hover:bg-slate-100 border border-slate-200 rounded-xl transition"
                             >
                               Tutup
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => handleEditClient(task.client, 2)}
-                              className="px-3.5 py-2 text-xs font-semibold text-white bg-[#5E217A] hover:bg-[#3E1252] rounded-xl transition"
-                            >
-                              Lihat Klien
-                            </button>
+                            {matchClient && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenDetailClient(matchClient)}
+                                className="px-3.5 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl transition"
+                              >
+                                Buka Klien
+                              </button>
+                            )}
                           </div>
                         </div>
                       );
@@ -1892,7 +2514,7 @@ export default function App() {
                 </section>
               )}
 
-              {pendingTasks.length === 0 &&
+              {combinedSortedNotifCards.length === 0 &&
                 earlyDischargeAlerts.length === 0 &&
                 staffVisibleReports.length === 0 && (
                   <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center space-y-2 shadow-xs">
@@ -2302,6 +2924,22 @@ export default function App() {
           });
           setNotifTick((v) => v + 1);
         }}
+        onNotifyAssignedAssistant={(info) => {
+          const entry: AssistantAssignmentNotification = {
+            id: `ast-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
+            targetStaffName: info.targetStaffName,
+            clientName: info.clientName,
+            noRekamMedis: info.noRekamMedis,
+            tanggalKedatangan: info.tanggalKedatangan,
+            assignedByName: info.assignedByName,
+            rowNumber: info.rowNumber,
+            createdAt: new Date().toISOString(),
+          };
+          const updatedList = addLocalAssistantNotification(entry);
+          setServerAsstNotifs(updatedList);
+          setNotifTick((v) => v + 1);
+          void sendAssistantNotificationToGas(entry);
+        }}
         onClose={() => {
           setIsFormModalOpen(false);
           setEditingClient(null);
@@ -2367,6 +3005,10 @@ export default function App() {
           setSelectedClient(null);
           void loadClients();
         }}
+        tahapanRows={tahapanRows}
+        tahapanDecisions={tahapanDecisions}
+        onSaveTahapanStep={handleSaveTahapanStep}
+        onToggleCukup1x={handleToggleCukup1x}
         onClose={() => setSelectedClient(null)}
       />
 

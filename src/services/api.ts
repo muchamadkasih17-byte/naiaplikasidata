@@ -4,6 +4,12 @@ import {
   createEmptyClientForm,
   KonselorSavePayload,
 } from '../types/client';
+import {
+  AssistantAssignmentNotification,
+  TahapanClientRow,
+  TahapanCukup1xDecision,
+  TahapanStepKey,
+} from '../types/tahapan';
 
 export const API_URL =
   'https://script.google.com/macros/s/AKfycby1cbxHmlWW56hDhVBAg8ArKVCJyr-Afg_xmL8dcStkb87Iuwz4D1uYodFfM_DP6lr9/exec';
@@ -91,6 +97,10 @@ export interface GetClientsResponse {
   data?: ClientRecord[];
   dischargeNotifications?: DischargeNotificationServerItem[];
   adminUploadedClients?: AdminUploadedClientServerItem[];
+  tahapanSupported?: boolean;
+  tahapanKlien?: TahapanClientRow[];
+  tahapanDecisions?: Record<string, TahapanCukup1xDecision>;
+  assistantNotifications?: AssistantAssignmentNotification[];
   message?: string;
 }
 
@@ -169,6 +179,10 @@ export async function fetchClientsWithNotifications(): Promise<{
   clients: ClientRecord[];
   dischargeNotifications: DischargeNotificationServerItem[];
   adminUploadedClients: AdminUploadedClientServerItem[];
+  tahapanSupported: boolean;
+  tahapanKlien: TahapanClientRow[];
+  tahapanDecisions: Record<string, TahapanCukup1xDecision>;
+  assistantNotifications: AssistantAssignmentNotification[];
 }> {
   let response: Response;
   try {
@@ -205,6 +219,10 @@ export async function fetchClientsWithNotifications(): Promise<{
   let rawRows: ClientRecord[] = [];
   let dischargeNotifications: DischargeNotificationServerItem[] = [];
   let adminUploadedClients: AdminUploadedClientServerItem[] = [];
+  let tahapanSupported = false;
+  let tahapanKlien: TahapanClientRow[] = [];
+  let tahapanDecisions: Record<string, TahapanCukup1xDecision> = {};
+  let assistantNotifications: AssistantAssignmentNotification[] = [];
   if (Array.isArray(parsedJson)) {
     rawRows = parsedJson as ClientRecord[];
   } else if (parsedJson && typeof parsedJson === 'object') {
@@ -218,6 +236,18 @@ export async function fetchClientsWithNotifications(): Promise<{
     }
     if (Array.isArray(obj.adminUploadedClients)) {
       adminUploadedClients = obj.adminUploadedClients;
+    }
+    if (obj.tahapanSupported === true) {
+      tahapanSupported = true;
+    }
+    if (Array.isArray(obj.tahapanKlien)) {
+      tahapanKlien = obj.tahapanKlien;
+    }
+    if (obj.tahapanDecisions && typeof obj.tahapanDecisions === 'object' && !Array.isArray(obj.tahapanDecisions)) {
+      tahapanDecisions = obj.tahapanDecisions;
+    }
+    if (Array.isArray(obj.assistantNotifications)) {
+      assistantNotifications = obj.assistantNotifications;
     }
   } else {
     throw new Error('Format data dari server tidak dikenali.');
@@ -247,7 +277,15 @@ export async function fetchClientsWithNotifications(): Promise<{
     }
   }
 
-  return { clients, dischargeNotifications, adminUploadedClients };
+  return {
+    clients,
+    dischargeNotifications,
+    adminUploadedClients,
+    tahapanSupported,
+    tahapanKlien,
+    tahapanDecisions,
+    assistantNotifications,
+  };
 }
 
 /**
@@ -1237,4 +1275,153 @@ export async function replyProblemReportInGas(params: {
     supported: Boolean(json.reportsSupported),
     message: json.message || 'Balasan Admin berhasil disimpan.',
   };
+}
+
+/**
+ * Menyimpan tanggal pelaksanaan dan centang tahapan ke sheet "Tahapan Klien".
+ */
+export async function saveTahapanStepToGas(params: {
+  rm: string;
+  stepKey: TahapanStepKey;
+  date: string; // yyyy-MM-dd atau ''
+  checked: boolean;
+  clientFallback?: {
+    nama?: string;
+    konselor?: string;
+    tglKedatangan?: string;
+    tglKepulangan?: string;
+  };
+}): Promise<{
+  supported: boolean;
+  row?: TahapanClientRow;
+  message: string;
+}> {
+  const response = await fetch(getGasApiUrl(), {
+    method: 'POST',
+    redirect: 'follow',
+    headers: {
+      'Content-Type': 'text/plain;charset=utf-8',
+    },
+    body: JSON.stringify({
+      action: 'saveTahapanStep',
+      rm: params.rm,
+      stepKey: params.stepKey,
+      date: params.date,
+      checked: params.checked,
+      clientFallback: params.clientFallback,
+    }),
+  });
+
+  if (!response.ok) {
+    throw new Error(`Gagal menyimpan tahapan klien (HTTP ${response.status}).`);
+  }
+
+  const text = (await response.text()).trim();
+  if (text.startsWith('<')) {
+    throw new Error('Server Google Apps Script mengembalikan HTML saat menyimpan tahapan.');
+  }
+
+  const json = JSON.parse(text) as {
+    status?: string;
+    tahapanSupported?: boolean;
+    row?: TahapanClientRow;
+    message?: string;
+  };
+
+  if (json.status === 'error') {
+    throw new Error(json.message || 'Server gagal menyimpan tahapan klien.');
+  }
+
+  return {
+    supported: Boolean(json.tahapanSupported),
+    row: json.row,
+    message:
+      json.message ||
+      (json.tahapanSupported
+        ? 'Tahapan berhasil disimpan ke sheet Tahapan Klien.'
+        : 'Tersimpan sementara di perangkat. Perbarui Code.gs & Deploy New version agar tersinkron ke sheet Tahapan Klien.'),
+  };
+}
+
+/**
+ * Menyimpan keputusan "Cukup 1x" untuk URICA dan WHOQOL Ke-2 (disimpan di aplikasi/PropertiesService, bukan kolom tambahan di spreadsheet).
+ */
+export async function setTahapanCukup1xInGas(params: {
+  rm: string;
+  enabled: boolean;
+  decidedBy: string;
+  decidedAt: string;
+}): Promise<{
+  supported: boolean;
+  tahapanDecisions?: Record<string, TahapanCukup1xDecision>;
+  message: string;
+}> {
+  const response = await fetch(getGasApiUrl(), {
+    method: 'POST',
+    redirect: 'follow',
+    headers: {
+      'Content-Type': 'text/plain;charset=utf-8',
+    },
+    body: JSON.stringify({
+      action: 'setTahapanCukup1x',
+      rm: params.rm,
+      enabled: params.enabled,
+      decidedBy: params.decidedBy,
+      decidedAt: params.decidedAt,
+    }),
+  });
+
+  if (!response.ok) {
+    throw new Error(`Gagal menyimpan status Cukup 1x (HTTP ${response.status}).`);
+  }
+
+  const text = (await response.text()).trim();
+  if (text.startsWith('<')) {
+    throw new Error('Server mengembalikan HTML saat menyimpan status Cukup 1x.');
+  }
+
+  const json = JSON.parse(text) as {
+    status?: string;
+    tahapanSupported?: boolean;
+    tahapanDecisions?: Record<string, TahapanCukup1xDecision>;
+    message?: string;
+  };
+
+  if (json.status === 'error') {
+    throw new Error(json.message || 'Gagal menyimpan status Cukup 1x.');
+  }
+
+  return {
+    supported: Boolean(json.tahapanSupported),
+    tahapanDecisions: json.tahapanDecisions,
+    message: json.message || (params.enabled ? 'Status Cukup 1x tersimpan.' : 'Status Cukup 1x dibatalkan.'),
+  };
+}
+
+/**
+ * Mengirim notifikasi penugasan klien baru ke Asisten Konselor agar muncul di perangkat Asisten.
+ */
+export async function sendAssistantNotificationToGas(
+  notification: AssistantAssignmentNotification
+): Promise<{ supported: boolean }> {
+  try {
+    const response = await fetch(getGasApiUrl(), {
+      method: 'POST',
+      redirect: 'follow',
+      headers: {
+        'Content-Type': 'text/plain;charset=utf-8',
+      },
+      body: JSON.stringify({
+        action: 'addAssistantNotification',
+        notification,
+      }),
+    });
+    if (!response.ok) return { supported: false };
+    const text = (await response.text()).trim();
+    if (!text || text.startsWith('<')) return { supported: false };
+    const json = JSON.parse(text) as { tahapanSupported?: boolean };
+    return { supported: Boolean(json.tahapanSupported) };
+  } catch {
+    return { supported: false };
+  }
 }

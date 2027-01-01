@@ -1,5 +1,5 @@
 /* Service Worker NAI Rehab - App Shell Cache Only + Background Sync */
-const CACHE_NAME = 'nai-app-shell-v1';
+const CACHE_NAME = 'nai-app-shell-v2';
 const OFFLINE_DB_NAME = 'nai_offline_db';
 const OFFLINE_DB_VERSION = 1;
 const STORE_QUEUE = 'sync_queue';
@@ -42,7 +42,18 @@ function shouldBypassCache(urlObj) {
   if (urlObj.origin !== self.location.origin) {
     return true;
   }
-  if (urlObj.pathname.startsWith('/api/')) {
+  const p = urlObj.pathname || '';
+  if (
+    p.startsWith('/api/') ||
+    p.startsWith('/node_modules/') ||
+    p.startsWith('/@vite/') ||
+    p.startsWith('/@react-refresh') ||
+    p.startsWith('/@fs/') ||
+    p.startsWith('/@id/') ||
+    p.startsWith('/src/') ||
+    urlObj.searchParams.has('v') ||
+    urlObj.searchParams.has('t')
+  ) {
     return true;
   }
   return false;

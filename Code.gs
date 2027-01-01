@@ -30,6 +30,65 @@ var SHEET_CLIENTS = 'Data Klien';
 var SHEET_STAFF = 'Data Karyawan';
 var SHEET_SUMMARY = 'Ringkasan Durasi & Pulang';
 var SHEET_PROBLEM_REPORTS = 'Laporan_Masalah';
+var SHEET_TAHAPAN = 'Tahapan Klien';
+var TAHAPAN_DECISIONS_PROP_KEY = 'NAWASENA_TAHAPAN_DECISIONS_V1';
+var ASST_NOTIFS_PROP_KEY = 'NAWASENA_ASST_NOTIFS_V1';
+
+var TAHAPAN_HEADERS = [
+  'No',
+  'Nama',
+  'RM',
+  'Konselor',
+  'Tgl Kedatangan',
+  'Tgl Kepulangan',
+  'Total Hari',
+  'Assist',
+  '✓',
+  'Asesmen (3 hari)',
+  '✓',
+  'Rencana Terapi Ke-1',
+  '✓',
+  'Konseling Ke-1',
+  '✓',
+  'URICA dan WHOQOL Ke-1 (7 hari)',
+  '✓',
+  'Rencana Terapi Ke-2',
+  '✓',
+  'Konseling Ke-2',
+  '✓',
+  'URICA dan WHOQOL Ke-2 (21 hari)',
+  '✓',
+];
+
+var TAHAPAN_DATE_COLS = [5, 6, 8, 10, 12, 14, 16, 18, 20, 22]; // E, F, H, J, L, N, P, R, T, V
+var TAHAPAN_CHECK_COLS = [9, 11, 13, 15, 17, 19, 21, 23]; // I, K, M, O, Q, S, U, W
+var TAHAPAN_DEADLINE_HEADERS = [
+  'Batas Asesmen (+3 hr)',
+  'Batas URICA & WHOQOL Ke-1 (+7 hr)',
+  'Batas URICA & WHOQOL Ke-2 (+21 hr)',
+];
+var TAHAPAN_TOTAL_COLS = 26; // A–W (utama) + X–Z (batas maksimal)
+var TAHAPAN_STAGE_RULES = [
+  { dateCol: 8, checkCol: 9, offsetDays: 0, label: 'Assist' },
+  { dateCol: 10, checkCol: 11, offsetDays: 3, label: 'Asesmen', showNote: true },
+  { dateCol: 12, checkCol: 13, offsetDays: 7, label: 'Rencana Terapi Ke-1' },
+  { dateCol: 14, checkCol: 15, offsetDays: 7, label: 'Konseling Ke-1' },
+  { dateCol: 16, checkCol: 17, offsetDays: 7, label: 'URICA & WHOQOL Ke-1', showNote: true },
+  { dateCol: 18, checkCol: 19, offsetDays: 21, label: 'Rencana Terapi Ke-2' },
+  { dateCol: 20, checkCol: 21, offsetDays: 21, label: 'Konseling Ke-2' },
+  { dateCol: 22, checkCol: 23, offsetDays: 21, label: 'URICA & WHOQOL Ke-2', showNote: true },
+];
+
+var TAHAPAN_STEP_COL_MAP = {
+  assist: { dateCol: 8, checkCol: 9 },
+  asesmen: { dateCol: 10, checkCol: 11 },
+  rt1: { dateCol: 12, checkCol: 13 },
+  konseling1: { dateCol: 14, checkCol: 15 },
+  urica1: { dateCol: 16, checkCol: 17 },
+  rt2: { dateCol: 18, checkCol: 19 },
+  konseling2: { dateCol: 20, checkCol: 21 },
+  urica2: { dateCol: 22, checkCol: 23 },
+};
 
 var PROBLEM_REPORT_HEADERS = [
   'Tanggal_Jam',
@@ -241,9 +300,11 @@ function getClientsSheet() {
     var staffLower = SHEET_STAFF.toLowerCase();
     var summaryLower = SHEET_SUMMARY.toLowerCase();
     var problemLower = SHEET_PROBLEM_REPORTS.toLowerCase();
+    var tahapanLower = SHEET_TAHAPAN.toLowerCase();
+    var queueLower = SHEET_QUEUE_LOG.toLowerCase();
     for (var i = 0; i < sheets.length; i++) {
       var sName = String(sheets[i].getName() || '').trim().toLowerCase();
-      if (sName === staffLower || sName === summaryLower || sName === problemLower) continue;
+      if (sName === staffLower || sName === summaryLower || sName === problemLower || sName === tahapanLower || sName === queueLower) continue;
       var lr = sheets[i].getLastRow();
       var lc = sheets[i].getLastColumn();
       if (lr > 0 && lc > 0) {
@@ -268,7 +329,7 @@ function getClientsSheet() {
     if (!sheet) {
       for (var j = 0; j < sheets.length; j++) {
         var nm = String(sheets[j].getName() || '').trim().toLowerCase();
-        if (nm !== staffLower && nm !== summaryLower && nm !== problemLower) {
+        if (nm !== staffLower && nm !== summaryLower && nm !== problemLower && nm !== tahapanLower && nm !== queueLower) {
           sheet = sheets[j];
           break;
         }
@@ -1371,6 +1432,7 @@ function onOpen() {
       .createMenu('Nawasena Admin')
       .addItem('Perbarui Kop, Header & Percantik Tampilan', 'rapikanTampilanSpreadsheet')
       .addItem('Perbarui Ringkasan Durasi & Pulang', 'refreshDurationSummarySheet')
+      .addItem('Buat / Sinkronkan Sheet Tahapan Klien', 'buatSheetTahapanKlien')
       .addItem('Rapikan No. RM & Nama Foto Drive', 'resequenceClientSheetAndPhotos')
       .addToUi();
   } catch (e) {
@@ -1905,6 +1967,12 @@ function formatDateYmd(val) {
   }
   var s = String(val || '').trim();
   if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+  var dmy = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+  if (dmy) {
+    var dd = ('0' + dmy[1]).slice(-2);
+    var mm = ('0' + dmy[2]).slice(-2);
+    return dmy[3] + '-' + mm + '-' + dd;
+  }
   var d = new Date(s);
   if (!isNaN(d.getTime())) {
     return Utilities.formatDate(d, Session.getScriptTimeZone(), 'yyyy-MM-dd');
@@ -1948,6 +2016,29 @@ function doGet(e) {
       status: 'success',
       reportsSupported: true,
       reports: readProblemReports(),
+    });
+  }
+
+  if (action === 'getTahapanKlien') {
+    var tahapanRowsRes = [];
+    var tahapanErrMsg = '';
+    try {
+      tahapanRowsRes = syncAllClientsToTahapanSheet();
+    } catch (errThp) {
+      tahapanErrMsg = errThp && errThp.message ? errThp.message : String(errThp);
+      try {
+        tahapanRowsRes = readAllTahapanRows();
+      } catch (e2) {
+        tahapanRowsRes = [];
+      }
+    }
+    return jsonOut({
+      status: tahapanErrMsg ? 'error' : 'success',
+      tahapanSupported: true,
+      tahapanError: tahapanErrMsg || undefined,
+      tahapanKlien: tahapanRowsRes,
+      tahapanDecisions: readTahapanDecisions(),
+      assistantNotifications: readAssistantNotifications(),
     });
   }
 
@@ -2054,12 +2145,29 @@ function doGet(e) {
   var headerRow = findClientHeaderRow(sheet) || CLIENT_HEADER_ROW;
   var dataStartRow = headerRow + 1;
   var lastRow = sheet.getLastRow();
+  var syncedTahapan = [];
+  var tahapanErrDefault = '';
+  try {
+    syncedTahapan = syncAllClientsToTahapanSheet();
+  } catch (errSyncThp) {
+    tahapanErrDefault = errSyncThp && errSyncThp.message ? errSyncThp.message : String(errSyncThp);
+    try {
+      syncedTahapan = readAllTahapanRows();
+    } catch (eReadThp) {
+      syncedTahapan = [];
+    }
+  }
   if (lastRow < dataStartRow) {
     return jsonOut({
       status: 'success',
       data: [],
       dischargeNotifications: readDischargeNotifications(),
       adminUploadedClients: readServerAdminUploadedClients(),
+      tahapanSupported: true,
+      tahapanError: tahapanErrDefault || undefined,
+      tahapanKlien: syncedTahapan,
+      tahapanDecisions: readTahapanDecisions(),
+      assistantNotifications: readAssistantNotifications(),
     });
   }
   var lastCol = sheet.getLastColumn();
@@ -2093,6 +2201,729 @@ function doGet(e) {
     data: rows,
     dischargeNotifications: readDischargeNotifications(),
     adminUploadedClients: readServerAdminUploadedClients(),
+    tahapanSupported: true,
+    tahapanError: tahapanErrDefault || undefined,
+    tahapanKlien: syncedTahapan,
+    tahapanDecisions: readTahapanDecisions(),
+    assistantNotifications: readAssistantNotifications(),
+  });
+}
+
+function buatSheetTahapanKlien() {
+  var rows = syncAllClientsToTahapanSheet();
+  var msg = 'Sheet "' + SHEET_TAHAPAN + '" siap! Total baris klien: ' + rows.length;
+  Logger.log(msg);
+  try {
+    var ss = getTargetSpreadsheet();
+    var tSheet = findSheetByNameInsensitive(ss, SHEET_TAHAPAN);
+    if (tSheet) ss.setActiveSheet(tSheet);
+    ss.toast(msg, 'Nawasena Admin', 6);
+  } catch (e) {}
+  return rows;
+}
+
+function normalizeTahapanRmKey(rm) {
+  return String(rm || '').replace(/\s+/g, ' ').trim().toUpperCase();
+}
+
+function parseYmdToDateObj(val) {
+  var ymd = formatDateYmd(val);
+  if (!ymd) return '';
+  var m = String(ymd).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return '';
+  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12, 0, 0);
+}
+
+function formatTahapanCellDate(val) {
+  if (val === '' || val === null || val === undefined) return '';
+  if (Object.prototype.toString.call(val) === '[object Date]' && !isNaN(val.getTime())) {
+    return Utilities.formatDate(val, Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  }
+  return formatDateYmd(val) || '';
+}
+
+function addDaysToYmd(ymd, days) {
+  if (!ymd) return '';
+  var m = String(ymd).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return '';
+  var dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12, 0, 0);
+  dt.setDate(dt.getDate() + Number(days || 0));
+  return Utilities.formatDate(dt, Session.getScriptTimeZone(), 'yyyy-MM-dd');
+}
+
+function formatYmdToDmy(ymd) {
+  if (!ymd) return '';
+  var m = String(ymd).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return '';
+  return m[3] + '/' + m[2] + '/' + m[1];
+}
+
+function ensureTahapanSheet() {
+  var ss = getTargetSpreadsheet();
+  var sheet = findSheetByNameInsensitive(ss, SHEET_TAHAPAN);
+  var isNew = false;
+  if (!sheet) {
+    sheet = ss.insertSheet(SHEET_TAHAPAN);
+    isNew = true;
+  }
+
+  if (sheet.getMaxColumns() < TAHAPAN_TOTAL_COLS) {
+    sheet.insertColumnsAfter(sheet.getMaxColumns(), TAHAPAN_TOTAL_COLS - sheet.getMaxColumns());
+  }
+  if (sheet.getMaxRows() < 2) {
+    sheet.insertRowsAfter(sheet.getMaxRows(), 2 - sheet.getMaxRows());
+  }
+
+  var allHeaders = TAHAPAN_HEADERS.concat(TAHAPAN_DEADLINE_HEADERS);
+  var existingHeaders = [];
+  if (!isNew && sheet.getLastColumn() >= 1) {
+    existingHeaders = sheet.getRange(1, 1, 1, TAHAPAN_TOTAL_COLS).getValues()[0];
+  }
+  var needHeaderWrite = isNew;
+  if (!needHeaderWrite) {
+    for (var hi = 0; hi < allHeaders.length; hi++) {
+      if (String(existingHeaders[hi] || '').trim() !== allHeaders[hi]) {
+        needHeaderWrite = true;
+        break;
+      }
+    }
+  }
+  if (needHeaderWrite) {
+    var mainHeaderRange = sheet.getRange(1, 1, 1, TAHAPAN_HEADERS.length);
+    mainHeaderRange.setValues([TAHAPAN_HEADERS]);
+    mainHeaderRange.setFontWeight('bold');
+    mainHeaderRange.setBackground('#5E217A');
+    mainHeaderRange.setFontColor('#FFFFFF');
+    mainHeaderRange.setHorizontalAlignment('center');
+    mainHeaderRange.setVerticalAlignment('middle');
+    mainHeaderRange.setWrap(true);
+
+    var dlHeaderRange = sheet.getRange(1, TAHAPAN_HEADERS.length + 1, 1, TAHAPAN_DEADLINE_HEADERS.length);
+    dlHeaderRange.setValues([TAHAPAN_DEADLINE_HEADERS]);
+    dlHeaderRange.setFontWeight('bold');
+    dlHeaderRange.setBackground('#6D28D9');
+    dlHeaderRange.setFontColor('#FFFFFF');
+    dlHeaderRange.setHorizontalAlignment('center');
+    dlHeaderRange.setVerticalAlignment('middle');
+    dlHeaderRange.setWrap(true);
+    sheet.setRowHeight(1, 44);
+  } else {
+    sheet.getRange(1, 1, 1, TAHAPAN_TOTAL_COLS).setFontWeight('bold');
+  }
+  sheet.setFrozenRows(1);
+
+  if (isNew) {
+    var colWidths = [48, 190, 145, 140, 118, 118, 86, 110, 38, 122, 38, 125, 38, 115, 38, 138, 38, 125, 38, 115, 38, 138, 38, 135, 150, 150];
+    for (var cw = 0; cw < colWidths.length; cw++) {
+      sheet.setColumnWidth(cw + 1, colWidths[cw]);
+    }
+  }
+
+  return sheet;
+}
+
+function applyTahapanDeadlinesAndColors(sheet, startRow, endRow) {
+  if (!sheet || endRow < startRow) return;
+  var numRows = endRow - startRow + 1;
+  var grid = sheet.getRange(startRow, 1, numRows, TAHAPAN_HEADERS.length).getValues();
+  var todayYmd = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  var deadlineMatrix = [];
+
+  for (var i = 0; i < numRows; i++) {
+    var rNum = startRow + i;
+    var row = grid[i];
+    var arrivalYmd = formatTahapanCellDate(row[4]);
+
+    var d3Ymd = arrivalYmd ? addDaysToYmd(arrivalYmd, 3) : '';
+    var d7Ymd = arrivalYmd ? addDaysToYmd(arrivalYmd, 7) : '';
+    var d21Ymd = arrivalYmd ? addDaysToYmd(arrivalYmd, 21) : '';
+    deadlineMatrix.push([
+      d3Ymd ? parseYmdToDateObj(d3Ymd) : '',
+      d7Ymd ? parseYmdToDateObj(d7Ymd) : '',
+      d21Ymd ? parseYmdToDateObj(d21Ymd) : '',
+    ]);
+
+    for (var s = 0; s < TAHAPAN_STAGE_RULES.length; s++) {
+      var rule = TAHAPAN_STAGE_RULES[s];
+      var rawCheck = row[rule.checkCol - 1];
+      var isChecked = rawCheck === true || String(rawCheck || '').trim().toUpperCase() === 'TRUE';
+      var execYmd = formatTahapanCellDate(row[rule.dateCol - 1]);
+      var limitYmd = arrivalYmd ? addDaysToYmd(arrivalYmd, rule.offsetDays) : '';
+
+      var checkCell = sheet.getRange(rNum, rule.checkCol);
+      if (rule.offsetDays === 0 && arrivalYmd) {
+        // Assist otomatis tercatat sama dengan Tgl Kedatangan & langsung tercentang hijau
+        sheet.getRange(rNum, rule.dateCol).setValue(parseYmdToDateObj(arrivalYmd)).setNumberFormat('dd/mm/yyyy');
+        checkCell.setValue(true).setBackground('#DCFCE7').setFontColor('#15803D');
+        isChecked = true;
+      } else if (isChecked) {
+        var compareYmd = execYmd || todayYmd;
+        if (!limitYmd || compareYmd <= limitYmd) {
+          checkCell.setBackground('#DCFCE7').setFontColor('#15803D'); // Hijau: tepat waktu
+        } else {
+          checkCell.setBackground('#FEE2E2').setFontColor('#B91C1C'); // Merah: terlambat
+        }
+      } else {
+        checkCell.setBackground('#FFFFFF').setFontColor('#334155');
+      }
+
+      if (rule.showNote) {
+        var dateCell = sheet.getRange(rNum, rule.dateCol);
+        if (limitYmd) {
+          if (!execYmd && !isChecked) {
+            dateCell.setValue(parseYmdToDateObj(limitYmd)).setNumberFormat('dd/mm/yyyy');
+          }
+          if (isChecked) {
+            dateCell.setFontColor('#1E293B').setFontStyle('normal');
+          } else {
+            dateCell.setFontColor('#5B21B6').setFontStyle('italic');
+          }
+          dateCell.setNote('Batas maksimal ' + rule.label + ': ' + formatYmdToDmy(limitYmd) + ' (+' + rule.offsetDays + ' hari sejak kedatangan)');
+        } else {
+          dateCell.clearNote();
+        }
+      }
+    }
+  }
+
+  var dlRange = sheet.getRange(startRow, 24, numRows, 3);
+  dlRange.setValues(deadlineMatrix);
+  dlRange.setNumberFormat('dd/mm/yyyy');
+  dlRange.setHorizontalAlignment('center');
+  dlRange.setBackground('#F5F3FF');
+  dlRange.setFontColor('#5B21B6');
+}
+
+function applyTahapanColumnFormats(sheet, startRow, numRows) {
+  if (!numRows || numRows <= 0) return;
+  for (var di = 0; di < TAHAPAN_DATE_COLS.length; di++) {
+    sheet.getRange(startRow, TAHAPAN_DATE_COLS[di], numRows, 1).setNumberFormat('dd/mm/yyyy');
+  }
+  for (var ci = 0; ci < TAHAPAN_CHECK_COLS.length; ci++) {
+    var cRange = sheet.getRange(startRow, TAHAPAN_CHECK_COLS[ci], numRows, 1);
+    cRange.insertCheckboxes();
+    cRange.setHorizontalAlignment('center');
+  }
+}
+
+function parseTahapanRowArray(rowArr, rowNumber) {
+  var toBool = function (v) {
+    if (v === true) return true;
+    var s = String(v || '').trim().toUpperCase();
+    return s === 'TRUE' || s === 'YES' || s === 'YA' || s === '1' || s === '✓';
+  };
+  return {
+    rowNumber: rowNumber,
+    no: rowArr[0] === null || rowArr[0] === undefined ? '' : rowArr[0],
+    nama: String(rowArr[1] || '').trim(),
+    rm: String(rowArr[2] || '').trim(),
+    konselor: String(rowArr[3] || '').trim(),
+    tglKedatangan: formatTahapanCellDate(rowArr[4]),
+    tglKepulangan: formatTahapanCellDate(rowArr[5]),
+    totalHari: rowArr[6] === null || rowArr[6] === undefined ? '' : rowArr[6],
+    assistDate: formatTahapanCellDate(rowArr[7]),
+    assistDone: toBool(rowArr[8]),
+    asesmenDate: formatTahapanCellDate(rowArr[9]),
+    asesmenDone: toBool(rowArr[10]),
+    rt1Date: formatTahapanCellDate(rowArr[11]),
+    rt1Done: toBool(rowArr[12]),
+    konseling1Date: formatTahapanCellDate(rowArr[13]),
+    konseling1Done: toBool(rowArr[14]),
+    urica1Date: formatTahapanCellDate(rowArr[15]),
+    urica1Done: toBool(rowArr[16]),
+    rt2Date: formatTahapanCellDate(rowArr[17]),
+    rt2Done: toBool(rowArr[18]),
+    konseling2Date: formatTahapanCellDate(rowArr[19]),
+    konseling2Done: toBool(rowArr[20]),
+    urica2Date: formatTahapanCellDate(rowArr[21]),
+    urica2Done: toBool(rowArr[22]),
+  };
+}
+
+function readAllTahapanRows() {
+  var sheet = ensureTahapanSheet();
+  var lastRow = sheet.getLastRow();
+  if (lastRow < 2) return [];
+  var vals = sheet.getRange(2, 1, lastRow - 1, TAHAPAN_HEADERS.length).getValues();
+  var out = [];
+  for (var i = 0; i < vals.length; i++) {
+    var rm = String(vals[i][2] || '').trim();
+    var nama = String(vals[i][1] || '').trim();
+    if (!rm && !nama) continue;
+    out.push(parseTahapanRowArray(vals[i], 2 + i));
+  }
+  return out;
+}
+
+function tahapanColToLetter(col1Based) {
+  var letter = '';
+  var n = Number(col1Based) || 1;
+  while (n > 0) {
+    var rem = (n - 1) % 26;
+    letter = String.fromCharCode(65 + rem) + letter;
+    n = Math.floor((n - 1) / 26);
+  }
+  return letter;
+}
+
+function getDataKlienLinkSpec(cSheet, cHeaderRow) {
+  var cLastCol = Math.max(1, cSheet.getLastColumn());
+  var cHeaders = cSheet.getRange(cHeaderRow, 1, 1, cLastCol).getValues()[0].map(function (h) {
+    return String(h || '').replace(/\s+/g, ' ').trim().toUpperCase();
+  });
+  var cMap = {};
+  for (var hc = 0; hc < cHeaders.length; hc++) {
+    if (cHeaders[hc] && cMap[cHeaders[hc]] === undefined) {
+      cMap[cHeaders[hc]] = hc;
+    }
+  }
+  var sheetNameSafe = "'" + String(cSheet.getName() || SHEET_CLIENTS).replace(/'/g, "''") + "'";
+  var startRow = cHeaderRow + 1;
+  var colRef = function (headerName) {
+    if (cMap[headerName] === undefined) return '';
+    var colLetter = tahapanColToLetter(cMap[headerName] + 1);
+    return sheetNameSafe + '!$' + colLetter + '$' + startRow + ':$' + colLetter;
+  };
+  return {
+    cMap: cMap,
+    startRow: startRow,
+    rmRef: colRef('NO REKAM MEDIS'),
+    namaRef: colRef('NAMA LENGKAP'),
+    namaSemRef: colRef('NAMA SEMENTARA'),
+    konselorRef: colRef('NAMA KONSELOR'),
+    datangRef: colRef('TANGGAL KEDATANGAN') || colRef('TANGGAL'),
+    pulangRef: colRef('TANGGAL KEPULANGAN'),
+  };
+}
+
+function buildTahapanLinkedFormulas(rowNum, linkSpec) {
+  var r = rowNum;
+  var rmKey = 'C' + r;
+  var noFormula = '=IF(' + rmKey + '="","",ROW()-1)';
+  var namaFormula = '';
+  var konselorFormula = '';
+  var datangFormula = '';
+  var pulangFormula = '';
+
+  if (linkSpec && linkSpec.rmRef) {
+    var matchExpr = 'MATCH(' + rmKey + ',' + linkSpec.rmRef + ',0)';
+    if (linkSpec.namaRef && linkSpec.namaSemRef) {
+      var idxNama = 'INDEX(' + linkSpec.namaRef + ',' + matchExpr + ')';
+      var idxSem = 'INDEX(' + linkSpec.namaSemRef + ',' + matchExpr + ')';
+      namaFormula = '=IF(' + rmKey + '="","",IFERROR(IF(' + idxNama + '<>"",' + idxNama + ',' + idxSem + '&""),""))';
+    } else if (linkSpec.namaRef || linkSpec.namaSemRef) {
+      namaFormula = '=IF(' + rmKey + '="","",IFERROR(INDEX(' + (linkSpec.namaRef || linkSpec.namaSemRef) + ',' + matchExpr + ')&"",""))';
+    }
+    if (linkSpec.konselorRef) {
+      konselorFormula = '=IF(' + rmKey + '="","",IFERROR(INDEX(' + linkSpec.konselorRef + ',' + matchExpr + ')&"",""))';
+    }
+    if (linkSpec.datangRef) {
+      var idxDat = 'INDEX(' + linkSpec.datangRef + ',' + matchExpr + ')';
+      datangFormula = '=IF(' + rmKey + '="","",IFERROR(IF(' + idxDat + '="","",' + idxDat + '),""))';
+    }
+    if (linkSpec.pulangRef) {
+      var idxPul = 'INDEX(' + linkSpec.pulangRef + ',' + matchExpr + ')';
+      pulangFormula = '=IF(' + rmKey + '="","",IFERROR(IF(' + idxPul + '="","",' + idxPul + '),""))';
+    }
+  }
+
+  return {
+    no: noFormula,
+    nama: namaFormula,
+    konselor: konselorFormula,
+    datang: datangFormula,
+    pulang: pulangFormula,
+    totalHari: '=IF(F' + r + '="","",F' + r + '-E' + r + ')',
+    assist: '=IF(E' + r + '="","",E' + r + ')',
+  };
+}
+
+function syncAllClientsToTahapanSheet() {
+  var tSheet = ensureTahapanSheet();
+  var cSheet = getClientsSheet();
+  var cHeaderRow = findClientHeaderRow(cSheet) || CLIENT_HEADER_ROW;
+  var cDataStart = cHeaderRow + 1;
+  var cLastRow = cSheet.getLastRow();
+  var linkSpec = getDataKlienLinkSpec(cSheet, cHeaderRow);
+  var cMap = linkSpec.cMap;
+
+  var clients = [];
+  var clientByRm = {};
+  if (cLastRow >= cDataStart) {
+    var cLastCol = Math.max(1, cSheet.getLastColumn());
+    var cValues = cSheet.getRange(cDataStart, 1, cLastRow - cHeaderRow, cLastCol).getValues();
+    for (var ri = 0; ri < cValues.length; ri++) {
+      var rArr = cValues[ri];
+      var rmRaw = cMap['NO REKAM MEDIS'] !== undefined ? String(rArr[cMap['NO REKAM MEDIS']] || '').trim() : '';
+      var rmKey = normalizeTahapanRmKey(rmRaw);
+      if (!rmKey) continue;
+      if (clientByRm[rmKey]) continue;
+
+      var namaLengkap = cMap['NAMA LENGKAP'] !== undefined ? String(rArr[cMap['NAMA LENGKAP']] || '').trim() : '';
+      var namaSem = cMap['NAMA SEMENTARA'] !== undefined ? String(rArr[cMap['NAMA SEMENTARA']] || '').trim() : '';
+      var konselor = cMap['NAMA KONSELOR'] !== undefined ? String(rArr[cMap['NAMA KONSELOR']] || '').trim() : '';
+      var datangIdx = cMap['TANGGAL KEDATANGAN'] !== undefined ? cMap['TANGGAL KEDATANGAN'] : cMap['TANGGAL'];
+      var datangObj = datangIdx !== undefined ? (parseYmdToDateObj(rArr[datangIdx]) || '') : '';
+      var pulangObj = cMap['TANGGAL KEPULANGAN'] !== undefined ? (parseYmdToDateObj(rArr[cMap['TANGGAL KEPULANGAN']]) || '') : '';
+
+      var rec = {
+        rmKey: rmKey,
+        rm: rmRaw,
+        nama: namaLengkap || namaSem || '',
+        konselor: konselor,
+        datang: datangObj,
+        pulang: pulangObj,
+      };
+      clientByRm[rmKey] = rec;
+      clients.push(rec);
+    }
+  }
+
+  var tLastRow = tSheet.getLastRow();
+  var existingByRm = {};
+  if (tLastRow >= 2) {
+    var existingCount = tLastRow - 1;
+    var existingRms = tSheet.getRange(2, 3, existingCount, 1).getValues();
+    for (var ei = 0; ei < existingRms.length; ei++) {
+      var exRmKey = normalizeTahapanRmKey(existingRms[ei][0]);
+      if (exRmKey && existingByRm[exRmKey] === undefined) {
+        existingByRm[exRmKey] = ei;
+      }
+    }
+  }
+
+  var toAppend = [];
+  for (var ci = 0; ci < clients.length; ci++) {
+    var cl = clients[ci];
+    if (existingByRm[cl.rmKey] === undefined) {
+      toAppend.push(cl);
+    }
+  }
+
+  if (toAppend.length > 0) {
+    var appendStart = Math.max(tSheet.getLastRow(), 1) + 1;
+    if (tSheet.getMaxRows() < appendStart + toAppend.length - 1) {
+      tSheet.insertRowsAfter(tSheet.getMaxRows(), appendStart + toAppend.length - 1 - tSheet.getMaxRows());
+    }
+    var newRows = [];
+    for (var ai = 0; ai < toAppend.length; ai++) {
+      var item = toAppend[ai];
+      var hasDat = Boolean(item.datang);
+      newRows.push([
+        '', item.nama, item.rm, item.konselor, item.datang, item.pulang, '', item.datang,
+        hasDat, '', false, '', false, '', false, '', false, '', false, '', false, '', false,
+      ]);
+    }
+    tSheet.getRange(appendStart, 1, newRows.length, TAHAPAN_HEADERS.length).setValues(newRows);
+    applyTahapanColumnFormats(tSheet, appendStart, newRows.length);
+  }
+
+  // Perbarui kolom A–H dengan nilai asli bebas error (menghapus semua #ERROR!/#REF!/#N/A/#VALUE!)
+  // serta isi batas maksimal (X–Z) dan warna centang hijau/merah tanpa menyentuh tanggal/centang I–W.
+  var finalLastRow = tSheet.getLastRow();
+  if (finalLastRow >= 2) {
+    var countAll = finalLastRow - 1;
+    var ahRange = tSheet.getRange(2, 1, countAll, 8);
+    var ahVals = ahRange.getValues();
+    var ahFormulas = ahRange.getFormulas();
+
+    var nextAh = [];
+    var seqNo = 1;
+
+    for (var fi = 0; fi < countAll; fi++) {
+      var curRow = ahVals[fi];
+      var rmCell = String(curRow[2] || '').trim();
+      var rmCellKey = normalizeTahapanRmKey(rmCell);
+      var src = rmCellKey ? clientByRm[rmCellKey] : null;
+
+      var finalNama = '';
+      var finalRm = rmCell;
+      var finalKons = '';
+      var finalDat = '';
+      var finalPul = '';
+
+      if (src) {
+        finalNama = src.nama;
+        finalRm = src.rm;
+        finalKons = src.konselor;
+        finalDat = src.datang;
+        finalPul = src.pulang;
+      } else if (rmCell || (String(curRow[1] || '').trim() && !/^#/.test(String(curRow[1] || '')))) {
+        finalNama = /^#/.test(String(curRow[1] || '')) ? '' : curRow[1];
+        finalKons = /^#/.test(String(curRow[3] || '')) ? '' : curRow[3];
+        finalDat = /^#/.test(String(curRow[4] || '')) ? '' : (parseYmdToDateObj(curRow[4]) || '');
+        finalPul = /^#/.test(String(curRow[5] || '')) ? '' : (parseYmdToDateObj(curRow[5]) || '');
+      }
+
+      var hasClient = Boolean(finalRm || finalNama);
+      var datYmd = formatTahapanCellDate(finalDat);
+      var pulYmd = formatTahapanCellDate(finalPul);
+      var totalHariVal = '';
+      if (datYmd && pulYmd) {
+        var diffDays = calcDaysBetweenYmd(datYmd, pulYmd);
+        totalHariVal = diffDays !== null ? diffDays : '';
+      }
+
+      // Assist (kolom H): hapus rumus error / ganti dengan Tgl Kedatangan valid jika kosong, error, atau masih berupa rumus.
+      var curH = curRow[7];
+      var curHFormula = ahFormulas[fi][7];
+      var curHStr = String(curH || '').trim();
+      var isHError = /^#(ERROR|REF|NAME|VALUE|N\/A|DIV)/i.test(curHStr);
+      var assistVal = '';
+      if (!curHFormula && !isHError && curHStr !== '') {
+        assistVal = parseYmdToDateObj(curH) || finalDat || '';
+      } else {
+        assistVal = finalDat || '';
+      }
+
+      if (hasClient) {
+        nextAh.push([seqNo++, finalNama, finalRm, finalKons, finalDat, finalPul, totalHariVal, assistVal]);
+      } else {
+        nextAh.push(['', '', '', '', '', '', '', '']);
+      }
+    }
+
+    ahRange.setValues(nextAh);
+    tSheet.getRange(2, 5, countAll, 2).setNumberFormat('dd/mm/yyyy');
+    tSheet.getRange(2, 7, countAll, 1).setNumberFormat('0');
+    tSheet.getRange(2, 8, countAll, 1).setNumberFormat('dd/mm/yyyy');
+
+    // Pastikan kolom checkbox benar-benar memiliki checkbox asli
+    for (var cIdx = 0; cIdx < TAHAPAN_CHECK_COLS.length; cIdx++) {
+      var checkRange = tSheet.getRange(2, TAHAPAN_CHECK_COLS[cIdx], countAll, 1);
+      var dvList = checkRange.getDataValidations();
+      var missingCheckbox = false;
+      for (var dvi = 0; dvi < dvList.length; dvi++) {
+        var rule = dvList[dvi][0];
+        if (!rule || rule.getCriteriaType() !== SpreadsheetApp.DataValidationCriteria.CHECKBOX) {
+          missingCheckbox = true;
+          break;
+        }
+      }
+      if (missingCheckbox) {
+        checkRange.insertCheckboxes();
+        checkRange.setHorizontalAlignment('center');
+      }
+    }
+
+    applyTahapanDeadlinesAndColors(tSheet, 2, finalLastRow);
+  }
+
+  return readAllTahapanRows();
+}
+
+function onEdit(e) {
+  try {
+    if (!e || !e.range) return;
+    var editedSheet = e.range.getSheet();
+    if (!editedSheet) return;
+    var sName = String(editedSheet.getName() || '').trim().toLowerCase();
+    if (sName === SHEET_CLIENTS.toLowerCase()) {
+      syncAllClientsToTahapanSheet();
+      return;
+    }
+    if (sName === SHEET_TAHAPAN.toLowerCase()) {
+      var startR = Math.max(2, e.range.getRow());
+      var endR = e.range.getRow() + e.range.getNumRows() - 1;
+      if (endR < 2) return;
+      // Perbarui Total Hari (G) & Assist (H) jika Tgl Kedatangan / Kepulangan diubah
+      var numR = endR - startR + 1;
+      var ehVals = editedSheet.getRange(startR, 5, numR, 4).getValues();
+      var ehFormulas = editedSheet.getRange(startR, 5, numR, 4).getFormulas();
+      for (var i = 0; i < numR; i++) {
+        var rNum = startR + i;
+        var datYmd = formatTahapanCellDate(ehVals[i][0]);
+        var pulYmd = formatTahapanCellDate(ehVals[i][1]);
+        var thVal = (datYmd && pulYmd) ? calcDaysBetweenYmd(datYmd, pulYmd) : '';
+        editedSheet.getRange(rNum, 7).setValue(thVal === null ? '' : thVal).setNumberFormat('0');
+        var curH = ehVals[i][3];
+        var curHStr = String(curH || '').trim();
+        if (ehFormulas[i][3] || /^#/.test(curHStr) || curHStr === '') {
+          editedSheet.getRange(rNum, 8).setValue(datYmd ? parseYmdToDateObj(datYmd) : '').setNumberFormat('dd/mm/yyyy');
+        }
+      }
+      applyTahapanDeadlinesAndColors(editedSheet, startR, endR);
+    }
+  } catch (err) {
+    Logger.log('onEdit sync Tahapan Klien diabaikan: ' + err);
+  }
+}
+
+function readTahapanDecisions() {
+  try {
+    var raw = PropertiesService.getScriptProperties().getProperty(TAHAPAN_DECISIONS_PROP_KEY);
+    if (!raw) return {};
+    var parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch (err) {
+    return {};
+  }
+}
+
+function readAssistantNotifications() {
+  try {
+    var raw = PropertiesService.getScriptProperties().getProperty(ASST_NOTIFS_PROP_KEY);
+    if (!raw) return [];
+    var parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (err) {
+    return [];
+  }
+}
+
+function handleSaveTahapanStep(payload) {
+  var rmRaw = String(payload.rm || payload.noRekamMedis || '').trim();
+  var rmKey = normalizeTahapanRmKey(rmRaw);
+  var stepKey = String(payload.stepKey || '').trim();
+  if (!rmKey) {
+    return jsonOut({ status: 'error', message: 'Nomor RM wajib diisi untuk menyimpan tahapan.' });
+  }
+  var colSpec = TAHAPAN_STEP_COL_MAP[stepKey];
+  if (!colSpec) {
+    return jsonOut({ status: 'error', message: 'Jenis tahapan tidak dikenal: ' + stepKey });
+  }
+
+  var tSheet = ensureTahapanSheet();
+  var lastRow = tSheet.getLastRow();
+  var targetRow = 0;
+  if (lastRow >= 2) {
+    var rmCol = tSheet.getRange(2, 3, lastRow - 1, 1).getValues();
+    for (var i = 0; i < rmCol.length; i++) {
+      if (normalizeTahapanRmKey(rmCol[i][0]) === rmKey) {
+        targetRow = 2 + i;
+        break;
+      }
+    }
+  }
+
+  if (!targetRow) {
+    // Pastikan klien dari Data Klien disinkronkan terlebih dulu
+    syncAllClientsToTahapanSheet();
+    lastRow = tSheet.getLastRow();
+    if (lastRow >= 2) {
+      var rmCol2 = tSheet.getRange(2, 3, lastRow - 1, 1).getValues();
+      for (var j = 0; j < rmCol2.length; j++) {
+        if (normalizeTahapanRmKey(rmCol2[j][0]) === rmKey) {
+          targetRow = 2 + j;
+          break;
+        }
+      }
+    }
+  }
+
+  if (!targetRow) {
+    var fb = payload.clientFallback || {};
+    var appendR = Math.max(tSheet.getLastRow(), 1) + 1;
+    if (tSheet.getMaxRows() < appendR) {
+      tSheet.insertRowsAfter(tSheet.getMaxRows(), appendR - tSheet.getMaxRows());
+    }
+    var fbDat = parseYmdToDateObj(fb.tglKedatangan) || '';
+    var fbPul = parseYmdToDateObj(fb.tglKepulangan) || '';
+    var fbDatYmd = formatTahapanCellDate(fbDat);
+    var fbPulYmd = formatTahapanCellDate(fbPul);
+    var fbDiff = (fbDatYmd && fbPulYmd) ? calcDaysBetweenYmd(fbDatYmd, fbPulYmd) : '';
+    tSheet.getRange(appendR, 1, 1, TAHAPAN_HEADERS.length).setValues([[
+      appendR - 1,
+      String(fb.nama || '').trim(),
+      rmRaw,
+      String(fb.konselor || '').trim(),
+      fbDat,
+      fbPul,
+      fbDiff === null ? '' : fbDiff,
+      fbDat,
+      false, '', false, '', false, '', false, '', false, '', false, '', false, '', false,
+    ]]);
+    applyTahapanColumnFormats(tSheet, appendR, 1);
+    tSheet.getRange(appendR, 7).setNumberFormat('0');
+    targetRow = appendR;
+  }
+
+  var dateYmd = formatDateYmd(payload.date || '');
+  var checkedBool = Boolean(payload.checked);
+  var arrivalYmd = formatTahapanCellDate(tSheet.getRange(targetRow, 5).getValue());
+
+  if (stepKey === 'assist') {
+    var assistTarget = dateYmd ? parseYmdToDateObj(dateYmd) : (arrivalYmd ? parseYmdToDateObj(arrivalYmd) : '');
+    tSheet.getRange(targetRow, colSpec.dateCol).setValue(assistTarget).setNumberFormat('dd/mm/yyyy');
+  } else {
+    var dateCell = tSheet.getRange(targetRow, colSpec.dateCol);
+    if (dateYmd) {
+      dateCell.setValue(parseYmdToDateObj(dateYmd));
+      dateCell.setNumberFormat('dd/mm/yyyy');
+    } else {
+      dateCell.setValue('');
+    }
+  }
+
+  var checkCell = tSheet.getRange(targetRow, colSpec.checkCol);
+  checkCell.insertCheckboxes();
+  checkCell.setValue(checkedBool);
+  checkCell.setHorizontalAlignment('center');
+
+  applyTahapanDeadlinesAndColors(tSheet, targetRow, targetRow);
+
+  var updatedValues = tSheet.getRange(targetRow, 1, 1, TAHAPAN_HEADERS.length).getValues()[0];
+  var updatedRowObj = parseTahapanRowArray(updatedValues, targetRow);
+
+  return jsonOut({
+    status: 'success',
+    tahapanSupported: true,
+    row: updatedRowObj,
+    message: 'Tahapan klien berhasil diperbarui di sheet Tahapan Klien.',
+  });
+}
+
+function handleSetTahapanCukup1x(payload) {
+  var rmKey = normalizeTahapanRmKey(payload.rm || payload.noRekamMedis || '');
+  if (!rmKey) {
+    return jsonOut({ status: 'error', message: 'Nomor RM wajib diisi.' });
+  }
+  var enabled = Boolean(payload.enabled);
+  var map = readTahapanDecisions();
+  if (enabled) {
+    map[rmKey] = {
+      rm: String(payload.rm || payload.noRekamMedis || '').trim(),
+      decidedBy: String(payload.decidedBy || 'Konselor').trim(),
+      decidedAt: formatDateYmd(payload.decidedAt || new Date()) || Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd'),
+      decidedAtIso: new Date().toISOString(),
+    };
+  } else {
+    delete map[rmKey];
+  }
+  PropertiesService.getScriptProperties().setProperty(TAHAPAN_DECISIONS_PROP_KEY, JSON.stringify(map));
+  return jsonOut({
+    status: 'success',
+    tahapanSupported: true,
+    tahapanDecisions: map,
+    message: enabled ? 'Status Cukup 1x berhasil disimpan.' : 'Status Cukup 1x dibatalkan.',
+  });
+}
+
+function handleAddAssistantNotification(payload) {
+  var entry = payload.notification;
+  if (!entry || !entry.targetStaffName) {
+    return jsonOut({ status: 'error', message: 'Data notifikasi asisten tidak lengkap.' });
+  }
+  var list = readAssistantNotifications();
+  var rmKey = normalizeTahapanRmKey(entry.noRekamMedis || '');
+  var staffKey = String(entry.targetStaffName || '').trim().toLowerCase();
+  var filtered = list.filter(function (item) {
+    var sameStaff = String(item.targetStaffName || '').trim().toLowerCase() === staffKey;
+    var sameClient = rmKey
+      ? normalizeTahapanRmKey(item.noRekamMedis || '') === rmKey
+      : String(item.clientName || '').trim().toLowerCase() === String(entry.clientName || '').trim().toLowerCase();
+    return !(sameStaff && sameClient);
+  });
+  filtered.push(entry);
+  PropertiesService.getScriptProperties().setProperty(
+    ASST_NOTIFS_PROP_KEY,
+    JSON.stringify(filtered.slice(-200))
+  );
+  return jsonOut({
+    status: 'success',
+    tahapanSupported: true,
+    assistantNotifications: filtered.slice(-200),
+    message: 'Notifikasi untuk Asisten Konselor tersimpan.',
   });
 }
 
@@ -2417,6 +3248,11 @@ function resequenceClientSheetAndPhotos() {
   sheet.getRange(dataStartRow, 1, nextMatrix.length, headers.length).setValues(nextMatrix);
   formatClientSheetAppearance(sheet, headers, headerRow);
   refreshDurationSummarySheet();
+  try {
+    syncAllClientsToTahapanSheet();
+  } catch (errThpSeq) {
+    // Jangan gagalkan resequence jika sheet Tahapan Klien gagal diperbarui
+  }
   return { updatedRows: updatedRows, renamedPhotos: renamedPhotos };
 }
 
@@ -2802,6 +3638,12 @@ function saveKonselorRecordFast(payload) {
     warningParts.push('Sebagian file Drive lama gagal dihapus: ' + trashErrors.join('; '));
   }
 
+  try {
+    syncAllClientsToTahapanSheet();
+  } catch (errThpFast) {
+    // Jangan gagalkan penyimpanan utama jika sheet Tahapan Klien gagal diperbarui
+  }
+
   return jsonOut({
     status: 'success',
     action: isUpdate ? 'updated' : 'created',
@@ -2824,7 +3666,7 @@ function saveKonselorRecordFast(payload) {
 var SHEET_QUEUE_LOG = 'Log_Antrian';
 
 function getQueueLogSheet() {
-  var ss = getSpreadsheet();
+  var ss = getTargetSpreadsheet();
   var sheet = findSheetByNameInsensitive(ss, SHEET_QUEUE_LOG);
   if (!sheet) {
     sheet = ss.insertSheet(SHEET_QUEUE_LOG);
@@ -3048,6 +3890,12 @@ function handleKonselorOfflineTextSync(payload) {
     });
   }
 
+  try {
+    syncAllClientsToTahapanSheet();
+  } catch (errThpOff) {
+    // Jangan gagalkan sinkronisasi offline jika sheet Tahapan Klien gagal diperbarui
+  }
+
   recordProcessedQueueId(idAntrian, 'text', noRekamMedis, namaKonselor, waktuInput);
 
   return jsonOut({
@@ -3188,6 +4036,18 @@ function doPost(e) {
 
     if (action === 'konselorOfflineUploadDoc') {
       return handleKonselorOfflineDocUpload(payload);
+    }
+
+    if (action === 'saveTahapanStep') {
+      return handleSaveTahapanStep(payload);
+    }
+
+    if (action === 'setTahapanCukup1x') {
+      return handleSetTahapanCukup1x(payload);
+    }
+
+    if (action === 'addAssistantNotification') {
+      return handleAddAssistantNotification(payload);
     }
 
     if (action === 'saveKonselor' || (payload.konselor && payload.identitas && payload.alamat && payload.riwayat)) {
@@ -3784,6 +4644,12 @@ function doPost(e) {
     } else {
       formatClientSheetAppearance(sheet, headers, headerRow);
       refreshDurationSummarySheet();
+    }
+
+    try {
+      syncAllClientsToTahapanSheet();
+    } catch (errThpMain) {
+      // Jangan gagalkan penyimpanan utama
     }
 
     var photoErrorList = uploadResult.photoErrors || [];

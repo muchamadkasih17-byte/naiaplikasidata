@@ -12,6 +12,8 @@ import {
   Users,
 } from 'lucide-react';
 import { ClientRecord, TAT_OPTIONS } from '../types/client';
+import { TahapanClientRow, TahapanCukup1xDecision } from '../types/tahapan';
+import { buildTahapanAlertsForUser } from '../utils/tahapan';
 import {
   exportClientsToCsv,
   formatCellValue,
@@ -33,6 +35,10 @@ interface DashboardViewProps {
   onOpenUpload?: () => void;
   onOpenKlien?: (initialFilter?: 'ALL' | 'AKTIF' | 'PULANG_CEPAT' | 'KLIEN_BARU') => void;
   onNotify?: (message: string) => void;
+  tahapanRows?: TahapanClientRow[];
+  tahapanDecisions?: Record<string, TahapanCukup1xDecision>;
+  loggedInStaff?: { id: string; name: string; roles: { masterAdmin: boolean } } | null;
+  onSelectClient?: (client: ClientRecord) => void;
 }
 
 const SHORT_MONTHS = [
@@ -84,12 +90,31 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onOpenUpload,
   onOpenKlien,
   onNotify,
+  tahapanRows = [],
+  tahapanDecisions = {},
+  loggedInStaff = null,
+  onSelectClient,
 }) => {
   const [selectedYear, setSelectedYear] = useState<string>('ALL');
   const [selectedTat, setSelectedTat] = useState<string>('ALL');
   const [hoveredMonthIdx, setHoveredMonthIdx] = useState<number | null>(null);
 
   const todayIso = useMemo(() => getTodayIso(), []);
+
+  const tahapanDashboardAlerts = useMemo(() => {
+    if (!loggedInStaff) return [];
+    const all = buildTahapanAlertsForUser({
+      clients,
+      tahapanRows,
+      decisionsMap: tahapanDecisions,
+      loggedInStaff,
+      todayIso,
+    });
+    if (isSuperAdmin) {
+      return all.filter((a) => a.kind === 'terlambat');
+    }
+    return all.filter((a) => a.kind === 'terlambat' || a.kind === 'mendekati_batas');
+  }, [clients, tahapanRows, tahapanDecisions, loggedInStaff, todayIso, isSuperAdmin]);
 
   const stats = useMemo(() => {
     let aktif = 0;
@@ -391,6 +416,109 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </button>
       </div>
+
+      {/* Kotak Tahapan Klien Mendesak (Konselor/Asisten) / Klien Terlambat (Admin) */}
+      {!isLoading && (
+        <section
+          className={`rounded-2xl border p-4 sm:p-5 shadow-xs space-y-3 ${
+            isSuperAdmin
+              ? 'bg-rose-50/60 border-rose-200'
+              : 'bg-white border-[#8CC63F]/40'
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <div
+                className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 text-white ${
+                  isSuperAdmin ? 'bg-rose-600' : 'bg-amber-500'
+                }`}
+              >
+                {isSuperAdmin ? (
+                  <AlertTriangle className="w-4 h-4" />
+                ) : (
+                  <Clock className="w-4 h-4" />
+                )}
+              </div>
+              <div>
+                <h3 className="text-sm sm:text-base font-bold text-slate-900">
+                  {isSuperAdmin
+                    ? 'Klien Terlambat'
+                    : 'Tahapan yang Harus Segera Dikerjakan'}
+                </h3>
+                <p className="text-[11px] text-slate-600">
+                  {isSuperAdmin
+                    ? 'Daftar klien dengan tahapan wajib yang melewati tanggal batas.'
+                    : 'Tahapan wajib yang terlambat atau mendekati batas (≤ 3 hari).'}
+                </p>
+              </div>
+            </div>
+            <span
+              className={`rounded-lg px-2.5 py-1 text-xs font-bold ${
+                tahapanDashboardAlerts.length > 0
+                  ? isSuperAdmin
+                    ? 'bg-rose-100 text-rose-800 border border-rose-300'
+                    : 'bg-amber-100 text-amber-900 border border-amber-300'
+                  : 'bg-[#8CC63F]/20 text-[#3E1252] border border-[#6AAE1F]/40'
+              }`}
+            >
+              {tahapanDashboardAlerts.length} Item
+            </span>
+          </div>
+
+          {tahapanDashboardAlerts.length === 0 ? (
+            <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs font-medium text-slate-600">
+              {isSuperAdmin
+                ? 'Tidak ada klien dengan tahapan wajib yang terlambat saat ini.'
+                : 'Semua tahapan wajib yang harus segera dikerjakan sudah aman.'}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              {tahapanDashboardAlerts.slice(0, 8).map((item) => {
+                const isLate = item.kind === 'terlambat';
+                return (
+                  <div
+                    key={item.id}
+                    className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 bg-white ${
+                      isLate ? 'border-rose-200' : 'border-amber-200'
+                    }`}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-sm font-bold text-[#3E1252] truncate">
+                          {item.clientName}
+                        </span>
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[10px] font-bold whitespace-nowrap ${
+                            isLate
+                              ? 'bg-rose-100 text-rose-800'
+                              : 'bg-amber-100 text-amber-900'
+                          }`}
+                        >
+                          {item.daysLabel}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-600 truncate mt-0.5">
+                        <strong className="text-slate-800">{item.step.def.shortLabel}</strong>
+                        {' · '}Batas {item.step.deadlineDisplay || '-'}
+                        {isSuperAdmin && item.konselorName ? ` · ${item.konselorName}` : ''}
+                      </p>
+                    </div>
+                    {onSelectClient && (
+                      <button
+                        type="button"
+                        onClick={() => onSelectClient(item.client)}
+                        className="shrink-0 min-h-[36px] rounded-lg border border-[#5E217A]/30 bg-[#F7F9F2] px-3 py-1.5 text-xs font-bold text-[#5E217A] hover:bg-[#5E217A] hover:text-white transition"
+                      >
+                        Buka
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Diagram Kedatangan Klien */}
       {isLoading ? (

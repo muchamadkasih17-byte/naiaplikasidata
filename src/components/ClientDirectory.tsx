@@ -20,6 +20,8 @@ import {
   Users,
 } from 'lucide-react';
 import { ClientRecord } from '../types/client';
+import { TahapanClientRow, TahapanCukup1xDecision } from '../types/tahapan';
+import { getClientTahapanSummaryText } from '../utils/tahapan';
 import {
   calculateDaysBetween,
   exportClientsToCsv,
@@ -56,6 +58,8 @@ interface ClientDirectoryProps {
   onNotify?: (message: string) => void;
   onOpenForm: () => void;
   onOpenUpload?: () => void;
+  tahapanRows?: TahapanClientRow[];
+  tahapanDecisions?: Record<string, TahapanCukup1xDecision>;
 }
 
 function getTodayIso(): string {
@@ -133,6 +137,8 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
   onNotify,
   onOpenForm,
   onOpenUpload,
+  tahapanRows = [],
+  tahapanDecisions = {},
 }) => {
   const [staffScope, setStaffScope] = useState<'MINE' | 'ALL'>('MINE');
   const { getClientStatus } = useOfflineSync(false);
@@ -806,6 +812,32 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
                           Asisten: <strong>{asstKonselor}</strong>
                         </span>
                       )}
+                      {(() => {
+                        const summary = getClientTahapanSummaryText(
+                          client,
+                          tahapanRows,
+                          tahapanDecisions,
+                          todayIso
+                        );
+                        if (!summary) return null;
+                        const toneCls =
+                          summary.tone === 'merah'
+                            ? 'text-rose-700 bg-rose-50 border-rose-200'
+                            : summary.tone === 'kuning'
+                              ? 'text-amber-800 bg-amber-50 border-amber-200'
+                              : summary.tone === 'hijau'
+                                ? 'text-[#3E1252] bg-[#8CC63F]/15 border-[#6AAE1F]/40'
+                                : summary.tone === 'abu'
+                                  ? 'text-slate-600 bg-slate-100 border-slate-200'
+                                  : 'text-slate-700 bg-slate-50 border-slate-200';
+                        return (
+                          <span
+                            className={`mt-1 inline-flex w-fit items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold ${toneCls}`}
+                          >
+                            {summary.text}
+                          </span>
+                        );
+                      })()}
                     </div>
 
                     <div className="flex items-center justify-end gap-2">
@@ -959,31 +991,59 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
                         )}
                       </td>
                       <td className="py-3 px-4">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span
-                            className={`inline-flex px-2.5 py-0.5 text-xs font-bold rounded-lg whitespace-nowrap ${statusInfo.badgeClass}`}
-                          >
-                            {statusInfo.label}
-                          </span>
+                        <div className="flex flex-col items-start gap-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`inline-flex px-2.5 py-0.5 text-xs font-bold rounded-lg whitespace-nowrap ${statusInfo.badgeClass}`}
+                            >
+                              {statusInfo.label}
+                            </span>
+                            {(() => {
+                              const syncStat = getClientStatus(client['NO REKAM MEDIS']);
+                              if (syncStat.status === 'pending') {
+                                return (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold rounded-md bg-amber-100 text-amber-800 border border-amber-300 whitespace-nowrap">
+                                    <Clock className="w-3 h-3" />
+                                    Pending ({syncStat.pendingCount})
+                                  </span>
+                                );
+                              }
+                              if (syncStat.status === 'sent') {
+                                return (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold rounded-md bg-[#8CC63F]/20 text-[#3E1252] border border-[#6AAE1F]/40 whitespace-nowrap">
+                                    <CheckCircle2 className="w-3 h-3 text-[#6AAE1F]" />
+                                    Terkirim
+                                  </span>
+                                );
+                              }
+                              return null;
+                            })()}
+                          </div>
                           {(() => {
-                            const syncStat = getClientStatus(client['NO REKAM MEDIS']);
-                            if (syncStat.status === 'pending') {
-                              return (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold rounded-md bg-amber-100 text-amber-800 border border-amber-300 whitespace-nowrap">
-                                  <Clock className="w-3 h-3" />
-                                  Pending ({syncStat.pendingCount})
-                                </span>
-                              );
-                            }
-                            if (syncStat.status === 'sent') {
-                              return (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold rounded-md bg-[#8CC63F]/20 text-[#3E1252] border border-[#6AAE1F]/40 whitespace-nowrap">
-                                  <CheckCircle2 className="w-3 h-3 text-[#6AAE1F]" />
-                                  Terkirim
-                                </span>
-                              );
-                            }
-                            return null;
+                            const summary = getClientTahapanSummaryText(
+                              client,
+                              tahapanRows,
+                              tahapanDecisions,
+                              todayIso
+                            );
+                            if (!summary) return null;
+                            const toneCls =
+                              summary.tone === 'merah'
+                                ? 'text-rose-700 bg-rose-50 border-rose-200'
+                                : summary.tone === 'kuning'
+                                  ? 'text-amber-800 bg-amber-50 border-amber-200'
+                                  : summary.tone === 'hijau'
+                                    ? 'text-[#3E1252] bg-[#8CC63F]/15 border-[#6AAE1F]/40'
+                                    : summary.tone === 'abu'
+                                      ? 'text-slate-600 bg-slate-100 border-slate-200'
+                                      : 'text-slate-700 bg-slate-50 border-slate-200';
+                            return (
+                              <span
+                                className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap ${toneCls}`}
+                              >
+                                {summary.text}
+                              </span>
+                            );
                           })()}
                         </div>
                       </td>

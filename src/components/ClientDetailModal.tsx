@@ -22,6 +22,12 @@ import {
   PHOTO_CATEGORY_OPTIONS,
   SECTION_METADATA,
 } from '../types/client';
+import {
+  TahapanClientRow,
+  TahapanCukup1xDecision,
+  TahapanStepKey,
+} from '../types/tahapan';
+import { TahapanClientSection } from './TahapanClientSection';
 import { useOfflineSync } from '../hooks/useOfflineSync';
 import { saveClient } from '../services/api';
 import {
@@ -73,6 +79,18 @@ interface ClientDetailModalProps {
     dischargedById?: string;
     dischargedByName: string;
   }) => void;
+  tahapanRows?: TahapanClientRow[];
+  tahapanDecisions?: Record<string, TahapanCukup1xDecision>;
+  onSaveTahapanStep?: (params: {
+    client: ClientRecord;
+    stepKey: TahapanStepKey;
+    date: string;
+    checked: boolean;
+  }) => Promise<void>;
+  onToggleCukup1x?: (params: {
+    client: ClientRecord;
+    enabled: boolean;
+  }) => Promise<void>;
   onClose: () => void;
 }
 
@@ -82,6 +100,10 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
   onEditClient,
   onDeleteClient,
   onDischargedSuccess,
+  tahapanRows = [],
+  tahapanDecisions = {},
+  onSaveTahapanStep,
+  onToggleCukup1x,
   onClose,
 }) => {
   const [activeFilterSection, setActiveFilterSection] = useState<'all' | 1 | 2 | 3 | 4 | 5>('all');
@@ -515,6 +537,16 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                 </div>
               );
             })()}
+            {activeFilterSection === 'all' && (
+              <TahapanClientSection
+                client={client}
+                tahapanRows={tahapanRows}
+                tahapanDecisions={tahapanDecisions}
+                loggedInStaff={loggedInStaff}
+                onSaveStep={onSaveTahapanStep}
+                onToggleCukup1x={onToggleCukup1x}
+              />
+            )}
             {visibleSections.map((section) => {
               const cols = ALL_55_COLUMNS.filter(
                 (col) => col.section === section.id && !col.isPhoto
