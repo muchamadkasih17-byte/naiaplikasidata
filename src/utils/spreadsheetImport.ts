@@ -386,7 +386,10 @@ export async function parseSpreadsheetFile(file: File): Promise<ParsedWorkbookDa
     const buffer = await file.arrayBuffer();
     workbook = XLSX.read(buffer, {
       type: 'array',
-      raw: true,
+      raw: false,
+      cellDates: false,
+      cellNF: true,
+      cellText: true,
     });
   }
 
@@ -413,7 +416,13 @@ export async function readSpreadsheetSheetFromFile(
   sheetName: string
 ): Promise<unknown[][]> {
   const buffer = await file.arrayBuffer();
-  const workbook = XLSX.read(buffer, { type: 'array', raw: true });
+  const workbook = XLSX.read(buffer, {
+    type: 'array',
+    raw: false,
+    cellDates: false,
+    cellNF: true,
+    cellText: true,
+  });
   return readSheetAsMatrix(workbook, sheetName);
 }
 
@@ -422,7 +431,7 @@ function readSheetAsMatrix(workbook: XLSX.WorkBook, sheetName: string): unknown[
   if (!sheet) return [];
   const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
     header: 1,
-    raw: true,
+    raw: false,
     defval: '',
     blankrows: false,
   });

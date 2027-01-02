@@ -45,6 +45,7 @@ import {
 import { CODE_GS_TEMPLATE } from '../utils/codeGsTemplate';
 import { BrandLogoImage } from './BrandLogoImage';
 import { StaffAvatar } from './StaffAvatar';
+import { PWAInstallBanner } from './PWAInstallBanner';
 
 export type StaffMember = StaffMemberRecord;
 
@@ -1783,6 +1784,9 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
         </div>
       )}
 
+      {/* Pasang Aplikasi di HP Android & iPhone (Tersedia untuk semua akun) */}
+      <PWAInstallBanner variant="settings-section" />
+
       {/* Panel Salin Code.gs Terbaru untuk Update Apps Script (Hanya untuk Master Admin) */}
       {isMasterAdminVerified && (
         <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
@@ -1793,10 +1797,10 @@ export const StaffSettingsView: React.FC<StaffSettingsViewProps> = ({
               </div>
               <div>
                 <h3 className="text-sm font-bold text-slate-900">
-                  Kode Code.gs Terbaru (Siap Salin ke Google Apps Script)
+                  Kode Code.gs Terbaru (5 Menu • 28 Hari • Sinkron Tahapan Klien)
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Salin kode ini ke Editor Google Apps Script, jalankan fungsi <strong>rapikanTampilanSpreadsheet</strong> (klik <strong>Run</strong>) untuk membuat Kop Yayasan, pewarnaan tabel &amp; mengisi otomatis tab <strong>Data Karyawan</strong>, lalu wajib klik <strong>Deploy → Manage deployments → Edit → New version → Deploy</strong>.
+                  Salin seluruh kode ini ke file <strong>Code.gs</strong> di Editor Google Apps Script (pastikan tidak ada file cadangan lain yang punya fungsi <strong>onOpen</strong>), klik <strong>Simpan</strong>, <strong>Refresh (F5)</strong> Spreadsheet, lalu jalankan <strong>Nawasena Admin → Perbarui Semua</strong>. Terakhir klik <strong>Deploy → Manage deployments → Edit → New version → Deploy</strong>.
                 </p>
               </div>
             </div>

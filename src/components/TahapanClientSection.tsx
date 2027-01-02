@@ -15,11 +15,14 @@ import {
   TahapanStepKey,
 } from '../types/tahapan';
 import {
+  canUserSeeCukup1xStatus,
+  canUserToggleCukup1x,
   evaluateTahapanSteps,
   findTahapanRowForClient,
   formatIsoToDdMmYyyy,
   getTahapanStatusBadgeMeta,
   getTodayIsoLocal,
+  isDelegatedToAssistantForCounselor,
   normalizeTahapanRm,
 } from '../utils/tahapan';
 import { getStaffAssignmentRoleForClient } from '../utils/helpers';
@@ -61,11 +64,23 @@ export const TahapanClientSection: React.FC<TahapanClientSectionProps> = ({
   const rmKey = normalizeTahapanRm(client['NO REKAM MEDIS']);
   const todayIso = useMemo(() => getTodayIsoLocal(), []);
   const row = useMemo(() => findTahapanRowForClient(client, tahapanRows), [client, tahapanRows]);
-  const decision = rmKey ? tahapanDecisions[rmKey] || null : null;
+  const hideTahap2 = isDelegatedToAssistantForCounselor(client, loggedInStaff);
+  const canSeeCukup = canUserSeeCukup1xStatus(client, loggedInStaff);
+  const rawDecision = rmKey ? tahapanDecisions[rmKey] || null : null;
+  const decision = canSeeCukup ? rawDecision : null;
 
-  const steps = useMemo(
+  const allSteps = useMemo(
     () => evaluateTahapanSteps(client, row, decision, todayIso),
     [client, row, decision, todayIso]
+  );
+  const hasTahap2Checked = useMemo(
+    () => allSteps.some((s) => s.def.isTahap2 && s.checked),
+    [allSteps]
+  );
+  const isTahap2Unlocked = !hideTahap2 && (Boolean(decision) || hasTahap2Checked);
+  const steps = useMemo(
+    () => (isTahap2Unlocked ? allSteps : allSteps.filter((s) => !s.def.isTahap2)),
+    [allSteps, isTahap2Unlocked]
   );
 
   const assignedRole = loggedInStaff
@@ -76,10 +91,7 @@ export const TahapanClientSection: React.FC<TahapanClientSectionProps> = ({
     : null;
   const isAdmin = Boolean(loggedInStaff?.roles.masterAdmin);
   const canEditSteps = Boolean(onSaveStep && (isAdmin || assignedRole === 'KONSELOR' || assignedRole === 'ASISTEN'));
-  // Tombol "Cukup 1x" HANYA boleh ditekan oleh Konselor (yang ditugaskan) atau Admin. Asisten TIDAK bisa.
-  const canDecideCukup1x = Boolean(
-    onToggleCukup1x && (isAdmin || assignedRole === 'KONSELOR')
-  );
+  const canDecideCukup1x = Boolean(onToggleCukup1x && canUserToggleCukup1x(client, loggedInStaff));
 
   const completedCount = steps.filter(
     (s) => s.status === 'selesai' || s.status === 'cukup_1x'
@@ -177,13 +189,13 @@ export const TahapanClientSection: React.FC<TahapanClientSectionProps> = ({
       setFeedback({
         type: 'ok',
         text: enabled
-          ? 'URICA dan WHOQOL Ke-2 ditandai Cukup 1x. Pengingat tahap ke-2 dihentikan.'
-          : 'Keputusan Cukup 1x dibatalkan. Tahap ke-2 aktif kembali.',
+          ? 'Tindakan Ke-2 dimunculkan (Rencana Terapi Ke-2, Konseling Ke-2, dan URICA & WHOQOL Ke-2).'
+          : 'Tindakan Ke-2 disembunyikan kembali.',
       });
     } catch (err) {
       setFeedback({
         type: 'err',
-        text: err instanceof Error ? err.message : 'Gagal menyimpan keputusan Cukup 1x.',
+        text: err instanceof Error ? err.message : 'Gagal memperbarui status tindakan ke-2.',
       });
     } finally {
       setSavingCukup1x(false);
@@ -266,7 +278,7 @@ export const TahapanClientSection: React.FC<TahapanClientSectionProps> = ({
             })();
 
             const isUrica2 = step.def.key === 'urica2';
-            const isAutoAssist = step.def.key === 'assist' && step.status === 'selesai';
+            const isAutoAssist = step.def.key === 'assist' && Boolean(step.actualDateIso);
 
             return (
               <div
@@ -277,11 +289,6 @@ export const TahapanClientSection: React.FC<TahapanClientSectionProps> = ({
                   <div className="flex flex-wrap items-center gap-2">
                     <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${meta.dotClass}`} />
                     <span className="text-sm font-bold text-[#3E1252]">{step.def.label}</span>
-                    {step.def.key === 'assist' && (
-                      <span className="rounded bg-[#8CC63F]/20 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#3E1252]">
-                        Otomatis
-                      </span>
-                    )}
                     {!step.def.wajib && (
                       <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-slate-600">
                         Opsional
@@ -378,37 +385,42 @@ export const TahapanClientSection: React.FC<TahapanClientSectionProps> = ({
                     </>
                   )}
 
-                  {isUrica2 && canDecideCukup1x && step.status !== 'selesai' && (
-                    step.status === 'cukup_1x' ? (
-                      <button
-                        type="button"
-                        onClick={() => handleCukup1x(false)}
-                        disabled={savingCukup1x}
-                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#5E217A]/40 bg-white px-3 text-xs font-bold text-[#5E217A] transition hover:bg-[#5E217A]/5 disabled:opacity-60"
-                      >
-                        {savingCukup1x ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <RotateCcw className="h-3.5 w-3.5" />
-                        )}
-                        Batalkan, Isi yang Ke-2
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => handleCukup1x(true)}
-                        disabled={savingCukup1x}
-                        className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#5E217A] px-3 text-xs font-bold text-white transition hover:bg-[#3E1252] disabled:opacity-60"
-                      >
-                        {savingCukup1x && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                        Cukup 1x
-                      </button>
-                    )
-                  )}
                 </div>
               </div>
             );
           })}
+
+          {canDecideCukup1x && (
+            <div className="pt-3 mt-1 border-t border-slate-200 px-3 pb-2">
+              {isTahap2Unlocked ? (
+                !hasTahap2Checked && (
+                  <button
+                    type="button"
+                    onClick={() => handleCukup1x(false)}
+                    disabled={savingCukup1x}
+                    className="w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border-2 border-[#5E217A]/40 bg-white px-4 py-2.5 text-sm font-bold text-[#5E217A] transition hover:bg-[#5E217A]/5 disabled:opacity-60"
+                  >
+                    {savingCukup1x ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <RotateCcw className="h-4 w-4" />
+                    )}
+                    Sembunyikan Tindakan Ke-2
+                  </button>
+                )
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => handleCukup1x(true)}
+                  disabled={savingCukup1x}
+                  className="w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#5E217A] px-4 py-2.5 text-sm font-bold text-white shadow-xs transition hover:bg-[#3E1252] disabled:opacity-60"
+                >
+                  {savingCukup1x && <Loader2 className="h-4 w-4 animate-spin" />}
+                  Lanjutkan Tindakan Ke-2
+                </button>
+              )}
+            </div>
+          )}
         </div>
       )}
     </section>

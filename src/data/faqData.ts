@@ -131,7 +131,7 @@ export const FAQ_ITEMS: FaqItem[] = [
     answerSteps: [
       'Total Klien menunjukkan seluruh jumlah klien yang tercatat di sistem.',
       'Klien Aktif menunjukkan klien yang sedang menjalani program perawatan saat ini.',
-      'Pulang Cepat (warna merah) menandai klien yang pulang sebelum 23 hari perawatan.',
+      'Pulang Cepat (warna merah) menandai klien yang pulang sebelum 28 hari perawatan.',
       'Klien Baru (warna ungu) menunjukkan klien yang baru masuk dan belum selesai diobservasi.',
     ],
   },
@@ -194,7 +194,7 @@ export const FAQ_ITEMS: FaqItem[] = [
     question: 'Apa arti warna merah pada kartu Pulang Cepat di Dashboard?',
     answerSteps: [
       'Warna merah adalah tanda peringatan cepat bagi Admin dan tim.',
-      'Artinya ada klien yang pulang dengan masa perawatan kurang dari 23 hari.',
+      'Artinya ada klien yang pulang dengan masa perawatan kurang dari 28 hari.',
       'Ketuk menu Notifikasi atau Laporan untuk melihat detail klien yang pulang cepat.',
     ],
   },
@@ -398,7 +398,7 @@ export const FAQ_ITEMS: FaqItem[] = [
     question: 'Kenapa kolom Lama Perawatan otomatis muncul angkanya?',
     answerSteps: [
       'Lama Perawatan dihitung otomatis dari selisih Tanggal Kedatangan hingga Tanggal Kepulangan atau tanggal hari ini.',
-      'Angka ini juga dipakai untuk mendeteksi batas program minimal 23 hari.',
+      'Angka ini juga dipakai untuk mendeteksi batas program minimal 28 hari.',
     ],
   },
   {
@@ -686,7 +686,7 @@ export const FAQ_ITEMS: FaqItem[] = [
     category: 'Admin',
     question: 'Kenapa muncul Pop-up Merah PERHATIAN untuk Admin saat ada klien dipulangkan?',
     answerSteps: [
-      'Pop-up Merah muncul khusus untuk Admin apabila ada klien yang dipulangkan dengan masa perawatan kurang dari 23 hari (Pulang Cepat).',
+      'Pop-up Merah muncul khusus untuk Admin apabila ada klien yang dipulangkan dengan masa perawatan kurang dari 28 hari (Pulang Cepat).',
       'Hal ini menjadi pengingat penting agar Admin segera menindaklanjuti atau mengecek alasan kepulangan.',
     ],
   },
@@ -694,9 +694,9 @@ export const FAQ_ITEMS: FaqItem[] = [
     id: 63,
     topic: 'Pulangkan Klien',
     category: 'Konselor',
-    question: 'Apakah muncul pop-up merah ke Admin jika klien pulang setelah 23 hari atau lebih?',
+    question: 'Apakah muncul pop-up merah ke Admin jika klien pulang setelah 28 hari atau lebih?',
     answerSteps: [
-      'Tidak. Jika lama perawatan klien sudah 23 hari atau lebih, proses kepulangan tercatat normal dan tenang tanpa pop-up merah darurat.',
+      'Tidak. Jika lama perawatan klien sudah 28 hari atau lebih, proses kepulangan tercatat normal dan tenang tanpa pop-up merah darurat.',
       'Data tetap tercatat rapi di Laporan dan Spreadsheet.',
     ],
   },
@@ -734,7 +734,7 @@ export const FAQ_ITEMS: FaqItem[] = [
     id: 67,
     topic: 'Pulangkan Klien',
     category: 'Admin',
-    question: 'Di mana Admin bisa melihat seluruh daftar klien yang berstatus Pulang Cepat (< 23 hari)?',
+    question: 'Di mana Admin bisa melihat seluruh daftar klien yang berstatus Pulang Cepat (< 28 hari)?',
     answerSteps: [
       'Lihat kartu Pulang Cepat berwarna merah di Dashboard atau buka menu Notifikasi.',
       'Atau buka menu Laporan dan filter Status Perawatan menjadi Pulang Cepat.',
@@ -831,7 +831,7 @@ export const FAQ_ITEMS: FaqItem[] = [
     question: 'Apa perbedaan notifikasi warna ungu dan warna merah?',
     answerSteps: [
       'Warna ungu digunakan untuk Klien Baru Untuk Kamu dan Laporan Masalah Baru.',
-      'Warna merah digunakan khusus untuk peringatan penting seperti Pulang Cepat (< 23 hari).',
+      'Warna merah digunakan khusus untuk peringatan penting seperti Pulang Cepat (< 28 hari).',
     ],
   },
 
@@ -881,11 +881,11 @@ export const FAQ_ITEMS: FaqItem[] = [
     id: 81,
     topic: 'Laporan',
     category: 'Data',
-    question: 'Apa arti 23 hari dan Jumlah Hari Efektif pada tabel Ringkasan Durasi Pulang?',
+    question: 'Apa arti 28 hari dan Jumlah Hari Efektif pada tabel Ringkasan Durasi Pulang?',
     answerSteps: [
-      'Batas 23 hari dipakai yayasan sebagai acuan durasi minimal perawatan program.',
+      'Batas 28 hari dipakai yayasan sebagai acuan durasi minimal perawatan program.',
       'Jumlah Hari Efektif menghitung hari sejak kedatangan sampai pulang (atau hari ini jika masih aktif).',
-      'Jika kurang dari 23 hari saat pulang, statusnya ditandai Pulang Cepat.',
+      'Jika kurang dari 28 hari saat pulang, statusnya ditandai Pulang Cepat.',
     ],
   },
   {
@@ -925,7 +925,7 @@ export const FAQ_ITEMS: FaqItem[] = [
     category: 'Admin',
     question: 'Apakah diagram di halaman Laporan sama dengan yang tersimpan di Spreadsheet Ringkasan Durasi Pulang?',
     answerSteps: [
-      'Ya, logika perhitungan hari kedatangan, kepulangan, batas 23 hari, dan status Pulang Cepat diselaraskan dengan Code.gs di Google Spreadsheet.',
+      'Ya, logika perhitungan hari kedatangan, kepulangan, batas 28 hari, dan status Pulang Cepat diselaraskan dengan Code.gs di Google Spreadsheet.',
     ],
   },
   {

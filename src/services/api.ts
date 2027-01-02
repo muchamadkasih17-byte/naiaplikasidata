@@ -6,6 +6,7 @@ import {
 } from '../types/client';
 import {
   AssistantAssignmentNotification,
+  ClientHandlingDecision,
   TahapanClientRow,
   TahapanCukup1xDecision,
   TahapanStepKey,
@@ -101,6 +102,7 @@ export interface GetClientsResponse {
   tahapanKlien?: TahapanClientRow[];
   tahapanDecisions?: Record<string, TahapanCukup1xDecision>;
   assistantNotifications?: AssistantAssignmentNotification[];
+  handlingDecisions?: Record<string, ClientHandlingDecision>;
   message?: string;
 }
 
@@ -183,6 +185,7 @@ export async function fetchClientsWithNotifications(): Promise<{
   tahapanKlien: TahapanClientRow[];
   tahapanDecisions: Record<string, TahapanCukup1xDecision>;
   assistantNotifications: AssistantAssignmentNotification[];
+  handlingDecisions: Record<string, ClientHandlingDecision>;
 }> {
   let response: Response;
   try {
@@ -223,6 +226,7 @@ export async function fetchClientsWithNotifications(): Promise<{
   let tahapanKlien: TahapanClientRow[] = [];
   let tahapanDecisions: Record<string, TahapanCukup1xDecision> = {};
   let assistantNotifications: AssistantAssignmentNotification[] = [];
+  let handlingDecisions: Record<string, ClientHandlingDecision> = {};
   if (Array.isArray(parsedJson)) {
     rawRows = parsedJson as ClientRecord[];
   } else if (parsedJson && typeof parsedJson === 'object') {
@@ -248,6 +252,9 @@ export async function fetchClientsWithNotifications(): Promise<{
     }
     if (Array.isArray(obj.assistantNotifications)) {
       assistantNotifications = obj.assistantNotifications;
+    }
+    if (obj.handlingDecisions && typeof obj.handlingDecisions === 'object' && !Array.isArray(obj.handlingDecisions)) {
+      handlingDecisions = obj.handlingDecisions;
     }
   } else {
     throw new Error('Format data dari server tidak dikenali.');
@@ -285,6 +292,7 @@ export async function fetchClientsWithNotifications(): Promise<{
     tahapanKlien,
     tahapanDecisions,
     assistantNotifications,
+    handlingDecisions,
   };
 }
 
@@ -1288,6 +1296,7 @@ export async function saveTahapanStepToGas(params: {
   clientFallback?: {
     nama?: string;
     konselor?: string;
+    asisten?: string;
     tglKedatangan?: string;
     tglKepulangan?: string;
   };
@@ -1425,3 +1434,99 @@ export async function sendAssistantNotificationToGas(
     return { supported: false };
   }
 }
+
+/**
+ * Menyimpan keputusan penanganan klien baru (Tangani Sendiri / Serahkan ke Asisten / Diterima Asisten) ke server.
+ */
+export async function saveHandlingDecisionToGas(
+  decision: ClientHandlingDecision
+): Promise<{ supported: boolean; handlingDecisions?: Record<string, ClientHandlingDecision> }> {
+  try {
+    const response = await fetch(getGasApiUrl(), {
+      method: 'POST',
+      redirect: 'follow',
+      headers: {
+        'Content-Type': 'text/plain;charset=utf-8',
+      },
+      body: JSON.stringify({
+        action: 'saveHandlingDecision',
+        decision,
+      }),
+    });
+    if (!response.ok) return { supported: false };
+    const text = (await response.text()).trim();
+    if (!text || text.startsWith('<')) return { supported: false };
+    const json = JSON.parse(text) as {
+      handlingSupported?: boolean;
+      handlingDecisions?: Record<string, ClientHandlingDecision>;
+    };
+    return {
+      supported: Boolean(json.handlingSupported),
+      handlingDecisions: json.handlingDecisions,
+    };
+  } catch {
+    return { supported: false };
+  }
+}
+
+/**
+ * Menandai notifikasi penyerahan klien ke Asisten sudah diterima oleh Asisten.
+ */
+export async function acceptAssistantNotificationInGas(params: {
+  notificationId: string;
+  targetStaffName: string;
+  noRekamMedis: string;
+  clientName: string;
+}): Promise<{ supported: boolean }> {
+  try {
+    const response = await fetch(getGasApiUrl(), {
+      method: 'POST',
+      redirect: 'follow',
+      headers: {
+        'Content-Type': 'text/plain;charset=utf-8',
+      },
+      body: JSON.stringify({
+        action: 'acceptAssistantNotification',
+        ...params,
+      }),
+    });
+    if (!response.ok) return { supported: false };
+    const text = (await response.text()).trim();
+    if (!text || text.startsWith('<')) return { supported: false };
+    const json = JSON.parse(text) as { tahapanSupported?: boolean };
+    return { supported: Boolean(json.tahapanSupported) };
+  } catch {
+    return { supported: false };
+  }
+}
+
+/**
+ * Menghapus notifikasi penugasan asisten lama saat asisten diganti atau dibatalkan oleh Konselor/Admin.
+ */
+export async function removeAssistantNotificationInGas(params: {
+  targetStaffName?: string;
+  noRekamMedis?: string;
+  clientName?: string;
+}): Promise<{ supported: boolean }> {
+  try {
+    const response = await fetch(getGasApiUrl(), {
+      method: 'POST',
+      redirect: 'follow',
+      headers: {
+        'Content-Type': 'text/plain;charset=utf-8',
+      },
+      body: JSON.stringify({
+        action: 'removeAssistantNotification',
+        ...params,
+      }),
+    });
+    if (!response.ok) return { supported: false };
+    const text = (await response.text()).trim();
+    if (!text || text.startsWith('<')) return { supported: false };
+    const json = JSON.parse(text) as { tahapanSupported?: boolean };
+    return { supported: Boolean(json.tahapanSupported) };
+  } catch {
+    return { supported: false };
+  }
+}
+

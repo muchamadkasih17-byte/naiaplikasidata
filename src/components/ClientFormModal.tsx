@@ -67,6 +67,7 @@ import {
   getClientPhotoByCategory,
   getClientPhotoRaw,
   getMonthNameFromDate,
+  getStaffAssignmentRoleForClient,
   getTanggalKedatanganRaw,
   isAffirmative,
   isClientDischarged,
@@ -298,8 +299,8 @@ const KONSELOR_STEPS: Array<{
     label: 'Konselor',
     tipTitle: 'Tips Langkah 1 · Konselor',
     tips: [
-      'Nama Konselor sudah ditentukan oleh Master Admin dan terkunci otomatis.',
-      'Isi Asisten Konselor jika ada pendamping, atau biarkan kosong.',
+      'Jika akun Konselor/Admin: cukup Nama Konselor (Asisten diatur lewat tombol Ganti/Pilih Asisten di daftar klien).',
+      'Jika akun Asisten: hanya Asisten Konselor yang tampil dan terkunci sesuai pilihan Konselor.',
       'Catat PJ Penjemputan 1 & 2 beserta status koneksi penjemputan.',
       'Tanggal Kepulangan & Lama Perawatan diisi jika klien sudah pulang.',
     ],
@@ -576,15 +577,19 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     )
     .join('||');
 
-  const assignedKonselorName = String(
-    form['NAMA KONSELOR'] || editingClient?.['NAMA KONSELOR'] || ''
-  ).trim();
-  const isAssignedKonselor = Boolean(
-    loggedInStaff &&
-      assignedKonselorName &&
-      loggedInStaff.name.trim().toLowerCase() === assignedKonselorName.toLowerCase()
+  const assignedRoleForClient =
+    editingClient && loggedInStaff
+      ? getStaffAssignmentRoleForClient(editingClient, loggedInStaff)
+      : null;
+  const isEditingAsAsisten = Boolean(
+    !isSuperAdmin &&
+      (assignedRoleForClient === 'ASISTEN' ||
+        (loggedInStaff && !loggedInStaff.roles.konselor && Boolean(loggedInStaff.roles.asst)))
   );
-  const isAsstLocked = !isSuperAdmin && Boolean(assignedKonselorName) && !isAssignedKonselor;
+  const resolvedLockedAsstName = String(
+    editingClient?.['ASST. KONSELOR'] || form['ASST. KONSELOR'] || (isEditingAsAsisten ? loggedInStaff?.name : '') || ''
+  ).trim();
+  const isAsstLocked = true; // Field Asisten tidak diubah di form utama (terkunci untuk Asisten, dikelola via pilih/ganti Asisten untuk Konselor/Admin)
   const isDischargedLocked =
     isClientDischarged(editingClient) ||
     String(form['STATUS KEPULANGAN'] || '').trim().toUpperCase() === 'DIPULANGKAN';
@@ -1089,10 +1094,6 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     () => staffMembers.filter((s) => s.roles.pj).map((s) => s.name),
     [staffMembers]
   );
-  const asstList = useMemo(
-    () => staffMembers.filter((s) => s.roles.asst).map((s) => s.name),
-    [staffMembers]
-  );
   const staffExactNameSet = useMemo(
     () => new Set(staffMembers.map((s) => s.name)),
     [staffMembers]
@@ -1147,10 +1148,10 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     value: string,
     inputEl?: HTMLInputElement | HTMLTextAreaElement
   ) => {
-    if (isKonselorLocked && key === 'NAMA KONSELOR') {
+    if ((isKonselorLocked || isEditingAsAsisten) && key === 'NAMA KONSELOR') {
       return;
     }
-    if (isAsstLocked && key === 'ASST. KONSELOR') {
+    if ((isAsstLocked || isEditingAsAsisten) && key === 'ASST. KONSELOR') {
       return;
     }
     const dischargedLockedKeys: Array<keyof ClientRecord> = [
@@ -2142,12 +2143,12 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
       'ALAMAT RUMAH': resolvedAlamatRumah,
       'NO TELEPON/ HP': phoneAkValue,
       'NAMA KELUARGA (BS DIHUB)': formattedContacts,
-      'NAMA KONSELOR': isKonselorLocked
+      'NAMA KONSELOR': isKonselorLocked || isEditingAsAsisten
         ? String(editingClient?.['NAMA KONSELOR'] ?? form['NAMA KONSELOR'] ?? '').trim()
         : String(form['NAMA KONSELOR'] || '').trim(),
-      'ASST. KONSELOR': isAsstLocked
-        ? String(editingClient?.['ASST. KONSELOR'] ?? form['ASST. KONSELOR'] ?? '').trim()
-        : String(form['ASST. KONSELOR'] || '').trim(),
+      'ASST. KONSELOR': String(
+        editingClient?.['ASST. KONSELOR'] ?? form['ASST. KONSELOR'] ?? ''
+      ).trim(),
       'FOTO KEDATANGAN': resolveSlotColumnUrl('datang'),
       'FOTO KONSELING': resolveSlotColumnUrl('konseling'),
       'FOTO KEPULANGAN': resolveSlotColumnUrl('pulang'),
@@ -2168,6 +2169,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
       isRmManual,
       rmMode: isRmManual ? 'MANUAL' : 'AUTO',
       lockKonselorForStaff: !isSuperAdmin,
+      lockAsstForStaff: isEditingAsAsisten,
       createdById: editingClient?._createdById || loggedInStaff?.id,
       createdByName: editingClient?._createdByName || loggedInStaff?.name,
       createdByAdmin: isSuperAdmin && !isEditMode,
@@ -2641,6 +2643,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
         !wasDischargedBefore && resolvedStatusKepulangan === 'DIPULANGKAN'
           ? loggedInStaff?.name || String(form['NAMA KONSELOR'] || 'Konselor')
           : undefined,
+      lockAsstForStaff: isEditingAsAsisten,
       konselor: {
         'NAMA SEMENTARA': isRegistrationLocked
           ? String(editingClient?.['NAMA SEMENTARA'] ?? resolvedNamaSementara).trim()
@@ -2648,12 +2651,12 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
         'PENJELASAN DARI GRUP': isRegistrationLocked
           ? String(editingClient?.['PENJELASAN DARI GRUP'] ?? form['PENJELASAN DARI GRUP'] ?? '').trim()
           : String(form['PENJELASAN DARI GRUP'] || '').trim(),
-        'NAMA KONSELOR': isKonselorLocked
+        'NAMA KONSELOR': isKonselorLocked || isEditingAsAsisten
           ? String(editingClient?.['NAMA KONSELOR'] ?? form['NAMA KONSELOR'] ?? '').trim()
           : String(form['NAMA KONSELOR'] || '').trim(),
-        'ASST. KONSELOR': isAsstLocked
-          ? String(editingClient?.['ASST. KONSELOR'] ?? form['ASST. KONSELOR'] ?? '').trim()
-          : String(form['ASST. KONSELOR'] || '').trim(),
+        'ASST. KONSELOR': String(
+          editingClient?.['ASST. KONSELOR'] ?? form['ASST. KONSELOR'] ?? ''
+        ).trim(),
         'PJ PENJEMPUTAN': combinedPj,
         'KONEKSI DENGAN PJ': String(form['KONEKSI DENGAN PJ'] || '').trim(),
         'STATUS KEPULANGAN': resolvedStatusKepulangan,
@@ -4157,101 +4160,90 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
               <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-5 shadow-xs">
                 <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
                   <h4 className="text-sm font-bold text-[#3E1252]">
-                    {isSuperAdmin ? '2. Konselor' : '1. Konselor'}
+                    {isEditingAsAsisten
+                      ? '1. Asisten Konselor'
+                      : isSuperAdmin
+                        ? '2. Konselor'
+                        : '1. Konselor'}
                   </h4>
                   <span className="text-[11px] font-medium text-slate-500">
-                    Konselor, asisten, PJ penjemputan &amp; kepulangan
+                    {isEditingAsAsisten
+                      ? 'Asisten konselor (terkunci), PJ penjemputan & kepulangan'
+                      : 'Konselor, PJ penjemputan & kepulangan'}
                   </span>
                 </div>
 
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                  {/* 1) Nama Konselor (Otomatis dari Registrasi, tidak bisa diubah oleh Staf) */}
-                  <div>
-                    <div className="flex items-center justify-between gap-2 mb-1">
-                      <label htmlFor="m-konselor" className="text-xs font-semibold text-slate-700">
-                        1. NAMA KONSELOR
-                      </label>
-                      {isKonselorLocked && (
+                  {/* 1) Jika Asisten: tampilkan HANYA Asisten Konselor (otomatis & terkunci). Jika Konselor/Admin: tampilkan HANYA Nama Konselor */}
+                  {isEditingAsAsisten ? (
+                    <div>
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <label htmlFor="m-asst" className="text-xs font-semibold text-slate-700">
+                          1. ASISTEN KONSELOR
+                        </label>
                         <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700">
                           <Lock className="w-3 h-3" />
-                          <span>Dikunci · Pilihan Admin</span>
+                          <span>Dikunci · Pilihan Konselor</span>
                         </span>
+                      </div>
+                      <input
+                        id="m-asst"
+                        type="text"
+                        disabled
+                        value={resolvedLockedAsstName}
+                        placeholder="Otomatis terisi sesuai pilihan Konselor"
+                        title="Nama Asisten Konselor otomatis mengikuti pilihan Konselor dan terkunci."
+                        className={`${INPUT_CLASS} bg-slate-100 text-slate-600 cursor-not-allowed`}
+                      />
+                    </div>
+                  ) : (
+                    <div>
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <label htmlFor="m-konselor" className="text-xs font-semibold text-slate-700">
+                          1. NAMA KONSELOR
+                        </label>
+                        {isKonselorLocked && (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700">
+                            <Lock className="w-3 h-3" />
+                            <span>Dikunci · Pilihan Admin</span>
+                          </span>
+                        )}
+                      </div>
+                      <input
+                        id="m-konselor"
+                        type="text"
+                        list="datalist-konselor"
+                        disabled={isKonselorLocked}
+                        value={form['NAMA KONSELOR']}
+                        onChange={(e) => updateField('NAMA KONSELOR', e.target.value, e.target)}
+                        placeholder={
+                          isKonselorLocked
+                            ? 'Otomatis sesuai pilihan Master Admin'
+                            : 'Pilih atau ketik nama konselor'
+                        }
+                        title={
+                          isKonselorLocked
+                            ? 'Nama Konselor mengikuti Registrasi dan hanya dapat diubah oleh Master Admin.'
+                            : undefined
+                        }
+                        className={`${INPUT_CLASS} ${
+                          isKonselorLocked ? 'bg-slate-100 text-slate-600 cursor-not-allowed' : ''
+                        }`}
+                      />
+                      {!isKonselorLocked && (
+                        <datalist id="datalist-konselor">
+                          {konselorList.map((n) => (
+                            <option key={n} value={n} />
+                          ))}
+                        </datalist>
                       )}
                     </div>
-                    <input
-                      id="m-konselor"
-                      type="text"
-                      list="datalist-konselor"
-                      disabled={isKonselorLocked}
-                      value={form['NAMA KONSELOR']}
-                      onChange={(e) => updateField('NAMA KONSELOR', e.target.value, e.target)}
-                      placeholder={
-                        isKonselorLocked
-                          ? 'Otomatis sesuai pilihan Master Admin'
-                          : 'Pilih atau ketik nama konselor'
-                      }
-                      title={
-                        isKonselorLocked
-                          ? 'Nama Konselor mengikuti Registrasi dan hanya dapat diubah oleh Master Admin.'
-                          : undefined
-                      }
-                      className={`${INPUT_CLASS} ${
-                        isKonselorLocked ? 'bg-slate-100 text-slate-600 cursor-not-allowed' : ''
-                      }`}
-                    />
-                    {!isKonselorLocked && (
-                      <datalist id="datalist-konselor">
-                        {konselorList.map((n) => (
-                          <option key={n} value={n} />
-                        ))}
-                      </datalist>
-                    )}
-                  </div>
+                  )}
 
-                  {/* 2) Asisten Konselor (Hanya Konselor Terpilih atau Master Admin) */}
-                  <div>
-                    <div className="flex items-center justify-between gap-2 mb-1">
-                      <label htmlFor="m-asst" className="text-xs font-semibold text-slate-700">
-                        2. ASISTEN KONSELOR{' '}
-                        <span className="text-slate-400 font-normal">(opsional)</span>
-                      </label>
-                      {isAsstLocked && (
-                        <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700">
-                          <Lock className="w-3 h-3" />
-                          <span>Hanya Konselor Terpilih</span>
-                        </span>
-                      )}
-                    </div>
-                    <input
-                      id="m-asst"
-                      type="text"
-                      list="datalist-asst"
-                      disabled={isAsstLocked}
-                      value={form['ASST. KONSELOR']}
-                      onChange={(e) => updateField('ASST. KONSELOR', e.target.value, e.target)}
-                      placeholder="Pilih atau ketik asisten konselor (boleh kosong)"
-                      title={
-                        isAsstLocked
-                          ? 'Asisten Konselor hanya dapat dipilih oleh Konselor yang ditunjuk Master Admin.'
-                          : undefined
-                      }
-                      className={`${INPUT_CLASS} ${
-                        isAsstLocked ? 'bg-slate-100 text-slate-600 cursor-not-allowed' : ''
-                      }`}
-                    />
-                    {!isAsstLocked && (
-                      <datalist id="datalist-asst">
-                        {asstList.map((n) => (
-                          <option key={n} value={n} />
-                        ))}
-                      </datalist>
-                    )}
-                  </div>
-
-                  {/* 3) PJ Penjemputan 1 */}
+                  {/* 2) PJ Penjemputan 1 */}
                   <div>
                     <label htmlFor="m-pj-1" className={LABEL_CLASS}>
-                      3. PJ PENJEMPUTAN 1
+                      2. PJ PENJEMPUTAN 1
                     </label>
                     <input
                       id="m-pj-1"
@@ -4264,10 +4256,10 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                     />
                   </div>
 
-                  {/* 4) PJ Penjemputan 2 */}
+                  {/* 3) PJ Penjemputan 2 */}
                   <div>
                     <label htmlFor="m-pj-2" className={LABEL_CLASS}>
-                      4. PJ PENJEMPUTAN 2
+                      3. PJ PENJEMPUTAN 2
                     </label>
                     <input
                       id="m-pj-2"
@@ -4286,10 +4278,10 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                     ))}
                   </datalist>
 
-                  {/* 5) Koneksi dengan PJ */}
+                  {/* 4) Koneksi dengan PJ */}
                   <div>
                     <label htmlFor="m-koneksi" className={LABEL_CLASS}>
-                      5. KONEKSI DENGAN PJ
+                      4. KONEKSI DENGAN PJ
                     </label>
                     <input
                       id="m-koneksi"
@@ -4306,123 +4298,6 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                       <option value="Belum" />
                     </datalist>
                   </div>
-                </div>
-
-                {/* Data Kepulangan & Lama Perawatan */}
-                <div className="pt-4 border-t border-slate-100 space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h5 className="text-xs font-bold uppercase tracking-wider text-[#5E217A]">
-                      Informasi Kepulangan &amp; Lama Perawatan
-                    </h5>
-                    {isDischargedLocked && (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 text-[11px] font-bold bg-[#8CC63F]/20 text-[#437012] rounded-md">
-                        <Lock className="w-3 h-3" />
-                        <span>SUDAH PULANG (TERKUNCI)</span>
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                    <div>
-                      <label htmlFor="m-tgl-pulang" className={LABEL_CLASS}>
-                        TANGGAL KEPULANGAN
-                      </label>
-                      <input
-                        id="m-tgl-pulang"
-                        type="date"
-                        disabled={isDischargedLocked}
-                        value={form['TANGGAL KEPULANGAN']}
-                        onChange={(e) => updateField('TANGGAL KEPULANGAN', e.target.value)}
-                        className={`${INPUT_CLASS} font-mono tabular-nums ${
-                          isDischargedLocked ? 'bg-slate-100 text-slate-600 cursor-not-allowed' : ''
-                        }`}
-                      />
-                    </div>
-
-                    <div>
-                      <label htmlFor="m-lama" className={LABEL_CLASS}>
-                        LAMA PERAWATAN
-                      </label>
-                      <input
-                        id="m-lama"
-                        type="text"
-                        disabled={isDischargedLocked}
-                        value={form['LAMA PERAWATAN']}
-                        onChange={(e) => updateField('LAMA PERAWATAN', e.target.value, e.target)}
-                        placeholder="Contoh: 30 Hari"
-                        className={`${INPUT_CLASS} ${
-                          isDischargedLocked ? 'bg-slate-100 text-slate-600 cursor-not-allowed' : ''
-                        }`}
-                      />
-                    </div>
-
-                    <div>
-                      <label htmlFor="m-23hari" className={LABEL_CLASS}>
-                        23 HARI <span className="text-slate-400 font-normal">(hitung otomatis)</span>
-                      </label>
-                      <input
-                        id="m-23hari"
-                        type="text"
-                        disabled={isDischargedLocked}
-                        value={form['23 HARI']}
-                        onChange={(e) => updateField('23 HARI', e.target.value, e.target)}
-                        placeholder="Kosong jika >= 23 hari (atau X/23)"
-                        className={`${INPUT_CLASS} font-mono tabular-nums ${
-                          isDischargedLocked ? 'bg-slate-100 text-slate-600 cursor-not-allowed' : ''
-                        }`}
-                      />
-                    </div>
-
-                    <div>
-                      <label htmlFor="m-jml-pulang" className={LABEL_CLASS}>
-                        JML PULANG{' '}
-                        <span className="text-slate-400 font-normal">(otomatis = lama perawatan)</span>
-                      </label>
-                      <input
-                        id="m-jml-pulang"
-                        type="text"
-                        disabled={isDischargedLocked}
-                        value={form['JML PULANG']}
-                        onChange={(e) => updateField('JML PULANG', e.target.value)}
-                        placeholder="Otomatis sama dengan lama perawatan"
-                        className={`${INPUT_CLASS} font-mono tabular-nums ${
-                          isDischargedLocked ? 'bg-slate-100 text-slate-600 cursor-not-allowed' : ''
-                        }`}
-                      />
-                    </div>
-                  </div>
-
-                  {isSuperAdmin && (
-                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-3 border-t border-slate-100">
-                      <div>
-                        <label htmlFor="m-tgl-seharusnya" className={LABEL_CLASS}>
-                          TGL SEHARUSNYA PULANG
-                        </label>
-                        <input
-                          id="m-tgl-seharusnya"
-                          type="date"
-                          value={form['TANGGAL SEHARUSNYA PULANG']}
-                          onChange={(e) => updateField('TANGGAL SEHARUSNYA PULANG', e.target.value)}
-                          className={`${INPUT_CLASS} font-mono tabular-nums`}
-                        />
-                      </div>
-
-                      <div>
-                        <label htmlFor="m-jml-seharusnya" className={LABEL_CLASS}>
-                          JUMLAH HARI SEHARUSNYA{' '}
-                          <span className="text-slate-400 font-normal">(otomatis)</span>
-                        </label>
-                        <input
-                          id="m-jml-seharusnya"
-                          type="text"
-                          readOnly
-                          value={form['JUMLAH HARI SEHARUSNYA']}
-                          placeholder="Otomatis dari tgl datang & tgl seharusnya"
-                          className={`${INPUT_CLASS} font-mono tabular-nums bg-slate-100 text-slate-700`}
-                        />
-                      </div>
-                    </div>
-                  )}
                 </div>
               </section>
             )}
@@ -5551,9 +5426,12 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                     </span>
                   </div>
                   <div>
-                    <span className="block text-[11px] font-medium text-slate-500">Konselor & PJ Penjemput</span>
+                    <span className="block text-[11px] font-medium text-slate-500">
+                      {isEditingAsAsisten ? 'Asisten Konselor & PJ Penjemput' : 'Konselor & PJ Penjemput'}
+                    </span>
                     <span className="font-medium text-slate-800">
-                      {form['NAMA KONSELOR'] || '-'} / {form['PJ PENJEMPUTAN'] || '-'}
+                      {(isEditingAsAsisten ? resolvedLockedAsstName : form['NAMA KONSELOR']) || '-'} /{' '}
+                      {form['PJ PENJEMPUTAN'] || '-'}
                     </span>
                   </div>
                   <div>

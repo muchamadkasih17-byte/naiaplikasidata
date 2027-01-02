@@ -11,6 +11,7 @@ import {
 import { DEFAULT_STAFF_PASSWORD, StaffMember } from './StaffSettingsView';
 import { BrandLogoImage } from './BrandLogoImage';
 import { StaffAvatar } from './StaffAvatar';
+import { PWAInstallBanner } from './PWAInstallBanner';
 
 interface AppLoginScreenProps {
   staffMembers: StaffMember[];
@@ -230,6 +231,8 @@ export const AppLoginScreen: React.FC<AppLoginScreenProps> = ({
             </span>
             {isSyncingStaff && <span className="text-[#5E217A] font-medium">Menyinkronkan akun...</span>}
           </div>
+
+          <PWAInstallBanner variant="login-card" />
         </div>
       </div>
     </div>

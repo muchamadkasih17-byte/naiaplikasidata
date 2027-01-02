@@ -1,6 +1,8 @@
 import { ClientRecord } from '../types/client';
 import {
   AssistantAssignmentNotification,
+  ClientHandlingDecision,
+  ClientHandlingStatus,
   TAHAPAN_STEP_DEFINITIONS,
   TahapanClientRow,
   TahapanCukup1xDecision,
@@ -15,6 +17,9 @@ import {
   isClientDischarged,
   toDateInputValue,
 } from './helpers';
+
+export const MIN_CARE_DAYS = 28;
+const HANDLING_DECISIONS_STORAGE_KEY = 'nawasena_client_handling_decisions_v1';
 
 const TAHAPAN_DECISIONS_STORAGE_KEY = 'nawasena_tahapan_cukup1x_v1';
 const TAHAPAN_CACHE_STORAGE_KEY = 'nawasena_tahapan_rows_cache_v1';
@@ -98,11 +103,12 @@ export function createEmptyTahapanRow(client: ClientRecord): TahapanClientRow {
     nama: getClientDisplayName(client) || String(client['NAMA SEMENTARA'] || '').trim(),
     rm: String(client['NO REKAM MEDIS'] || '').trim(),
     konselor: String(client['NAMA KONSELOR'] || '').trim(),
+    asisten: String(client['ASST. KONSELOR'] || '').trim(),
     tglKedatangan: tglDatang,
     tglKepulangan: tglPulang,
     totalHari,
     assistDate: tglDatang,
-    assistDone: false,
+    assistDone: Boolean(tglDatang),
     asesmenDate: '',
     asesmenDone: false,
     rt1Date: '',
@@ -144,19 +150,19 @@ export function evaluateTahapanSteps(
     const deadlineIso = arrivalIso ? addDaysToIso(arrivalIso, def.offsetDays) : '';
     const deadlineDisplay = formatIsoToDdMmYyyy(deadlineIso);
     const rawDate = String(baseRow[def.dateField] || '').trim();
-    const isAutoAssist = def.key === 'assist' && Boolean(arrivalIso);
-    const actualDateIso = isAutoAssist
-      ? arrivalIso
+    const isAssist = def.key === 'assist';
+    const actualDateIso = isAssist
+      ? toDateInputValue(rawDate) || arrivalIso
       : toDateInputValue(rawDate) || '';
     const actualDateDisplay = formatIsoToDdMmYyyy(actualDateIso);
-    const checked = isAutoAssist ? true : Boolean(baseRow[def.checkField]);
+    const checked = isAssist
+      ? Boolean(arrivalIso || baseRow[def.checkField])
+      : Boolean(baseRow[def.checkField]);
     const daysDiff = deadlineIso ? diffDaysSigned(todayIso, deadlineIso) : null;
 
     let status: TahapanStepStatus = 'belum';
-    if (isAutoAssist || (checked && actualDateIso)) {
+    if (checked && (actualDateIso || isAssist)) {
       status = 'selesai';
-    } else if (def.isTahap2 && decision) {
-      status = 'cukup_1x';
     } else if (daysDiff !== null && daysDiff < 0) {
       status = def.wajib ? 'terlambat' : 'opsional_lewat_batas';
     } else if (daysDiff !== null && daysDiff >= 0 && daysDiff <= 3) {
@@ -409,6 +415,30 @@ export function dismissAssistantNotification(staffName: string, rmOrName: string
   } catch {
     // Abaikan
   }
+}
+
+export function removeLocalAssistantNotificationsForClient(params: {
+  noRekamMedis?: string;
+  clientName?: string;
+  previousStaffName?: string;
+}): AssistantAssignmentNotification[] {
+  const rmKey = normalizeTahapanRm(params.noRekamMedis);
+  const nameKey = String(params.clientName || '').trim().toLowerCase();
+  const prevStaffKey = String(params.previousStaffName || '').trim().toLowerCase();
+  const list = getStoredAssistantNotifications();
+  const filtered = list.filter((item) => {
+    const sameClient = rmKey
+      ? normalizeTahapanRm(item.noRekamMedis) === rmKey
+      : Boolean(nameKey) && item.clientName.trim().toLowerCase() === nameKey;
+    if (!sameClient) return true;
+    if (!prevStaffKey) return false;
+    return item.targetStaffName.trim().toLowerCase() !== prevStaffKey;
+  });
+  saveStoredAssistantNotifications(filtered);
+  if (prevStaffKey) {
+    dismissAssistantNotification(prevStaffKey, rmKey || params.clientName || '');
+  }
+  return filtered;
 }
 
 export function getUnreadAssistantNotificationsForStaff(
@@ -759,3 +789,423 @@ export function buildTahapanClientNotifCards(params: {
     return a.minDaysDiff - b.minDaysDiff;
   });
 }
+
+// ============================================================
+// HELPER BARU: 28 HARI, PERINGATAN ASESMEN, KEPUTUSAN KLIEN BARU & ROLE TAHAP KE-2
+// ============================================================
+
+export function getClientHandlingKey(client: ClientRecord): string {
+  const rmKey = normalizeTahapanRm(client['NO REKAM MEDIS']);
+  if (rmKey) return `rm:${rmKey}`;
+  if (typeof client._rowNumber === 'number' && client._rowNumber >= 2) {
+    return `row:${client._rowNumber}`;
+  }
+  const nameKey = normalizeTahapanRm(getClientDisplayName(client));
+  return nameKey ? `name:${nameKey}` : '';
+}
+
+export function getStoredHandlingDecisions(): Record<string, ClientHandlingDecision> {
+  try {
+    const raw = localStorage.getItem(HANDLING_DECISIONS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, ClientHandlingDecision>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveStoredHandlingDecisions(
+  map: Record<string, ClientHandlingDecision>
+): void {
+  try {
+    localStorage.setItem(HANDLING_DECISIONS_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // Abaikan kuota penuh
+  }
+}
+
+export function upsertLocalHandlingDecision(
+  entry: ClientHandlingDecision
+): Record<string, ClientHandlingDecision> {
+  const map = getStoredHandlingDecisions();
+  const next = { ...map, [entry.clientKey]: entry };
+  if (entry.rm) {
+    next[`rm:${normalizeTahapanRm(entry.rm)}`] = entry;
+  }
+  saveStoredHandlingDecisions(next);
+  return next;
+}
+
+export function mergeHandlingDecisions(
+  localMap: Record<string, ClientHandlingDecision>,
+  serverMap: Record<string, ClientHandlingDecision>
+): Record<string, ClientHandlingDecision> {
+  const merged: Record<string, ClientHandlingDecision> = { ...localMap };
+  const statusRank = (s?: string) => {
+    if (s === 'diterima_asisten') return 3;
+    if (s === 'tangani_sendiri' || s === 'diserahkan_asisten') return 2;
+    return 1;
+  };
+  Object.keys(serverMap || {}).forEach((k) => {
+    const srv = serverMap[k];
+    if (!srv) return;
+    const loc = merged[k];
+    if (!loc) {
+      merged[k] = srv;
+      return;
+    }
+    const locTime = Date.parse(loc.decidedAt || loc.acceptedAt || loc.sharedAt || '') || 0;
+    const srvTime = Date.parse(srv.decidedAt || srv.acceptedAt || srv.sharedAt || '') || 0;
+    // Jangan timpa keputusan lokal yang sudah dipilih jika server masih belum_ditangani atau lebih lama
+    if (statusRank(loc.status) > statusRank(srv.status) && srvTime <= locTime) {
+      return;
+    }
+    if (statusRank(loc.status) > statusRank(srv.status) && srv.status === 'belum_ditangani') {
+      return;
+    }
+    if (locTime > srvTime) {
+      return;
+    }
+    merged[k] = srv;
+  });
+  return merged;
+}
+
+export function getHandlingDecisionForClient(
+  client: ClientRecord,
+  decisionsMap: Record<string, ClientHandlingDecision>
+): ClientHandlingDecision | null {
+  const rmKey = normalizeTahapanRm(client['NO REKAM MEDIS']);
+  if (rmKey && decisionsMap[`rm:${rmKey}`]) {
+    return decisionsMap[`rm:${rmKey}`];
+  }
+  const key = getClientHandlingKey(client);
+  if (key && decisionsMap[key]) {
+    return decisionsMap[key];
+  }
+  if (typeof client._rowNumber === 'number' && client._rowNumber >= 2) {
+    const rowKey = `row:${client._rowNumber}`;
+    if (decisionsMap[rowKey]) return decisionsMap[rowKey];
+  }
+  const nameKey = normalizeTahapanRm(getClientDisplayName(client));
+  if (nameKey && decisionsMap[`name:${nameKey}`]) {
+    return decisionsMap[`name:${nameKey}`];
+  }
+  return null;
+}
+
+export function hasClientAssignedAssistant(client: ClientRecord): boolean {
+  return Boolean(String(client['ASST. KONSELOR'] || '').trim());
+}
+
+/**
+ * Aturan visibilitas Tahap Ke-2 & Cukup 1x:
+ * - Jika klien diserahkan ke Asisten (ada ASST. KONSELOR): hanya Asisten & Admin yang melihat tombol/status Cukup 1x;
+ *   Konselor TIDAK melihat tombol/status Cukup 1x dan Tahap Ke-2 tidak dihitung di label status Konselor.
+ * - Jika ditangani sendiri oleh Konselor: Konselor & Admin yang melihat tombol/status Cukup 1x.
+ */
+export function isDelegatedToAssistantForCounselor(
+  client: ClientRecord,
+  loggedInStaff: { id: string; name: string; roles: { masterAdmin: boolean } } | null | undefined
+): boolean {
+  if (!loggedInStaff || loggedInStaff.roles.masterAdmin) return false;
+  const role = getStaffAssignmentRoleForClient(client, loggedInStaff);
+  return role === 'KONSELOR' && hasClientAssignedAssistant(client);
+}
+
+export function canUserToggleCukup1x(
+  client: ClientRecord,
+  loggedInStaff: { id: string; name: string; roles: { masterAdmin: boolean } } | null | undefined
+): boolean {
+  if (!loggedInStaff) return false;
+  if (loggedInStaff.roles.masterAdmin) return true;
+  const role = getStaffAssignmentRoleForClient(client, loggedInStaff);
+  const hasAsst = hasClientAssignedAssistant(client);
+  if (hasAsst) {
+    return role === 'ASISTEN';
+  }
+  return role === 'KONSELOR';
+}
+
+export function canUserSeeCukup1xStatus(
+  client: ClientRecord,
+  loggedInStaff: { id: string; name: string; roles: { masterAdmin: boolean } } | null | undefined
+): boolean {
+  if (!loggedInStaff) return false;
+  if (loggedInStaff.roles.masterAdmin) return true;
+  const role = getStaffAssignmentRoleForClient(client, loggedInStaff);
+  const hasAsst = hasClientAssignedAssistant(client);
+  if (hasAsst) {
+    // Saat ditangani Asisten, status Cukup 1x TIDAK ditampilkan ke Konselor sama sekali
+    return role === 'ASISTEN';
+  }
+  return role === 'KONSELOR';
+}
+
+export function getRunningCareDayInfo(
+  arrivalIsoRaw: string,
+  todayIso = getTodayIsoLocal()
+): { dayNumber: number; label: string; isOverMin: boolean } | null {
+  const arrivalIso = toDateInputValue(arrivalIsoRaw);
+  if (!arrivalIso) return null;
+  const diff = diffDaysSigned(arrivalIso, todayIso);
+  if (diff === null) return null;
+  const dayNumber = Math.max(1, diff + 1); // Hari kedatangan dihitung hari ke-1
+  if (dayNumber > MIN_CARE_DAYS) {
+    return {
+      dayNumber,
+      label: `Hari ke-${dayNumber} perawatan, sudah melewati minimal 28 hari`,
+      isOverMin: true,
+    };
+  }
+  return {
+    dayNumber,
+    label: `Hari ke-${dayNumber} dari minimal 28 hari`,
+    isOverMin: false,
+  };
+}
+
+export function getDischargeDurationDays(
+  arrivalIsoRaw: string,
+  dischargeIsoRaw: string
+): number | null {
+  const a = toDateInputValue(arrivalIsoRaw);
+  const d = toDateInputValue(dischargeIsoRaw);
+  if (!a || !d) return null;
+  const diff = diffDaysSigned(a, d);
+  if (diff === null || diff < 0) return null;
+  return diff;
+}
+
+export function getAsesmenDeadlineWarning(
+  arrivalIsoRaw: string,
+  todayIso = getTodayIsoLocal()
+): {
+  text: string;
+  tone: 'kuning' | 'merah' | 'netral';
+  deadlineIso: string;
+  deadlineDisplay: string;
+  daysDiff: number;
+} | null {
+  const arrivalIso = toDateInputValue(arrivalIsoRaw);
+  if (!arrivalIso) return null;
+  const deadlineIso = addDaysToIso(arrivalIso, 3);
+  const deadlineDisplay = formatIsoToDdMmYyyy(deadlineIso);
+  const daysDiff = diffDaysSigned(todayIso, deadlineIso);
+  if (daysDiff === null) return null;
+
+  if (daysDiff < 0) {
+    const lateDays = Math.abs(daysDiff);
+    return {
+      text: `Asesmen sudah lewat batas, terlambat ${lateDays} hari`,
+      tone: 'merah',
+      deadlineIso,
+      deadlineDisplay,
+      daysDiff,
+    };
+  }
+  if (daysDiff === 0) {
+    return {
+      text: 'Batas akhir Asesmen hari ini',
+      tone: 'kuning',
+      deadlineIso,
+      deadlineDisplay,
+      daysDiff,
+    };
+  }
+  return {
+    text: `Batas akhir Asesmen ${deadlineDisplay}, ${daysDiff} hari lagi`,
+    tone: 'kuning',
+    deadlineIso,
+    deadlineDisplay,
+    daysDiff,
+  };
+}
+
+export function formatSharedDateTime(raw: string | undefined | null): string {
+  const val = String(raw || '').trim();
+  if (!val) return '-';
+  const d = new Date(val);
+  if (Number.isNaN(d.getTime())) return val;
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const yyyy = d.getFullYear();
+  const hh = String(d.getHours()).padStart(2, '0');
+  const min = String(d.getMinutes()).padStart(2, '0');
+  return `${dd}/${mm}/${yyyy} ${hh}:${min}`;
+}
+
+export interface ClientCardTahapanInfo {
+  steps: TahapanEvaluatedStep[];
+  visibleSteps: TahapanEvaluatedStep[];
+  doneCount: number;
+  totalCount: number;
+  lateMandatoryCount: number;
+  incompleteMandatoryCount: number;
+  statusLabel: string;
+  statusTone: 'merah' | 'kuning' | 'hijau' | 'netral';
+  urgencyRank: 1 | 2 | 3 | 4; // 1 terlambat, 2 kuning, 3 berjalan, 4 selesai
+  minDaysDiff: number;
+  hideTahap2ForUser: boolean;
+  canToggleCukup1x: boolean;
+  canSeeCukup1xStatus: boolean;
+  isCukup1xActive: boolean;
+}
+
+export function getClientCardTahapanInfo(params: {
+  client: ClientRecord;
+  tahapanRows: TahapanClientRow[];
+  decisionsMap: Record<string, TahapanCukup1xDecision>;
+  loggedInStaff: { id: string; name: string; roles: { masterAdmin: boolean } } | null;
+  todayIso?: string;
+}): ClientCardTahapanInfo {
+  const { client, tahapanRows, decisionsMap, loggedInStaff } = params;
+  const todayIso = params.todayIso || getTodayIsoLocal();
+  const rmKey = normalizeTahapanRm(client['NO REKAM MEDIS']);
+  const row = findTahapanRowForClient(client, tahapanRows);
+  const hideTahap2ForUser = isDelegatedToAssistantForCounselor(client, loggedInStaff);
+  const canToggleCukup = canUserToggleCukup1x(client, loggedInStaff);
+  const canSeeCukup = canUserSeeCukup1xStatus(client, loggedInStaff);
+  const decision = rmKey ? decisionsMap[rmKey] || null : null;
+  const effectiveDecision = hideTahap2ForUser ? null : decision;
+
+  const steps = evaluateTahapanSteps(client, row, effectiveDecision, todayIso);
+  const hasTahap2Checked = steps.some((s) => s.def.isTahap2 && s.checked);
+  const isTahap2Unlocked = !hideTahap2ForUser && (Boolean(decision) || hasTahap2Checked);
+  const visibleSteps = isTahap2Unlocked
+    ? steps
+    : steps.filter((s) => !s.def.isTahap2);
+
+  const doneCount = visibleSteps.filter((s) => s.status === 'selesai').length;
+  const totalCount = visibleSteps.length;
+
+  const mandatorySteps = steps.filter((s) => s.def.wajib);
+  const lateMandatorySteps = mandatorySteps.filter((s) => s.status === 'terlambat');
+  const incompleteMandatorySteps = mandatorySteps.filter((s) => s.status !== 'selesai');
+  const lateMandatoryCount = lateMandatorySteps.length;
+  const incompleteMandatoryCount = incompleteMandatorySteps.length;
+
+  // Tentukan label status & urutan urgensi
+  let statusLabel = 'Semua tahapan wajib selesai';
+  let statusTone: 'merah' | 'kuning' | 'hijau' | 'netral' = 'hijau';
+  let urgencyRank: 1 | 2 | 3 | 4 = 4;
+  let minDaysDiff = 9999;
+
+  visibleSteps.forEach((s) => {
+    if (
+      s.status !== 'selesai' &&
+      s.status !== 'cukup_1x' &&
+      s.daysDiff !== null &&
+      s.daysDiff < minDaysDiff
+    ) {
+      minDaysDiff = s.daysDiff;
+    }
+  });
+
+  if (lateMandatoryCount > 0) {
+    statusLabel = `${lateMandatoryCount} tahapan terlambat`;
+    statusTone = 'merah';
+    urgencyRank = 1;
+  } else {
+    const dueSoonMandatory = mandatorySteps
+      .filter((s) => s.status === 'mendekati_batas')
+      .sort((a, b) => (a.daysDiff ?? 99) - (b.daysDiff ?? 99))[0];
+
+    if (dueSoonMandatory) {
+      const d = dueSoonMandatory.daysDiff ?? 0;
+      const dayText =
+        d === 0 ? 'batas hari ini' : d === 1 ? 'batas besok' : `batas ${d} hari lagi`;
+      statusLabel = `${dueSoonMandatory.def.shortLabel} ${dayText}`;
+      statusTone = 'kuning';
+      urgencyRank = 2;
+    } else if (incompleteMandatoryCount > 0) {
+      const nextMandatory = incompleteMandatorySteps.sort(
+        (a, b) => (a.daysDiff ?? 999) - (b.daysDiff ?? 999)
+      )[0];
+      statusLabel = nextMandatory
+        ? `${nextMandatory.def.shortLabel} batas ${nextMandatory.deadlineDisplay || '-'}`
+        : `${incompleteMandatoryCount} tahapan wajib berjalan`;
+      statusTone = 'netral';
+      urgencyRank = 3;
+    } else {
+      statusLabel = 'Semua tahapan wajib selesai';
+      statusTone = 'hijau';
+      urgencyRank = 4;
+    }
+  }
+
+  return {
+    steps,
+    visibleSteps,
+    doneCount,
+    totalCount,
+    lateMandatoryCount,
+    incompleteMandatoryCount,
+    statusLabel,
+    statusTone,
+    urgencyRank,
+    minDaysDiff,
+    hideTahap2ForUser,
+    canToggleCukup1x: canToggleCukup,
+    canSeeCukup1xStatus: canSeeCukup,
+    isCukup1xActive: Boolean(decision) && canSeeCukup,
+  };
+}
+
+export function getClientData10FieldsCompleteness(
+  client: ClientRecord,
+  options?: { roleView?: 'admin' | 'konselor' | 'asisten' }
+): {
+  filledCount: number;
+  totalCount: number;
+  isComplete: boolean;
+  missingKeys: string[];
+} {
+  const roleView = options?.roleView || 'admin';
+  const fields: Array<{ key: string; value: string }> = [
+    { key: 'NAMA LENGKAP', value: String(client['NAMA LENGKAP'] || client['NAMA SEMENTARA'] || '').trim() },
+    { key: 'NO REKAM MEDIS', value: String(client['NO REKAM MEDIS'] || '').trim() },
+    { key: 'L/P', value: String(client['L/P'] || '').trim() },
+    { key: 'TANGGAL KEDATANGAN', value: toDateInputValue(getTanggalKedatanganRaw(client)) },
+    { key: 'SUMBER PASIEN', value: String(client['SUMBER PASIEN'] || '').trim() },
+    { key: 'TAT / TAT MEDIS', value: String(client['TAT / TAT MEDIS'] || '').trim() },
+    { key: 'SUMBER BIAYA', value: String(client['SUMBER BIAYA'] || '').trim() },
+    ...(roleView !== 'asisten'
+      ? [{ key: 'NAMA KONSELOR', value: String(client['NAMA KONSELOR'] || '').trim() }]
+      : []),
+    ...(roleView !== 'konselor'
+      ? [{ key: 'ASST. KONSELOR', value: String(client['ASST. KONSELOR'] || '').trim() }]
+      : []),
+    { key: 'PENJELASAN DARI GRUP', value: String(client['PENJELASAN DARI GRUP'] || '').trim() },
+  ];
+  const missingKeys = fields.filter((f) => !f.value).map((f) => f.key);
+  const filledCount = fields.length - missingKeys.length;
+  return {
+    filledCount,
+    totalCount: fields.length,
+    isComplete: filledCount === fields.length,
+    missingKeys,
+  };
+}
+
+export function isStepDoneLate(step: TahapanEvaluatedStep): boolean {
+  if (!step.checked || !step.actualDateIso || !step.deadlineIso) return false;
+  return step.actualDateIso > step.deadlineIso;
+}
+
+export function countActiveClientsHandledByAssistant(
+  assistantName: string,
+  clients: ClientRecord[]
+): number {
+  const target = assistantName.trim().toLowerCase();
+  if (!target) return 0;
+  return clients.filter((c) => {
+    if (isClientDischarged(c)) return false;
+    const asst = String(c['ASST. KONSELOR'] || '').trim().toLowerCase();
+    return asst === target || asst.split(/[,;/]+/).some((p) => p.trim() === target);
+  }).length;
+}
+

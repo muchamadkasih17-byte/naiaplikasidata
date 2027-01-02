@@ -28,13 +28,17 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
-import { ClientRecord } from './types/client';
+import { ClientRecord, createEmptyClientForm } from './types/client';
 import {
+  acceptAssistantNotificationInGas,
   fetchClientsWithNotifications,
   fetchProblemReportsFromGas,
   fetchStaffFromGas,
   ProblemReportRecord,
+  removeAssistantNotificationInGas,
   replyProblemReportInGas,
+  saveClient,
+  saveHandlingDecisionToGas,
   saveStaffToGas,
   saveTahapanStepToGas,
   sendAssistantNotificationToGas,
@@ -45,40 +49,54 @@ import {
 } from './services/api';
 import {
   AssistantAssignmentNotification,
+  ClientHandlingDecision,
   TahapanClientRow,
   TahapanCukup1xDecision,
   TahapanStepKey,
 } from './types/tahapan';
 import {
   addLocalAssistantNotification,
-  buildTahapanClientNotifCards,
+  canUserToggleCukup1x,
+  countActiveClientsHandledByAssistant,
   createEmptyTahapanRow,
   dismissAssistantNotification,
   formatIsoToDdMmYyyy,
+  formatSharedDateTime,
+  getAsesmenDeadlineWarning,
+  getClientHandlingKey,
+  getHandlingDecisionForClient,
   getStoredAssistantNotifications,
+  getStoredHandlingDecisions,
   getStoredTahapanDecisions,
   getStoredTahapanRows,
   getTodayIsoLocal,
   getUnreadAssistantNotificationsForStaff,
+  hasClientAssignedAssistant,
+  mergeHandlingDecisions,
+  MIN_CARE_DAYS,
   normalizeTahapanRm,
+  removeLocalAssistantNotificationsForClient,
   saveStoredAssistantNotifications,
+  saveStoredHandlingDecisions,
   saveStoredTahapanDecisions,
   saveStoredTahapanRows,
+  upsertLocalHandlingDecision,
 } from './utils/tahapan';
 import {
   addEarlyDischargeNotification,
   addStaffAssignmentNotification,
   canStaffEditClient,
   dismissEarlyDischargeNotification,
-  dismissStaffAssignmentNotification,
   exportClientsToCsv,
   formatCellValue,
   formatTimestampDisplay,
+  getClientDisplayName,
   getEarlyDischargeAlertsForMasterAdmin,
   getPendingStaffClientTasks,
   getStaffAssignmentRoleForClient,
   getStoredBrandLogo,
   getStoredStaffAvatars,
+  getTanggalKedatanganRaw,
   isClientDischarged,
   isClientFilledByAccount,
   recordLocalClientOwnership,
@@ -87,6 +105,7 @@ import {
   saveStoredStaffAvatar,
   syncDischargeSnapshotAndDetectNew,
   syncServerAdminUploadedClients,
+  toDateInputValue,
 } from './utils/helpers';
 import { AppLoginScreen } from './components/AppLoginScreen';
 import { BrandLogoImage } from './components/BrandLogoImage';
@@ -95,6 +114,9 @@ import { DashboardView } from './components/DashboardView';
 import { ClientDirectory } from './components/ClientDirectory';
 import { ClientFormModal } from './components/ClientFormModal';
 import { ClientDetailModal } from './components/ClientDetailModal';
+import { ClientQuickDataModal } from './components/ClientQuickDataModal';
+import { DischargeClientModal } from './components/DischargeClientModal';
+import { TahapanKlienModal } from './components/TahapanKlienModal';
 import { DeleteClientModal } from './components/DeleteClientModal';
 import { MonthlySummaryView } from './components/MonthlySummaryView';
 import { ArrivalDischargeChartsView } from './components/ArrivalDischargeChartsView';
@@ -220,6 +242,14 @@ export default function App() {
   const [serverAsstNotifs, setServerAsstNotifs] = useState<
     AssistantAssignmentNotification[]
   >(() => getStoredAssistantNotifications());
+  const [handlingDecisions, setHandlingDecisions] = useState<
+    Record<string, ClientHandlingDecision>
+  >(() => getStoredHandlingDecisions());
+  const [quickDataClient, setQuickDataClient] = useState<ClientRecord | null>(null);
+  const [dischargeTargetClient, setDischargeTargetClient] = useState<ClientRecord | null>(null);
+  const [tahapanModalClient, setTahapanModalClient] = useState<ClientRecord | null>(null);
+  const [assistantPickerClient, setAssistantPickerClient] = useState<ClientRecord | null>(null);
+  const [isHandlingActionBusy, setIsHandlingActionBusy] = useState<string | null>(null);
   const [problemReports, setProblemReports] = useState<ProblemReportRecord[]>(() =>
     readCachedProblemReports()
   );
@@ -324,17 +354,6 @@ export default function App() {
     ).length;
   }, [staffVisibleReports, isSuperAdmin]);
 
-  const tahapanClientCards = useMemo(
-    () =>
-      buildTahapanClientNotifCards({
-        clients,
-        tahapanRows,
-        decisionsMap: tahapanDecisions,
-        loggedInStaff,
-      }),
-    [clients, tahapanRows, tahapanDecisions, loggedInStaff, notifTick]
-  );
-
   const unreadAssistantNotifs = useMemo(
     () =>
       getUnreadAssistantNotificationsForStaff(
@@ -344,126 +363,228 @@ export default function App() {
     [loggedInStaff?.name, serverAsstNotifs, notifTick]
   );
 
-  // Gabungkan notifikasi kedatangan / klien baru langsung ke dalam 1 kartu Tahapan Klien per klien
-  const combinedSortedNotifCards = useMemo(() => {
-    type AdminTask = (typeof pendingTasks)[number];
-    type CombinedCard =
-      | {
-          priority: 1 | 2 | 3 | 4;
-          kind: 'tahapan_client';
-          id: string;
-          card: (typeof tahapanClientCards)[number];
-          adminTask?: AdminTask;
-          asstNotif?: AssistantAssignmentNotification;
-        }
-      | {
-          priority: 3;
-          kind: 'klien_baru_admin';
-          id: string;
-          task: AdminTask;
-        }
-      | {
-          priority: 3;
-          kind: 'klien_baru_asisten';
-          id: string;
-          notif: AssistantAssignmentNotification;
-        };
+  // Menu Notifikasi HANYA menampilkan kartu klien baru yang belum diputuskan
+  // (untuk Konselor: dibagikan Admin; untuk Asisten: diserahkan Konselor)
+  const pendingNewClientNotifs = useMemo(() => {
+    if (!loggedInStaff || isSuperAdmin) return [];
+    const todayIso = getTodayIsoLocal();
+    const myNameLower = loggedInStaff.name.trim().toLowerCase();
 
-    const adminTaskByKey = new Map<string, AdminTask>();
-    pendingTasks.forEach((task) => {
-      const rmKey = normalizeTahapanRm(task.noRekamMedis);
-      const nameKey = normalizeTahapanRm(task.clientName);
-      if (rmKey && !adminTaskByKey.has(rmKey)) adminTaskByKey.set(rmKey, task);
-      if (nameKey && !adminTaskByKey.has(`N:${nameKey}`)) adminTaskByKey.set(`N:${nameKey}`, task);
-    });
+    type PendingNotifCard = {
+      id: string;
+      kind: 'admin_to_konselor' | 'konselor_to_asisten';
+      client: ClientRecord | null;
+      clientName: string;
+      noRekamMedis: string;
+      gender: string;
+      arrivalIso: string;
+      arrivalDisplay: string;
+      asal: string;
+      statusTat: string;
+      sumberBiaya: string;
+      penjelasanGrup: string;
+      sharedAtDisplay: string;
+      assignedByName: string;
+      asesmenWarning: ReturnType<typeof getAsesmenDeadlineWarning>;
+      asstNotif?: AssistantAssignmentNotification;
+      sortDaysDiff: number;
+    };
 
-    const asstNotifByKey = new Map<string, AssistantAssignmentNotification>();
+    const items: PendingNotifCard[] = [];
+    const seenKeys = new Set<string>();
+
+    // 1. Kartu klien baru untuk Konselor yang dibagikan Admin dan belum diputuskan
+    if (loggedInStaff.roles.konselor) {
+      clients.forEach((client) => {
+        if (isClientDischarged(client)) return;
+        const konselorName = String(client['NAMA KONSELOR'] || '').trim().toLowerCase();
+        if (!konselorName || konselorName !== myNameLower) return;
+        // Jika sudah ada Asisten yang dipilih, berarti Konselor sudah memutuskan
+        if (hasClientAssignedAssistant(client)) return;
+
+        const decision = getHandlingDecisionForClient(client, handlingDecisions);
+        if (decision && decision.status !== 'belum_ditangani') return;
+
+      const key = getClientHandlingKey(client);
+      if (key && seenKeys.has(key)) return;
+      if (key) seenKeys.add(key);
+
+      const arrivalIso = toDateInputValue(getTanggalKedatanganRaw(client));
+      const warning = getAsesmenDeadlineWarning(arrivalIso, todayIso);
+      const matchedAdminTask = pendingTasks.find((t) => {
+        const rmA = normalizeTahapanRm(t.noRekamMedis);
+        const rmB = normalizeTahapanRm(client['NO REKAM MEDIS']);
+        if (rmA && rmB) return rmA === rmB;
+        return t.client._rowNumber && client._rowNumber && t.client._rowNumber === client._rowNumber;
+      });
+
+      items.push({
+        id: `notif-konselor-${key || client['NO REKAM MEDIS']}`,
+        kind: 'admin_to_konselor',
+        client,
+        clientName:
+          getClientDisplayName(client) ||
+          formatCellValue(client['NAMA SEMENTARA']) ||
+          'Klien Baru',
+        noRekamMedis: formatCellValue(client['NO REKAM MEDIS']) || 'Belum ada No. RM',
+        gender: formatCellValue(client['L/P']) || '-',
+        arrivalIso,
+        arrivalDisplay: formatIsoToDdMmYyyy(arrivalIso) || '-',
+        asal: formatCellValue(client['SUMBER PASIEN']) || '-',
+        statusTat: formatCellValue(client['TAT / TAT MEDIS']) || '-',
+        sumberBiaya: formatCellValue(client['SUMBER BIAYA']) || '-',
+        penjelasanGrup: String(client['PENJELASAN DARI GRUP'] || '').trim(),
+        sharedAtDisplay: formatSharedDateTime(
+          decision?.sharedAt || matchedAdminTask?.createdAt
+        ),
+        assignedByName: decision?.sharedBy || matchedAdminTask?.assignedBy || 'Admin',
+        asesmenWarning: warning,
+        sortDaysDiff: warning ? warning.daysDiff : 9999,
+      });
+      });
+    }
+
+    // 2. Kartu klien yang diserahkan oleh Konselor kepada Asisten ini
     unreadAssistantNotifs.forEach((notif) => {
-      const rmKey = normalizeTahapanRm(notif.noRekamMedis);
-      const nameKey = normalizeTahapanRm(notif.clientName);
-      if (rmKey && !asstNotifByKey.has(rmKey)) asstNotifByKey.set(rmKey, notif);
-      if (nameKey && !asstNotifByKey.has(`N:${nameKey}`)) asstNotifByKey.set(`N:${nameKey}`, notif);
-    });
+      if (notif.acceptedAt) return;
+      const rmNorm = normalizeTahapanRm(notif.noRekamMedis);
+      const matchClient =
+        clients.find((c) => {
+          if (rmNorm && normalizeTahapanRm(c['NO REKAM MEDIS']) === rmNorm) return true;
+          return (
+            Boolean(notif.rowNumber) &&
+            c._rowNumber === notif.rowNumber
+          );
+        }) || null;
 
-    const matchedAdminIds = new Set<string>();
-    const matchedAsstIds = new Set<string>();
-    const items: CombinedCard[] = [];
-
-    tahapanClientCards.forEach((tc) => {
-      const rmKey = normalizeTahapanRm(tc.noRekamMedis);
-      const nameKey = normalizeTahapanRm(tc.clientName);
-      const matchedAdmin =
-        (rmKey && adminTaskByKey.get(rmKey)) ||
-        (nameKey && adminTaskByKey.get(`N:${nameKey}`)) ||
-        undefined;
-      const matchedAsst =
-        !matchedAdmin
-          ? (rmKey && asstNotifByKey.get(rmKey)) ||
-            (nameKey && asstNotifByKey.get(`N:${nameKey}`)) ||
-            undefined
-          : undefined;
-
-      if (matchedAdmin) matchedAdminIds.add(matchedAdmin.notificationId);
-      if (matchedAsst) matchedAsstIds.add(matchedAsst.id);
-
-      const mergedPriority: 1 | 2 | 3 | 4 =
-        tc.priority === 1
-          ? 1
-          : tc.priority === 2
-            ? 2
-            : matchedAdmin || matchedAsst
-              ? 3
-              : 4;
-
-      items.push({
-        priority: mergedPriority,
-        kind: 'tahapan_client',
-        id: tc.id,
-        card: tc,
-        adminTask: matchedAdmin,
-        asstNotif: matchedAsst,
-      });
-    });
-
-    const seenNewClientKeys = new Set<string>();
-    pendingTasks.forEach((task) => {
-      if (matchedAdminIds.has(task.notificationId)) return;
-      const k = normalizeTahapanRm(task.noRekamMedis || task.clientName);
-      if (k) seenNewClientKeys.add(k);
-      items.push({
-        priority: 3,
-        kind: 'klien_baru_admin',
-        id: `kb-adm-${task.notificationId}`,
-        task,
-      });
-    });
-
-    unreadAssistantNotifs.forEach((notif) => {
-      if (matchedAsstIds.has(notif.id)) return;
-      const k = normalizeTahapanRm(notif.noRekamMedis || notif.clientName);
-      if (k && seenNewClientKeys.has(k)) return;
-      items.push({
-        priority: 3,
-        kind: 'klien_baru_asisten',
-        id: `kb-ast-${notif.id}`,
-        notif,
-      });
-    });
-
-    return items.sort((a, b) => {
-      if (a.priority !== b.priority) return a.priority - b.priority;
-      if (a.kind === 'tahapan_client' && b.kind === 'tahapan_client') {
-        return a.card.minDaysDiff - b.card.minDaysDiff;
+      if (matchClient && isClientDischarged(matchClient)) return;
+      // Lewati notifikasi usang jika Asisten sudah diganti atau dibatalkan oleh Konselor/Admin
+      if (matchClient) {
+        const currentAsstLower = String(matchClient['ASST. KONSELOR'] || '').trim().toLowerCase();
+        if (!currentAsstLower || currentAsstLower !== myNameLower) return;
       }
-      return 0;
+      const decision = matchClient
+        ? getHandlingDecisionForClient(matchClient, handlingDecisions)
+        : null;
+      if (decision?.status === 'diterima_asisten' && decision.acceptedAt) return;
+      if (
+        decision?.status === 'tangani_sendiri' &&
+        decision.decidedBy &&
+        decision.decidedBy.trim().toLowerCase() === myNameLower
+      ) {
+        return;
+      }
+
+      const key = matchClient
+        ? getClientHandlingKey(matchClient)
+        : `asst:${rmNorm || notif.id}`;
+      if (seenKeys.has(key)) return;
+      seenKeys.add(key);
+
+      const arrivalIso = toDateInputValue(
+        matchClient ? getTanggalKedatanganRaw(matchClient) : notif.tanggalKedatangan
+      );
+      const warning = getAsesmenDeadlineWarning(arrivalIso, todayIso);
+
+      items.push({
+        id: `notif-asst-${notif.id}`,
+        kind: 'konselor_to_asisten',
+        client: matchClient,
+        clientName: matchClient
+          ? getClientDisplayName(matchClient) || notif.clientName
+          : notif.clientName,
+        noRekamMedis:
+          (matchClient ? formatCellValue(matchClient['NO REKAM MEDIS']) : notif.noRekamMedis) ||
+          'Belum ada No. RM',
+        gender: matchClient ? formatCellValue(matchClient['L/P']) || '-' : '-',
+        arrivalIso,
+        arrivalDisplay: formatIsoToDdMmYyyy(arrivalIso) || '-',
+        asal: matchClient ? formatCellValue(matchClient['SUMBER PASIEN']) || '-' : '-',
+        statusTat: matchClient ? formatCellValue(matchClient['TAT / TAT MEDIS']) || '-' : '-',
+        sumberBiaya: matchClient ? formatCellValue(matchClient['SUMBER BIAYA']) || '-' : '-',
+        penjelasanGrup: matchClient
+          ? String(matchClient['PENJELASAN DARI GRUP'] || '').trim()
+          : '',
+        sharedAtDisplay: formatSharedDateTime(notif.createdAt),
+        assignedByName: notif.assignedByName || 'Konselor',
+        asesmenWarning: warning,
+        asstNotif: notif,
+        sortDaysDiff: warning ? warning.daysDiff : 9999,
+      });
     });
-  }, [tahapanClientCards, pendingTasks, unreadAssistantNotifs]);
+
+    // Fallback: klien aktif yang sudah ditandai diserahkan ke Asisten ini di handlingDecisions
+    // namun belum sempat diterima (memastikan notifikasi tetap muncul lintas perangkat).
+    clients.forEach((client) => {
+      if (isClientDischarged(client)) return;
+      const role = getStaffAssignmentRoleForClient(client, loggedInStaff);
+      if (role !== 'ASISTEN') return;
+      const decision = getHandlingDecisionForClient(client, handlingDecisions);
+      if (!decision || decision.status !== 'diserahkan_asisten' || decision.acceptedAt) return;
+      if (
+        decision.assignedAssistant &&
+        decision.assignedAssistant.trim().toLowerCase() !== myNameLower
+      ) {
+        return;
+      }
+
+      const key = getClientHandlingKey(client);
+      if (key && seenKeys.has(key)) return;
+      if (key) seenKeys.add(key);
+
+      const arrivalIso = toDateInputValue(getTanggalKedatanganRaw(client));
+      const warning = getAsesmenDeadlineWarning(arrivalIso, todayIso);
+      const rmStr = formatCellValue(client['NO REKAM MEDIS']) || 'Belum ada No. RM';
+      const cName =
+        getClientDisplayName(client) ||
+        formatCellValue(client['NAMA SEMENTARA']) ||
+        'Klien';
+
+      items.push({
+        id: `notif-asst-dec-${key || rmStr}`,
+        kind: 'konselor_to_asisten',
+        client,
+        clientName: cName,
+        noRekamMedis: rmStr,
+        gender: formatCellValue(client['L/P']) || '-',
+        arrivalIso,
+        arrivalDisplay: formatIsoToDdMmYyyy(arrivalIso) || '-',
+        asal: formatCellValue(client['SUMBER PASIEN']) || '-',
+        statusTat: formatCellValue(client['TAT / TAT MEDIS']) || '-',
+        sumberBiaya: formatCellValue(client['SUMBER BIAYA']) || '-',
+        penjelasanGrup: String(client['PENJELASAN DARI GRUP'] || '').trim(),
+        sharedAtDisplay: formatSharedDateTime(decision.sharedAt || decision.decidedAt),
+        assignedByName:
+          decision.sharedBy ||
+          decision.decidedBy ||
+          formatCellValue(client['NAMA KONSELOR']) ||
+          'Konselor',
+        asesmenWarning: warning,
+        asstNotif: {
+          id: `dec-${key || rmStr}`,
+          targetStaffName: loggedInStaff.name,
+          clientName: cName,
+          noRekamMedis: String(client['NO REKAM MEDIS'] || '').trim(),
+          tanggalKedatangan: arrivalIso,
+          assignedByName:
+            decision.sharedBy ||
+            decision.decidedBy ||
+            formatCellValue(client['NAMA KONSELOR']) ||
+            'Konselor',
+          createdAt: decision.sharedAt || decision.decidedAt || new Date().toISOString(),
+          rowNumber: client._rowNumber,
+        },
+        sortDaysDiff: warning ? warning.daysDiff : 9999,
+      });
+    });
+
+    // Urutkan batas asesmen paling dekat di atas
+    return items.sort((a, b) => a.sortDaysDiff - b.sortDaysDiff);
+  }, [loggedInStaff, isSuperAdmin, clients, handlingDecisions, pendingTasks, unreadAssistantNotifs, notifTick]);
 
   const totalNotificationCount = isSuperAdmin
-    ? earlyDischargeAlerts.length +
-      pendingProblemReports.length +
-      tahapanClientCards.filter((c) => c.priority === 1).length
-    : combinedSortedNotifCards.length + staffRepliedReportsCount;
+    ? earlyDischargeAlerts.length + pendingProblemReports.length
+    : pendingNewClientNotifs.length;
 
   const canEditClient = useCallback(
     (client: ClientRecord) => canStaffEditClient(client, loggedInStaff),
@@ -577,6 +698,7 @@ export default function App() {
         tahapanKlien,
         tahapanDecisions: srvDecisions,
         assistantNotifications: srvAsstNotifs,
+        handlingDecisions: srvHandlingDecisions,
       } = await fetchClientsWithNotifications();
       lastClientFetchAtRef.current = Date.now();
       syncDischargeSnapshotAndDetectNew(data, dischargeNotifications);
@@ -592,6 +714,14 @@ export default function App() {
           setServerAsstNotifs(srvAsstNotifs);
           saveStoredAssistantNotifications(srvAsstNotifs);
         }
+      }
+      if (srvHandlingDecisions && Object.keys(srvHandlingDecisions).length > 0) {
+        const mergedHandling = mergeHandlingDecisions(
+          getStoredHandlingDecisions(),
+          srvHandlingDecisions
+        );
+        setHandlingDecisions(mergedHandling);
+        saveStoredHandlingDecisions(mergedHandling);
       }
       setNotifTick((v) => v + 1);
       if (activeStaffAtStart) {
@@ -659,6 +789,7 @@ export default function App() {
         clientFallback: {
           nama: String(params.client['NAMA LENGKAP'] || params.client['NAMA SEMENTARA'] || '').trim(),
           konselor: String(params.client['NAMA KONSELOR'] || '').trim(),
+          asisten: String(params.client['ASST. KONSELOR'] || '').trim(),
           tglKedatangan: String(params.client['TANGGAL KEDATANGAN'] || params.client['TANGGAL'] || '').trim(),
           tglKepulangan: String(params.client['TANGGAL KEPULANGAN'] || '').trim(),
         },
@@ -683,9 +814,8 @@ export default function App() {
   const handleToggleCukup1x = useCallback(
     async (params: { client: ClientRecord; enabled: boolean }) => {
       if (!loggedInStaff) return;
-      const assignedRole = getStaffAssignmentRoleForClient(params.client, loggedInStaff);
-      if (!isSuperAdmin && assignedRole !== 'KONSELOR') {
-        throw new Error('Hanya Konselor atau Admin yang dapat menekan Cukup 1x.');
+      if (!canUserToggleCukup1x(params.client, loggedInStaff)) {
+        throw new Error('Hanya penanggung jawab klien atau Admin yang dapat menekan Cukup 1x.');
       }
       const rm = String(params.client['NO REKAM MEDIS'] || '').trim();
       const rmKey = normalizeTahapanRm(rm);
@@ -721,9 +851,322 @@ export default function App() {
         saveStoredTahapanDecisions(res.tahapanDecisions);
       }
       setToastVariant('success');
-      setToastMessage(res.message);
+      setToastMessage(
+        params.enabled
+          ? 'Tindakan Ke-2 dimunculkan (Rencana Terapi Ke-2, Konseling Ke-2, dan URICA & WHOQOL Ke-2).'
+          : 'Tindakan Ke-2 disembunyikan kembali.'
+      );
     },
-    [loggedInStaff, isSuperAdmin]
+    [loggedInStaff]
+  );
+
+  const handleTanganiSendiri = useCallback(
+    async (client: ClientRecord) => {
+      if (!loggedInStaff) return;
+      const clientKey = getClientHandlingKey(client);
+      if (!clientKey) return;
+      setIsHandlingActionBusy(clientKey);
+      try {
+        const decision: ClientHandlingDecision = {
+          rm: String(client['NO REKAM MEDIS'] || '').trim(),
+          clientKey,
+          status: 'tangani_sendiri',
+          decidedBy: loggedInStaff.name,
+          decidedAt: new Date().toISOString(),
+        };
+        const next = upsertLocalHandlingDecision(decision);
+        setHandlingDecisions(next);
+        setNotifTick((v) => v + 1);
+        void saveHandlingDecisionToGas(decision);
+        setToastVariant('success');
+        setToastMessage(
+          `"${getClientDisplayName(client)}" masuk ke menu Klien dan menjadi tanggung jawab Anda.`
+        );
+      } finally {
+        setIsHandlingActionBusy(null);
+      }
+    },
+    [loggedInStaff]
+  );
+
+  const handleSerahkanKeAsisten = useCallback(
+    async (client: ClientRecord, assistantName: string) => {
+      if (!loggedInStaff) return;
+      const clientKey = getClientHandlingKey(client);
+      if (!clientKey) return;
+      const prevAsst = String(client['ASST. KONSELOR'] || '').trim();
+      const isReplacing = Boolean(
+        prevAsst && prevAsst.toLowerCase() !== assistantName.trim().toLowerCase()
+      );
+      setIsHandlingActionBusy(clientKey);
+      try {
+        // Seluruh data klien & tahapan yang sudah diisi asisten sebelumnya tetap dipertahankan utuh
+        const updatedClient: ClientRecord = {
+          ...client,
+          'ASST. KONSELOR': assistantName,
+        };
+        const payload = {
+          ...createEmptyClientForm(),
+          ...updatedClient,
+          action: 'update' as const,
+          skipResequence: true,
+          rowNumber: client._rowNumber,
+          _rowNumber: client._rowNumber,
+          originalNoRekamMedis: String(client['NO REKAM MEDIS'] || '').trim(),
+          originalNamaLengkap: String(client['NAMA LENGKAP'] || '').trim(),
+        };
+        await saveClient(payload);
+
+        setClients((prev) =>
+          prev.map((c) => {
+            const matchRow = client._rowNumber && c._rowNumber === client._rowNumber;
+            const matchRm =
+              normalizeTahapanRm(client['NO REKAM MEDIS']) &&
+              normalizeTahapanRm(c['NO REKAM MEDIS']) === normalizeTahapanRm(client['NO REKAM MEDIS']);
+            return matchRow || matchRm ? updatedClient : c;
+          })
+        );
+
+        const rmKey = normalizeTahapanRm(client['NO REKAM MEDIS']);
+        if (rmKey) {
+          setTahapanRows((prev) => {
+            const next = prev.map((r) =>
+              normalizeTahapanRm(r.rm) === rmKey ? { ...r, asisten: assistantName } : r
+            );
+            saveStoredTahapanRows(next);
+            return next;
+          });
+        }
+
+        // Hapus notifikasi lama dari asisten sebelumnya jika sedang mengganti asisten
+        if (isReplacing) {
+          const cleaned = removeLocalAssistantNotificationsForClient({
+            noRekamMedis: String(client['NO REKAM MEDIS'] || '').trim(),
+            clientName: getClientDisplayName(client) || String(client['NAMA SEMENTARA'] || ''),
+            previousStaffName: prevAsst,
+          });
+          setServerAsstNotifs(cleaned);
+          void removeAssistantNotificationInGas({
+            targetStaffName: prevAsst,
+            noRekamMedis: String(client['NO REKAM MEDIS'] || '').trim(),
+            clientName: getClientDisplayName(client) || String(client['NAMA SEMENTARA'] || ''),
+          });
+        }
+
+        const nowIso = new Date().toISOString();
+        const decision: ClientHandlingDecision = {
+          rm: String(client['NO REKAM MEDIS'] || '').trim(),
+          clientKey,
+          status: 'diserahkan_asisten',
+          decidedBy: loggedInStaff.name,
+          decidedAt: nowIso,
+          assignedAssistant: assistantName,
+          previousAssistant: isReplacing ? prevAsst : undefined,
+          sharedBy: loggedInStaff.name,
+          sharedAt: nowIso,
+        };
+        const next = upsertLocalHandlingDecision(decision);
+        setHandlingDecisions(next);
+        void saveHandlingDecisionToGas(decision);
+
+        const notifEntry: AssistantAssignmentNotification = {
+          id: `ast-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
+          targetStaffName: assistantName,
+          clientName: getClientDisplayName(client) || String(client['NAMA SEMENTARA'] || 'Klien'),
+          noRekamMedis: String(client['NO REKAM MEDIS'] || '').trim(),
+          tanggalKedatangan: toDateInputValue(getTanggalKedatanganRaw(client)),
+          assignedByName: loggedInStaff.name,
+          rowNumber: client._rowNumber,
+          createdAt: nowIso,
+        };
+        const updatedList = addLocalAssistantNotification(notifEntry);
+        setServerAsstNotifs(updatedList);
+        void sendAssistantNotificationToGas(notifEntry);
+
+        setAssistantPickerClient(null);
+        setNotifTick((v) => v + 1);
+        setToastVariant('success');
+        setToastMessage(
+          isReplacing
+            ? `Asisten klien "${getClientDisplayName(client)}" diganti dari ${prevAsst} ke ${assistantName}. Seluruh data sebelumnya tetap utuh dan berpindah ke ${assistantName}.`
+            : `Klien "${getClientDisplayName(client)}" diserahkan ke Asisten ${assistantName}.`
+        );
+      } catch (err) {
+        setToastVariant('warning');
+        setToastMessage(
+          err instanceof Error ? err.message : 'Gagal menyerahkan klien ke Asisten.'
+        );
+      } finally {
+        setIsHandlingActionBusy(null);
+      }
+    },
+    [loggedInStaff]
+  );
+
+  const handleLepasAsisten = useCallback(
+    async (client: ClientRecord) => {
+      if (!loggedInStaff) return;
+      const clientKey = getClientHandlingKey(client);
+      if (!clientKey) return;
+      const prevAsst = String(client['ASST. KONSELOR'] || '').trim();
+      setIsHandlingActionBusy(clientKey);
+      try {
+        // Seluruh data klien & tahapan yang sudah diisi asisten sebelumnya tetap dipertahankan utuh
+        const updatedClient: ClientRecord = {
+          ...client,
+          'ASST. KONSELOR': '',
+        };
+        const payload = {
+          ...createEmptyClientForm(),
+          ...updatedClient,
+          action: 'update' as const,
+          skipResequence: true,
+          rowNumber: client._rowNumber,
+          _rowNumber: client._rowNumber,
+          originalNoRekamMedis: String(client['NO REKAM MEDIS'] || '').trim(),
+          originalNamaLengkap: String(client['NAMA LENGKAP'] || '').trim(),
+        };
+        await saveClient(payload);
+
+        setClients((prev) =>
+          prev.map((c) => {
+            const matchRow = client._rowNumber && c._rowNumber === client._rowNumber;
+            const matchRm =
+              normalizeTahapanRm(client['NO REKAM MEDIS']) &&
+              normalizeTahapanRm(c['NO REKAM MEDIS']) === normalizeTahapanRm(client['NO REKAM MEDIS']);
+            return matchRow || matchRm ? updatedClient : c;
+          })
+        );
+
+        const rmKey = normalizeTahapanRm(client['NO REKAM MEDIS']);
+        if (rmKey) {
+          setTahapanRows((prev) => {
+            const next = prev.map((r) =>
+              normalizeTahapanRm(r.rm) === rmKey ? { ...r, asisten: '' } : r
+            );
+            saveStoredTahapanRows(next);
+            return next;
+          });
+        }
+
+        if (prevAsst) {
+          const cleaned = removeLocalAssistantNotificationsForClient({
+            noRekamMedis: String(client['NO REKAM MEDIS'] || '').trim(),
+            clientName: getClientDisplayName(client) || String(client['NAMA SEMENTARA'] || ''),
+            previousStaffName: prevAsst,
+          });
+          setServerAsstNotifs(cleaned);
+          void removeAssistantNotificationInGas({
+            targetStaffName: prevAsst,
+            noRekamMedis: String(client['NO REKAM MEDIS'] || '').trim(),
+            clientName: getClientDisplayName(client) || String(client['NAMA SEMENTARA'] || ''),
+          });
+        }
+
+        const nowIso = new Date().toISOString();
+        const decision: ClientHandlingDecision = {
+          rm: String(client['NO REKAM MEDIS'] || '').trim(),
+          clientKey,
+          status: 'tangani_sendiri',
+          decidedBy: loggedInStaff.name,
+          decidedAt: nowIso,
+          assignedAssistant: '',
+          previousAssistant: prevAsst || undefined,
+        };
+        const next = upsertLocalHandlingDecision(decision);
+        setHandlingDecisions(next);
+        void saveHandlingDecisionToGas(decision);
+
+        setAssistantPickerClient(null);
+        setNotifTick((v) => v + 1);
+        setToastVariant('success');
+        setToastMessage(
+          `Asisten klien "${getClientDisplayName(client)}" dilepas. Seluruh data sebelumnya tetap utuh dan dapat dilanjutkan oleh Konselor atau asisten baru.`
+        );
+      } catch (err) {
+        setToastVariant('warning');
+        setToastMessage(
+          err instanceof Error ? err.message : 'Gagal melepas Asisten klien.'
+        );
+      } finally {
+        setIsHandlingActionBusy(null);
+      }
+    },
+    [loggedInStaff]
+  );
+
+  const handleTerimaAsisten = useCallback(
+    async (notif: AssistantAssignmentNotification, matchedClient: ClientRecord | null) => {
+      if (!loggedInStaff) return;
+      dismissAssistantNotification(
+        loggedInStaff.name,
+        notif.noRekamMedis || notif.clientName
+      );
+      setServerAsstNotifs((prev) =>
+        prev.map((item) =>
+          item.id === notif.id ? { ...item, acceptedAt: new Date().toISOString() } : item
+        )
+      );
+      void acceptAssistantNotificationInGas({
+        notificationId: notif.id,
+        targetStaffName: loggedInStaff.name,
+        noRekamMedis: notif.noRekamMedis,
+        clientName: notif.clientName,
+      });
+
+      if (matchedClient) {
+        const clientKey = getClientHandlingKey(matchedClient);
+        const nowIso = new Date().toISOString();
+        const decision: ClientHandlingDecision = {
+          rm: String(matchedClient['NO REKAM MEDIS'] || '').trim(),
+          clientKey,
+          status: 'diterima_asisten',
+          decidedBy: loggedInStaff.name,
+          decidedAt: nowIso,
+          assignedAssistant: loggedInStaff.name,
+          acceptedByAssistant: loggedInStaff.name,
+          acceptedAt: nowIso,
+        };
+        const next = upsertLocalHandlingDecision(decision);
+        setHandlingDecisions(next);
+        void saveHandlingDecisionToGas(decision);
+      }
+
+      setNotifTick((v) => v + 1);
+      setToastVariant('success');
+      setToastMessage(`Klien "${notif.clientName}" diterima dan masuk ke menu Klien Anda.`);
+    },
+    [loggedInStaff]
+  );
+
+  const handleUndoDischarge = useCallback(
+    async (client: ClientRecord) => {
+      const updatedClient: ClientRecord = {
+        ...client,
+        'TANGGAL KEPULANGAN': '',
+        'LAMA PERAWATAN': '',
+        'JML PULANG': '',
+        '23 HARI': '',
+        'STATUS KEPULANGAN': '',
+      };
+      await saveClient({
+        ...createEmptyClientForm(),
+        ...updatedClient,
+        action: 'update',
+        cancelDischarge: true,
+        skipResequence: true,
+        rowNumber: client._rowNumber,
+        _rowNumber: client._rowNumber,
+        originalNoRekamMedis: String(client['NO REKAM MEDIS'] || '').trim(),
+        originalNamaLengkap: String(client['NAMA LENGKAP'] || '').trim(),
+      });
+      setToastVariant('success');
+      setToastMessage(
+        `Kepulangan "${getClientDisplayName(client)}" dibatalkan. Klien kembali berstatus Aktif.`
+      );
+      void loadClients();
+    },
+    [loadClients]
   );
 
   const syncStaffWithServer = useCallback(async (pushIfEmpty = false) => {
@@ -902,7 +1345,7 @@ export default function App() {
     if (newlyAddedEarly) {
       setToastVariant('warning');
       setToastMessage(
-        `${newlyAddedEarly.clientName} dipulangkan oleh Konselor ${newlyAddedEarly.dischargedByName} pada hari ke-${newlyAddedEarly.daysCount} - Belum sampai 23 hari.`
+        `${newlyAddedEarly.clientName} dipulangkan oleh Konselor ${newlyAddedEarly.dischargedByName} pada hari ke-${newlyAddedEarly.daysCount} - Belum sampai ${MIN_CARE_DAYS} hari.`
       );
     } else if (newlyAddedReport) {
       setToastVariant('warning');
@@ -1878,6 +2321,7 @@ export default function App() {
                   isLoading={isLoading}
                   error={error}
                   isSuperAdmin={isSuperAdmin}
+                  loggedInStaff={loggedInStaff}
                   loggedInStaffName={loggedInStaff.name}
                   initialCardFilter={initialClientCardFilter}
                   canEditClient={canEditClient}
@@ -1893,6 +2337,7 @@ export default function App() {
                   onRetry={() => void loadClients()}
                   onSelectClient={handleOpenDetailClient}
                   onEditClient={handleEditClient}
+                  onOpenDataKlien={(client) => handleEditClient(client)}
                   onDeleteClient={handleRequestDeleteClient}
                   onBulkDeleteClients={handleBulkDeleteClients}
                   onNotify={(msg) => setToastMessage(msg)}
@@ -1900,6 +2345,13 @@ export default function App() {
                   onOpenUpload={isSuperAdmin ? () => handleSelectView('impor') : undefined}
                   tahapanRows={tahapanRows}
                   tahapanDecisions={tahapanDecisions}
+                  handlingDecisions={handlingDecisions}
+                  onSaveTahapanStep={handleSaveTahapanStep}
+                  onToggleCukup1x={handleToggleCukup1x}
+                  onOpenTahapanClient={(client) => setTahapanModalClient(client)}
+                  onRequestDischarge={(client) => setDischargeTargetClient(client)}
+                  onUndoDischarge={handleUndoDischarge}
+                  onManageAssistant={(client) => setAssistantPickerClient(client)}
                 />
               )}
 
@@ -1918,7 +2370,7 @@ export default function App() {
             </div>
           )}
 
-          {/* Pusat Notifikasi */}
+          {/* Pusat Notifikasi (KHUSUS kartu klien baru, tanpa tahapan) */}
           {activeView === 'notifikasi' && (
             <div className="space-y-4">
               <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1930,10 +2382,14 @@ export default function App() {
                     <h2 className="text-base sm:text-lg font-bold text-slate-900">
                       Notifikasi
                     </h2>
-                    <p className="text-xs text-slate-500">
+                    <p className="text-xs sm:text-sm font-semibold text-slate-700 mt-0.5">
                       {isSuperAdmin
-                        ? 'Pemberitahuan klien pulang cepat (< 23 hari) dan laporan masalah dari Staf/Konselor.'
-                        : 'Daftar klien baru dari Admin serta balasan laporan masalah Anda.'}
+                        ? earlyDischargeAlerts.length + pendingProblemReports.length > 0
+                          ? `Anda memiliki ${earlyDischargeAlerts.length + pendingProblemReports.length} pemberitahuan Admin`
+                          : 'Tidak ada klien baru'
+                        : pendingNewClientNotifs.length > 0
+                          ? `Anda memiliki ${pendingNewClientNotifs.length} klien baru yang dibagikan oleh Admin`
+                          : 'Tidak ada klien baru'}
                     </p>
                   </div>
                 </div>
@@ -1951,376 +2407,151 @@ export default function App() {
                 </button>
               </div>
 
-              {/* Kartu Notifikasi: 1 kartu ringkas per klien memuat semua tahapan dengan sinyal bulat berwarna */}
-              {combinedSortedNotifCards.length > 0 && (
-                <section className="space-y-3" aria-label="Notifikasi Tahapan dan Klien Baru">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="text-sm font-bold text-[#3E1252]">
-                      Notifikasi Tahapan &amp; Klien Baru ({combinedSortedNotifCards.length})
-                    </h3>
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-medium text-slate-600">
-                      <span className="inline-flex items-center gap-1">
-                        <span className="w-4 h-4 rounded-full bg-white border border-slate-300 inline-block" />
-                        Belum
-                      </span>
-                      <span className="inline-flex items-center gap-1">
-                        <span className="w-4 h-4 rounded-full bg-amber-400 border border-amber-500 inline-block" />
-                        Mendekati
-                      </span>
-                      <span className="inline-flex items-center gap-1">
-                        <span className="w-4 h-4 rounded-full bg-rose-500 border border-rose-600 inline-block" />
-                        Terlambat
-                      </span>
-                      <span className="inline-flex items-center gap-1">
-                        <span className="w-4 h-4 rounded-full bg-emerald-500 border border-emerald-600 text-white inline-flex items-center justify-center">
-                          <Check className="w-2.5 h-2.5" strokeWidth={3} />
-                        </span>
-                        Tepat waktu
-                      </span>
-                      <span className="inline-flex items-center gap-1">
-                        <span className="w-4 h-4 rounded-full bg-rose-500 border border-rose-600 text-white inline-flex items-center justify-center">
-                          <Check className="w-2.5 h-2.5" strokeWidth={3} />
-                        </span>
-                        Selesai telat
-                      </span>
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    {combinedSortedNotifCards.map((card) => {
-                      if (card.kind === 'tahapan_client') {
-                        const tc = card.card;
-                        const hasArrival = Boolean(card.adminTask || card.asstNotif);
-                        const isLate = tc.priority === 1;
-                        const isSoon = tc.priority === 2;
-                        const allComplete = tc.doneCount === tc.steps.length;
-                        const borderCls = isLate
-                          ? 'border-rose-300 bg-rose-50/30'
-                          : isSoon
-                            ? 'border-amber-300 bg-amber-50/30'
-                            : hasArrival
-                              ? 'border-blue-300 bg-blue-50/35'
-                              : allComplete
-                                ? 'border-emerald-200 bg-emerald-50/25'
-                                : 'border-slate-200 bg-white';
-                        const badgeCls = isLate
-                          ? 'bg-rose-100 text-rose-800 border border-rose-300'
-                          : isSoon
-                            ? 'bg-amber-100 text-amber-900 border border-amber-300'
-                            : hasArrival
-                              ? 'bg-blue-100 text-blue-800 border border-blue-200'
-                              : allComplete
-                                ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                                : 'bg-slate-100 text-slate-700 border border-slate-200';
-                        const badgeText = isLate
-                          ? `${tc.lateCount} Terlambat`
-                          : isSoon
-                            ? `${tc.soonCount} Mendekati`
-                            : hasArrival
-                              ? 'Klien Baru'
-                              : allComplete
-                                ? 'Selesai'
-                                : 'Berjalan';
-                        const btnCls = isLate
-                          ? 'bg-rose-600 hover:bg-rose-700 text-white'
-                          : isSoon
-                            ? 'bg-amber-600 hover:bg-amber-700 text-white'
-                            : hasArrival
-                              ? 'bg-blue-600 hover:bg-blue-700 text-white'
-                              : 'bg-[#5E217A] hover:bg-[#4B1A62] text-white';
+              {/* Kartu Klien Baru (diurutkan batas asesmen paling dekat di atas) */}
+              {!isSuperAdmin && pendingNewClientNotifs.length > 0 && (
+                <section className="grid grid-cols-1 lg:grid-cols-2 gap-3.5" aria-label="Kartu Klien Baru">
+                  {pendingNewClientNotifs.map((item) => {
+                    const isWarningLate = item.asesmenWarning?.tone === 'merah';
+                    const isBusy = Boolean(
+                      item.client && isHandlingActionBusy === getClientHandlingKey(item.client)
+                    );
 
-                        const arrivalDateDisplay = card.adminTask
-                          ? formatCellValue(card.adminTask.tanggalKedatangan, true) || '-'
-                          : card.asstNotif
-                            ? formatIsoToDdMmYyyy(card.asstNotif.tanggalKedatangan) || '-'
-                            : '';
-
-                        return (
-                          <div
-                            key={card.id}
-                            className={`border rounded-2xl p-4 shadow-xs flex flex-col justify-between gap-3 ${borderCls}`}
-                          >
-                            <div className="space-y-2.5">
-                              <div className="flex items-start justify-between gap-2">
-                                <div className="min-w-0">
-                                  <p className="text-sm font-bold text-slate-900 truncate">
-                                    {tc.clientName}
-                                  </p>
-                                  <p className="text-[11px] text-slate-500 font-mono tabular-nums truncate">
-                                    {tc.noRekamMedis}
-                                    {isSuperAdmin && tc.konselorName ? ` · ${tc.konselorName}` : ''}
-                                  </p>
-                                </div>
-                                <span className={`shrink-0 px-2 py-0.5 rounded-md text-[11px] font-bold ${badgeCls}`}>
-                                  {badgeText}
-                                </span>
-                              </div>
-
-                              {hasArrival && (
-                                <div className="flex items-start justify-between gap-2 rounded-xl border border-blue-200 bg-blue-50/80 px-3 py-2">
-                                  <div className="min-w-0 text-[11px] text-blue-900 space-y-0.5">
-                                    <p className="font-bold">
-                                      {card.adminTask ? 'Klien Baru' : 'Klien Baru (Asisten)'}
-                                      <span className="font-mono font-semibold text-blue-700 ml-1.5 tabular-nums">
-                                        Datang: {arrivalDateDisplay}
-                                      </span>
-                                    </p>
-                                    <p className="text-blue-800 truncate">
-                                      {card.adminTask
-                                        ? `Dibagi oleh Admin ${card.adminTask.assignedBy}`
-                                        : `Ditunjuk oleh ${card.asstNotif?.assignedByName} sebagai Asisten Konselor`}
-                                    </p>
-                                  </div>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      if (card.adminTask) {
-                                        dismissStaffAssignmentNotification(
-                                          loggedInStaff.name,
-                                          card.adminTask.client
-                                        );
-                                      } else if (card.asstNotif) {
-                                        dismissAssistantNotification(
-                                          loggedInStaff.name,
-                                          card.asstNotif.noRekamMedis || card.asstNotif.clientName
-                                        );
-                                      }
-                                      setNotifTick((v) => v + 1);
-                                    }}
-                                    className="shrink-0 px-2 py-1 text-[11px] font-semibold text-blue-700 bg-white hover:bg-blue-100 border border-blue-200 rounded-lg transition"
-                                  >
-                                    Tutup
-                                  </button>
-                                </div>
-                              )}
-
-                              <ul className="divide-y divide-slate-200/70 rounded-xl bg-white/85 border border-slate-200/70 px-3">
-                                {tc.steps.map(({ step, signal, signalTitle }) => {
-                                  const displayDate =
-                                    step.deadlineDisplay || step.actualDateDisplay || '-';
-                                  let dotEl;
-                                  if (signal === 'selesai_tepat') {
-                                    dotEl = (
-                                      <span
-                                        title={signalTitle}
-                                        aria-label={signalTitle}
-                                        className="w-5 h-5 rounded-full bg-emerald-500 border border-emerald-600 text-white inline-flex items-center justify-center shrink-0"
-                                      >
-                                        <Check className="w-3 h-3" strokeWidth={3} />
-                                      </span>
-                                    );
-                                  } else if (signal === 'selesai_telat') {
-                                    dotEl = (
-                                      <span
-                                        title={signalTitle}
-                                        aria-label={signalTitle}
-                                        className="w-5 h-5 rounded-full bg-rose-500 border border-rose-600 text-white inline-flex items-center justify-center shrink-0"
-                                      >
-                                        <Check className="w-3 h-3" strokeWidth={3} />
-                                      </span>
-                                    );
-                                  } else if (signal === 'cukup_1x') {
-                                    dotEl = (
-                                      <span
-                                        title={signalTitle}
-                                        aria-label={signalTitle}
-                                        className="w-5 h-5 rounded-full bg-[#5E217A]/15 border border-[#5E217A]/40 text-[#5E217A] inline-flex items-center justify-center shrink-0"
-                                      >
-                                        <Check className="w-3 h-3" strokeWidth={3} />
-                                      </span>
-                                    );
-                                  } else if (signal === 'terlambat') {
-                                    dotEl = (
-                                      <span
-                                        title={signalTitle}
-                                        aria-label={signalTitle}
-                                        className="w-5 h-5 rounded-full bg-rose-500 border border-rose-600 inline-block shrink-0"
-                                      />
-                                    );
-                                  } else if (signal === 'mendekati') {
-                                    dotEl = (
-                                      <span
-                                        title={signalTitle}
-                                        aria-label={signalTitle}
-                                        className="w-5 h-5 rounded-full bg-amber-400 border border-amber-500 inline-block shrink-0"
-                                      />
-                                    );
-                                  } else if (signal === 'opsional_lewat') {
-                                    dotEl = (
-                                      <span
-                                        title={signalTitle}
-                                        aria-label={signalTitle}
-                                        className="w-5 h-5 rounded-full bg-slate-300 border border-slate-400 inline-block shrink-0"
-                                      />
-                                    );
-                                  } else {
-                                    dotEl = (
-                                      <span
-                                        title={signalTitle}
-                                        aria-label={signalTitle}
-                                        className="w-5 h-5 rounded-full bg-white border-2 border-slate-300 inline-block shrink-0"
-                                      />
-                                    );
-                                  }
-
-                                  return (
-                                    <li
-                                      key={step.def.key}
-                                      className="flex items-center justify-between gap-2 py-1.5"
-                                    >
-                                      <span className="text-xs font-medium text-slate-800 truncate">
-                                        {step.def.shortLabel}
-                                        <span className="ml-1.5 font-mono text-[11px] text-slate-500 tabular-nums">
-                                          {displayDate}
-                                        </span>
-                                      </span>
-                                      {dotEl}
-                                    </li>
-                                  );
-                                })}
-                              </ul>
-                            </div>
-                            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/70">
-                              <span className="text-[11px] font-semibold text-slate-500 tabular-nums">
-                                {tc.doneCount}/{tc.steps.length} selesai
-                              </span>
-                              <div className="flex items-center gap-2">
-                                {tc.canMarkCukup1x && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      void handleToggleCukup1x({
-                                        client: tc.client,
-                                        enabled: true,
-                                      }).catch((err) => {
-                                        setToastVariant('warning');
-                                        setToastMessage(
-                                          err instanceof Error ? err.message : 'Gagal menyimpan Cukup 1x.'
-                                        );
-                                      });
-                                    }}
-                                    className="px-3 py-1.5 text-xs font-bold text-[#5E217A] bg-white hover:bg-purple-50 border border-[#5E217A]/35 rounded-xl transition"
-                                  >
-                                    Cukup 1x
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={() => handleOpenDetailClient(tc.client)}
-                                  className={`px-3.5 py-1.5 text-xs font-semibold rounded-xl transition ${btnCls}`}
-                                >
-                                  Buka Klien
-                                </button>
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      }
-
-                      if (card.kind === 'klien_baru_admin') {
-                        const task = card.task;
-                        const tglDisplay = formatCellValue(task.tanggalKedatangan, true) || '-';
-                        return (
-                          <div
-                            key={card.id}
-                            className="bg-blue-50/50 border border-blue-200 rounded-2xl p-4 shadow-xs flex flex-col justify-between gap-3"
-                          >
-                            <div className="space-y-1">
-                              <span className="inline-block px-2 py-0.5 rounded-md bg-blue-100 text-blue-800 border border-blue-200 text-[11px] font-bold">
-                                Klien Baru
-                              </span>
-                              <p className="text-sm font-bold text-slate-900">
-                                {task.clientName}
-                              </p>
-                              <p className="text-xs text-slate-600">
-                                Dibagi oleh Admin <span className="font-semibold">{task.assignedBy}</span>
-                              </p>
-                              <p className="text-xs text-slate-600 font-mono tabular-nums">
-                                {task.noRekamMedis || 'Belum ada No. RM'} · Datang: {tglDisplay}
-                              </p>
-                            </div>
-                            <div className="flex items-center justify-end gap-2 pt-2 border-t border-blue-100">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  dismissStaffAssignmentNotification(loggedInStaff.name, task.client);
-                                  setNotifTick((v) => v + 1);
-                                }}
-                                className="px-3 py-2 text-xs font-semibold text-slate-600 bg-white hover:bg-slate-100 border border-slate-200 rounded-xl transition"
-                              >
-                                Tutup
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleEditClient(task.client, 2)}
-                                className="px-3.5 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl transition"
-                              >
-                                Buka Klien
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      }
-
-                      // Klien Baru untuk Asisten Konselor (dipilih oleh Konselor)
-                      const n = card.notif;
-                      const matchClient =
-                        clients.find(
-                          (c) =>
-                            normalizeTahapanRm(c['NO REKAM MEDIS']) ===
-                            normalizeTahapanRm(n.noRekamMedis)
-                        ) || null;
-                      const tglDisplay = formatIsoToDdMmYyyy(n.tanggalKedatangan) || '-';
-                      return (
-                        <div
-                          key={card.id}
-                          className="bg-blue-50/50 border border-blue-200 rounded-2xl p-4 shadow-xs flex flex-col justify-between gap-3"
-                        >
-                          <div className="space-y-1">
-                            <span className="inline-block px-2 py-0.5 rounded-md bg-blue-100 text-blue-800 border border-blue-200 text-[11px] font-bold">
-                              Klien Baru (Asisten)
+                    return (
+                      <article
+                        key={item.id}
+                        className={`bg-white rounded-2xl border shadow-xs p-4 sm:p-5 flex flex-col justify-between gap-4 ${
+                          isWarningLate ? 'border-rose-300' : 'border-amber-300'
+                        }`}
+                      >
+                        <div className="space-y-3">
+                          {/* Pengingat asal pembagian + waktu */}
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <span className="font-bold text-[#5E217A]">
+                              {item.kind === 'admin_to_konselor'
+                                ? 'Klien baru dibagikan oleh Admin'
+                                : `Klien diserahkan oleh Konselor ${item.assignedByName}`}
                             </span>
-                            <p className="text-sm font-bold text-slate-900">
-                              {n.clientName}
-                            </p>
-                            <p className="text-xs text-slate-600">
-                              Ditunjuk oleh <span className="font-semibold">{n.assignedByName}</span> sebagai Asisten Konselor
-                            </p>
-                            <p className="text-xs text-slate-600 font-mono tabular-nums">
-                              {n.noRekamMedis || 'Belum ada No. RM'} · Datang: {tglDisplay}
+                            <span className="font-mono text-[11px] text-slate-500 tabular-nums">
+                              {item.sharedAtDisplay}
+                            </span>
+                          </div>
+
+                          {/* Nama & Nomor RM */}
+                          <div>
+                            <h3 className="text-base sm:text-lg font-bold text-slate-900 leading-snug">
+                              {item.clientName}
+                            </h3>
+                            <p className="text-xs font-mono font-semibold text-[#5E217A] tabular-nums mt-0.5">
+                              {item.noRekamMedis}
                             </p>
                           </div>
-                          <div className="flex items-center justify-end gap-2 pt-2 border-t border-blue-100">
+
+                          {/* Rincian singkat */}
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 text-xs text-slate-600 pt-2 border-t border-slate-100">
+                            <div>
+                              <span className="text-slate-400">Jenis Kelamin:</span>{' '}
+                              <strong className="text-slate-800">{item.gender}</strong>
+                            </div>
+                            <div>
+                              <span className="text-slate-400">Tgl Kedatangan:</span>{' '}
+                              <strong className="font-mono text-slate-800 tabular-nums">
+                                {item.arrivalDisplay}
+                              </strong>
+                            </div>
+                            <div>
+                              <span className="text-slate-400">Asal:</span>{' '}
+                              <strong className="text-slate-800">{item.asal}</strong>
+                            </div>
+                            <div>
+                              <span className="text-slate-400">Status:</span>{' '}
+                              <strong className="text-slate-800">{item.statusTat}</strong>
+                            </div>
+                            <div className="sm:col-span-2">
+                              <span className="text-slate-400">Sumber Biaya:</span>{' '}
+                              <strong className="text-slate-800">{item.sumberBiaya}</strong>
+                            </div>
+                          </div>
+
+                          {/* Penjelasan dari Grup — ditampilkan LENGKAP */}
+                          {item.penjelasanGrup && (
+                            <div className="rounded-xl bg-[#F7F9F2] border border-slate-200 p-3 space-y-1">
+                              <p className="text-[11px] font-bold text-slate-500">
+                                Penjelasan dari Grup
+                              </p>
+                              <p className="text-xs sm:text-sm text-slate-800 whitespace-pre-wrap break-words leading-relaxed">
+                                {item.penjelasanGrup}
+                              </p>
+                            </div>
+                          )}
+
+                          {/* Peringatan batas akhir Asesmen */}
+                          {item.asesmenWarning && (
+                            <div
+                              className={`rounded-xl border px-3 py-2.5 text-xs font-bold flex items-start gap-2 ${
+                                isWarningLate
+                                  ? 'bg-rose-50 border-rose-300 text-rose-800'
+                                  : 'bg-amber-50 border-amber-300 text-amber-900'
+                              }`}
+                            >
+                              <AlertTriangle
+                                className={`w-4 h-4 shrink-0 mt-0.5 ${
+                                  isWarningLate ? 'text-rose-600' : 'text-amber-600'
+                                }`}
+                              />
+                              <span>{item.asesmenWarning.text}</span>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Tombol aksi besar */}
+                        {item.kind === 'admin_to_konselor' && item.client ? (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-slate-100">
                             <button
                               type="button"
-                              onClick={() => {
-                                dismissAssistantNotification(
-                                  loggedInStaff.name,
-                                  n.noRekamMedis || n.clientName
-                                );
-                                setNotifTick((v) => v + 1);
-                              }}
-                              className="px-3 py-2 text-xs font-semibold text-slate-600 bg-white hover:bg-slate-100 border border-slate-200 rounded-xl transition"
+                              disabled={isBusy}
+                              onClick={() => void handleTanganiSendiri(item.client!)}
+                              className="min-h-[48px] inline-flex items-center justify-center gap-2 px-4 py-3 text-sm font-bold text-white bg-[#6AAE1F] hover:bg-[#5B9819] rounded-xl shadow-xs transition disabled:opacity-60"
                             >
-                              Tutup
+                              {isBusy ? (
+                                <Loader2 className="w-4 h-4 animate-spin" />
+                              ) : (
+                                <Check className="w-4 h-4" />
+                              )}
+                              <span>Tangani Sendiri</span>
                             </button>
-                            {matchClient && (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => setAssistantPickerClient(item.client!)}
+                              className="min-h-[48px] inline-flex items-center justify-center gap-2 px-4 py-3 text-sm font-bold text-white bg-[#5E217A] hover:bg-[#3E1252] rounded-xl shadow-xs transition disabled:opacity-60"
+                            >
+                              <Users className="w-4 h-4" />
+                              <span>Serahkan ke Asisten</span>
+                            </button>
+                          </div>
+                        ) : (
+                          item.asstNotif && (
+                            <div className="pt-2 border-t border-slate-100">
                               <button
                                 type="button"
-                                onClick={() => handleOpenDetailClient(matchClient)}
-                                className="px-3.5 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl transition"
+                                onClick={() =>
+                                  void handleTerimaAsisten(item.asstNotif!, item.client)
+                                }
+                                className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 px-4 py-3 text-sm font-bold text-white bg-[#6AAE1F] hover:bg-[#5B9819] rounded-xl shadow-xs transition"
                               >
-                                Buka Klien
+                                <CheckCircle2 className="w-4 h-4" />
+                                <span>Terima</span>
                               </button>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
+                            </div>
+                          )
+                        )}
+                      </article>
+                    );
+                  })}
                 </section>
               )}
 
-              {/* Notifikasi Admin: Pulang Cepat < 23 Hari (Merah) */}
+              {/* Notifikasi Admin: Pulang Cepat < 28 Hari (Merah) */}
               {isSuperAdmin && earlyDischargeAlerts.length > 0 && (
                 <section className="space-y-3" aria-label="Notifikasi Klien Dipulangkan Cepat">
                   <div className="flex items-center justify-between">
@@ -2349,7 +2580,7 @@ export default function App() {
                           <p className="text-xs text-slate-600">
                             Dipulangkan oleh Konselor{' '}
                             <span className="font-semibold">{alert.dischargedByName || alert.konselorName}</span>{' '}
-                            pada hari ke-{alert.daysCount} - Belum sampai 23 hari.
+                            pada hari ke-{alert.daysCount} - Belum sampai {MIN_CARE_DAYS} hari.
                           </p>
                           <p className="text-xs text-slate-500 font-mono tabular-nums">
                             {alert.noRekamMedis || 'Tanpa No. RM'} · Pulang:{' '}
@@ -2514,16 +2745,16 @@ export default function App() {
                 </section>
               )}
 
-              {combinedSortedNotifCards.length === 0 &&
+              {pendingNewClientNotifs.length === 0 &&
                 earlyDischargeAlerts.length === 0 &&
                 staffVisibleReports.length === 0 && (
                   <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center space-y-2 shadow-xs">
                     <CheckCircle2 className="w-10 h-10 text-[#6AAE1F] mx-auto" />
                     <p className="text-sm font-bold text-slate-800">
-                      Belum ada notifikasi baru.
+                      Tidak ada klien baru
                     </p>
                     <p className="text-xs text-slate-500">
-                      Semua tugas dan pemberitahuan penting sudah ditangani.
+                      Semua klien baru dan pemberitahuan sudah ditangani.
                     </p>
                   </div>
                 )}
@@ -2843,7 +3074,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Screen 7: Pop-up Merah (Admin, hanya jika Pulang Cepat < 23 hari) */}
+      {/* Screen 7: Pop-up Merah (Admin, hanya jika Pulang Cepat < 28 hari) */}
       {loginPopupMode === 'red' && firstEarlyAlert && (
         <div
           role="dialog"
@@ -2873,7 +3104,7 @@ export default function App() {
                 <p className="text-sm font-bold text-slate-900 leading-relaxed">
                   {firstEarlyAlert.clientName} dipulangkan oleh Konselor{' '}
                   {firstEarlyAlert.dischargedByName || firstEarlyAlert.konselorName} pada hari ke-
-                  <span className="tabular-nums">{firstEarlyAlert.daysCount}</span> - Belum sampai 23 hari.
+                  <span className="tabular-nums">{firstEarlyAlert.daysCount}</span> - Belum sampai {MIN_CARE_DAYS} hari.
                 </p>
                 {earlyDischargeAlerts.length > 1 && (
                   <p className="text-xs font-medium text-rose-700 pt-1">
@@ -2980,7 +3211,7 @@ export default function App() {
           selectedClient && isSuperAdmin ? handleRequestDeleteClient : undefined
         }
         onDischargedSuccess={(info) => {
-          if (info.actualDays !== null && info.actualDays < 23) {
+          if (info.actualDays !== null && info.actualDays < MIN_CARE_DAYS) {
             addEarlyDischargeNotification({
               clientName: info.clientName,
               noRekamMedis: info.noRekamMedis,
@@ -2995,10 +3226,10 @@ export default function App() {
             setNotifTick((v) => v + 1);
             setToastVariant('warning');
             setToastMessage(
-              `"${info.clientName}" dipulangkan pada hari ke-${info.actualDays} (< 23 hari). Notifikasi dikirim ke Admin.`
+              `"${info.clientName}" dipulangkan pada hari ke-${info.actualDays} (< ${MIN_CARE_DAYS} hari). Notifikasi dikirim ke Admin.`
             );
           } else {
-            // Pulang >= 23 hari: TIDAK ADA notifikasi dan TIDAK ADA pop-up
+            // Pulang >= 28 hari: TIDAK ADA notifikasi dan TIDAK ADA pop-up
             setToastVariant('success');
             setToastMessage(`Klien "${info.clientName}" berstatus Sudah Pulang.`);
           }
@@ -3009,6 +3240,10 @@ export default function App() {
         tahapanDecisions={tahapanDecisions}
         onSaveTahapanStep={handleSaveTahapanStep}
         onToggleCukup1x={handleToggleCukup1x}
+        onRequestDischarge={(client) => {
+          setSelectedClient(null);
+          setDischargeTargetClient(client);
+        }}
         onClose={() => setSelectedClient(null)}
       />
 
@@ -3018,6 +3253,280 @@ export default function App() {
         onClose={() => setDeletingClients([])}
         onDeleted={(summaryText, deleted) => void handleClientsDeleted(summaryText, deleted)}
       />
+
+      {/* Modal Data Klien Ringkas (10 field + tombol Pulangkan Klien) */}
+      <ClientQuickDataModal
+        client={quickDataClient}
+        staffMembers={staffMembers}
+        loggedInStaff={loggedInStaff}
+        onClose={() => setQuickDataClient(null)}
+        onSaved={(updated, msg, previousClient) => {
+          setClients((prev) =>
+            prev.map((c) => {
+              const matchRow = updated._rowNumber && c._rowNumber === updated._rowNumber;
+              const matchRm =
+                normalizeTahapanRm(updated['NO REKAM MEDIS']) &&
+                normalizeTahapanRm(c['NO REKAM MEDIS']) ===
+                  normalizeTahapanRm(updated['NO REKAM MEDIS']);
+              return matchRow || matchRm ? updated : c;
+            })
+          );
+
+          const prevAsst = String(previousClient?.['ASST. KONSELOR'] || '').trim();
+          const nextAsst = String(updated['ASST. KONSELOR'] || '').trim();
+          if (loggedInStaff && prevAsst.toLowerCase() !== nextAsst.toLowerCase()) {
+            const clientKey = getClientHandlingKey(updated);
+            const nowIso = new Date().toISOString();
+            const rmStr = String(updated['NO REKAM MEDIS'] || '').trim();
+            const displayName =
+              getClientDisplayName(updated) || String(updated['NAMA SEMENTARA'] || 'Klien');
+
+            if (prevAsst) {
+              const cleaned = removeLocalAssistantNotificationsForClient({
+                noRekamMedis: rmStr,
+                clientName: displayName,
+                previousStaffName: prevAsst,
+              });
+              setServerAsstNotifs(cleaned);
+              void removeAssistantNotificationInGas({
+                targetStaffName: prevAsst,
+                noRekamMedis: rmStr,
+                clientName: displayName,
+              });
+            }
+
+            if (nextAsst) {
+              const decision: ClientHandlingDecision = {
+                rm: rmStr,
+                clientKey,
+                status: 'diserahkan_asisten',
+                decidedBy: loggedInStaff.name,
+                decidedAt: nowIso,
+                assignedAssistant: nextAsst,
+                previousAssistant: prevAsst || undefined,
+                sharedBy: loggedInStaff.name,
+                sharedAt: nowIso,
+              };
+              const nextDec = upsertLocalHandlingDecision(decision);
+              setHandlingDecisions(nextDec);
+              void saveHandlingDecisionToGas(decision);
+
+              const notifEntry: AssistantAssignmentNotification = {
+                id: `ast-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
+                targetStaffName: nextAsst,
+                clientName: displayName,
+                noRekamMedis: rmStr,
+                tanggalKedatangan: toDateInputValue(getTanggalKedatanganRaw(updated)),
+                assignedByName: loggedInStaff.name,
+                rowNumber: updated._rowNumber,
+                createdAt: nowIso,
+              };
+              const updatedList = addLocalAssistantNotification(notifEntry);
+              setServerAsstNotifs(updatedList);
+              void sendAssistantNotificationToGas(notifEntry);
+            } else {
+              const decision: ClientHandlingDecision = {
+                rm: rmStr,
+                clientKey,
+                status: 'tangani_sendiri',
+                decidedBy: loggedInStaff.name,
+                decidedAt: nowIso,
+                assignedAssistant: '',
+                previousAssistant: prevAsst || undefined,
+              };
+              const nextDec = upsertLocalHandlingDecision(decision);
+              setHandlingDecisions(nextDec);
+              void saveHandlingDecisionToGas(decision);
+            }
+
+            const rmKey = normalizeTahapanRm(rmStr);
+            if (rmKey) {
+              setTahapanRows((prev) => {
+                const next = prev.map((r) =>
+                  normalizeTahapanRm(r.rm) === rmKey ? { ...r, asisten: nextAsst } : r
+                );
+                saveStoredTahapanRows(next);
+                return next;
+              });
+            }
+            setNotifTick((v) => v + 1);
+          }
+
+          setQuickDataClient(null);
+          setToastVariant('success');
+          setToastMessage(msg);
+          void loadClients(true);
+        }}
+        onRequestDischarge={(client) => {
+          setQuickDataClient(null);
+          setDischargeTargetClient(client);
+        }}
+        onUndoDischarge={handleUndoDischarge}
+        onOpenFullForm={(client) => handleEditClient(client)}
+      />
+
+      {/* Modal Informasi Kepulangan dan Lama Perawatan (28 hari) */}
+      <DischargeClientModal
+        client={dischargeTargetClient}
+        loggedInStaff={loggedInStaff}
+        tahapanRows={tahapanRows}
+        tahapanDecisions={tahapanDecisions}
+        onClose={() => setDischargeTargetClient(null)}
+        onSuccess={(info) => {
+          if (info.actualDays !== null && info.actualDays < MIN_CARE_DAYS) {
+            addEarlyDischargeNotification({
+              clientName: info.clientName,
+              noRekamMedis: info.noRekamMedis,
+              tanggalKedatangan: info.tanggalKedatangan,
+              tanggalKepulangan: info.tanggalKepulangan,
+              daysCount: info.actualDays,
+              konselorName: String(info.client['NAMA KONSELOR'] || info.dischargedByName),
+              dischargedById: info.dischargedById,
+              dischargedByName: info.dischargedByName,
+              rowNumber: info.client._rowNumber,
+            });
+            setNotifTick((v) => v + 1);
+            setToastVariant('warning');
+            setToastMessage(
+              `"${info.clientName}" dipulangkan (${info.actualDays} hari, di bawah minimal 28 hari).`
+            );
+          } else {
+            setToastVariant('success');
+            setToastMessage(
+              `Klien "${info.clientName}" berstatus Pulang (${info.actualDays ?? 0} hari).`
+            );
+          }
+          setDischargeTargetClient(null);
+          void loadClients();
+        }}
+      />
+
+      {/* Modal Khusus Tahapan Klien (hanya edit tanggal & tombol Selesai) */}
+      <TahapanKlienModal
+        client={tahapanModalClient}
+        tahapanRows={tahapanRows}
+        tahapanDecisions={tahapanDecisions}
+        loggedInStaff={loggedInStaff}
+        onSaveStep={handleSaveTahapanStep}
+        onToggleCukup1x={handleToggleCukup1x}
+        onClose={() => setTahapanModalClient(null)}
+      />
+
+      {/* Modal Pilih Asisten Konselor (saat Konselor menekan "Serahkan ke Asisten") */}
+      {assistantPickerClient && (
+        <div
+          className="fixed inset-0 z-[70] bg-slate-950/60 flex items-center justify-center p-4"
+          onClick={() => {
+            if (!isHandlingActionBusy) setAssistantPickerClient(null);
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white w-full max-w-md rounded-2xl shadow-2xl border border-slate-200 overflow-hidden"
+          >
+            <div className="px-5 py-4 bg-[#5E217A] text-white flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="text-base font-bold">
+                  {String(assistantPickerClient['ASST. KONSELOR'] || '').trim()
+                    ? 'Ganti / Lepas Asisten Konselor'
+                    : 'Pilih Asisten Konselor'}
+                </h3>
+                <p className="text-xs text-purple-100 truncate">
+                  {getClientDisplayName(assistantPickerClient)}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={Boolean(isHandlingActionBusy)}
+                onClick={() => setAssistantPickerClient(null)}
+                aria-label="Tutup"
+                className="p-1.5 rounded-lg hover:bg-white/15"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 max-h-[60vh] overflow-y-auto space-y-2.5">
+              {String(assistantPickerClient['ASST. KONSELOR'] || '').trim() && (
+                <div className="p-3 rounded-xl bg-purple-50 border border-purple-200 text-xs text-slate-700 space-y-1">
+                  <p>
+                    Asisten saat ini:{' '}
+                    <strong className="text-[#5E217A]">
+                      {String(assistantPickerClient['ASST. KONSELOR'] || '').trim()}
+                    </strong>
+                  </p>
+                  <p className="text-[11px] text-slate-600">
+                    Jika asisten diganti atau dilepas, seluruh data klien dan tahapan yang sudah diisi sebelumnya tetap utuh dan dapat dilanjutkan oleh Konselor atau asisten baru.
+                  </p>
+                </div>
+              )}
+              {staffMembers
+                .filter((s) => s.roles.asst)
+                .map((asst) => {
+                  const activeHandled = countActiveClientsHandledByAssistant(asst.name, clients);
+                  const busy = Boolean(isHandlingActionBusy);
+                  const currentAsstName = String(
+                    assistantPickerClient['ASST. KONSELOR'] || ''
+                  ).trim();
+                  const isCurrent =
+                    Boolean(currentAsstName) &&
+                    currentAsstName.toLowerCase() === asst.name.trim().toLowerCase();
+                  return (
+                    <button
+                      key={asst.id}
+                      type="button"
+                      disabled={busy || isCurrent}
+                      onClick={() => void handleSerahkanKeAsisten(assistantPickerClient, asst.name)}
+                      className={`w-full min-h-[52px] px-4 py-3 rounded-xl border transition flex items-center justify-between gap-3 text-left disabled:opacity-70 ${
+                        isCurrent
+                          ? 'border-[#5E217A] bg-purple-50 cursor-default'
+                          : 'border-slate-200 hover:border-[#5E217A] hover:bg-purple-50/50'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <span className="text-sm font-bold text-slate-900">{asst.name}</span>
+                        {isCurrent && (
+                          <span className="block text-[11px] font-semibold text-[#5E217A]">
+                            Sedang ditugaskan
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-xs font-semibold font-mono tabular-nums text-[#5E217A] bg-purple-50 border border-purple-200 px-2.5 py-1 rounded-lg shrink-0">
+                        {activeHandled} klien aktif
+                      </span>
+                    </button>
+                  );
+                })}
+              {staffMembers.filter((s) => s.roles.asst).length === 0 && (
+                <p className="text-xs text-slate-500 text-center py-6">
+                  Belum ada staf dengan peran Asisten Konselor.
+                </p>
+              )}
+              {String(assistantPickerClient['ASST. KONSELOR'] || '').trim() && (
+                <div className="pt-2 border-t border-slate-200">
+                  <button
+                    type="button"
+                    disabled={Boolean(isHandlingActionBusy)}
+                    onClick={() => void handleLepasAsisten(assistantPickerClient)}
+                    className="w-full min-h-[44px] px-4 py-2.5 rounded-xl border border-amber-400 bg-amber-50 hover:bg-amber-100 text-xs font-bold text-amber-900 transition disabled:opacity-60"
+                  >
+                    Tanpa Asisten / Tarik Kembali ke Konselor
+                  </button>
+                </div>
+              )}
+            </div>
+            <div className="px-4 py-3 bg-slate-50 border-t border-slate-200 flex justify-end">
+              <button
+                type="button"
+                disabled={Boolean(isHandlingActionBusy)}
+                onClick={() => setAssistantPickerClient(null)}
+                className="min-h-[40px] px-4 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-xl hover:bg-slate-100"
+              >
+                Batal
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Screen 8 & 9: Tombol Mengambang Bantuan (Ungu #5E217A) + Modal FAQ & Lapor Masalah */}
       <button

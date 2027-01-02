@@ -38,8 +38,10 @@ import {
   getClientColumnValue,
   getClientDisplayName,
   getClientNoRaw,
+  getStaffAssignmentRoleForClient,
   getTanggalKedatanganRaw,
   isClientDischarged,
+  isClientUnder28Days,
   toDateInputValue,
 } from '../utils/helpers';
 
@@ -91,6 +93,7 @@ interface ClientDetailModalProps {
     client: ClientRecord;
     enabled: boolean;
   }) => Promise<void>;
+  onRequestDischarge?: (client: ClientRecord) => void;
   onClose: () => void;
 }
 
@@ -104,6 +107,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
   tahapanDecisions = {},
   onSaveTahapanStep,
   onToggleCukup1x,
+  onRequestDischarge,
   onClose,
 }) => {
   const [activeFilterSection, setActiveFilterSection] = useState<'all' | 1 | 2 | 3 | 4 | 5>('all');
@@ -146,13 +150,14 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
   const tat = formatCellValue(client['TAT / TAT MEDIS']) || '-';
   const jenisPerawatan = formatCellValue(client['JENIS PERAWATAN']) || '-';
   const konselorName = formatCellValue(client['NAMA KONSELOR']) || '-';
+  const asistenName = formatCellValue(client['ASST. KONSELOR']) || '';
   const arrivalRaw = getTanggalKedatanganRaw(client);
   const arrivalIso = toDateInputValue(arrivalRaw);
   const arrivalDisplay = formatCellValue(arrivalRaw, true) || '-';
 
   const isDischarged = isClientDischarged(client);
   const h23Display = getClient23HariDisplay(client);
-  const isPulangCepat = isDischarged && h23Display.includes('/23');
+  const isPulangCepat = isDischarged && isClientUnder28Days(client);
 
   const statusBadge = isPulangCepat
     ? { label: 'Pulang Cepat', cls: 'bg-rose-600 text-white' }
@@ -160,14 +165,18 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
       ? { label: 'Sudah Pulang', cls: 'bg-[#5E217A] text-white' }
       : { label: 'Aktif', cls: 'bg-white/25 text-white border border-white/40' };
 
-  const assignedKonselor = String(client['NAMA KONSELOR'] || '').trim().toLowerCase();
-  const currentStaffName = String(loggedInStaff?.name || '').trim().toLowerCase();
+  const assignedRole = loggedInStaff
+    ? getStaffAssignmentRoleForClient(client, {
+        id: loggedInStaff.id,
+        name: loggedInStaff.name,
+      })
+    : null;
   const canDischargeThisClient = Boolean(
     !isDischarged &&
       loggedInStaff &&
-      assignedKonselor &&
-      currentStaffName &&
-      assignedKonselor === currentStaffName
+      (loggedInStaff.roles.masterAdmin ||
+        assignedRole === 'KONSELOR' ||
+        assignedRole === 'ASISTEN')
   );
 
   const computedDays = arrivalIso && dischargeDate
@@ -358,8 +367,22 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                 </div>
                 <p className="text-xs text-lime-50 truncate mt-0.5">
                   Nama Sementara: <strong>{namaSementara}</strong> · Tgl Kedatangan:{' '}
-                  <span className="font-mono">{arrivalDisplay}</span> · Konselor:{' '}
-                  <strong>{konselorName}</strong>
+                  <span className="font-mono">{arrivalDisplay}</span> ·{' '}
+                  {assignedRole === 'ASISTEN' && !loggedInStaff?.roles.masterAdmin ? (
+                    <>
+                      Asisten Konselor: <strong>{asistenName || loggedInStaff?.name || '-'}</strong>
+                    </>
+                  ) : (
+                    <>
+                      Konselor: <strong>{konselorName}</strong>
+                      {asistenName ? (
+                        <>
+                          {' '}
+                          · Asisten: <strong>{asistenName}</strong>
+                        </>
+                      ) : null}
+                    </>
+                  )}
                 </p>
               </div>
             </div>
@@ -417,8 +440,21 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
               </span>
             </div>
             <div>
-              <span className="text-slate-500 block">Konselor</span>
-              <span className="font-bold text-slate-900">{konselorName}</span>
+              <span className="text-slate-500 block">
+                {assignedRole === 'ASISTEN' && !loggedInStaff?.roles.masterAdmin
+                  ? 'Asisten Konselor'
+                  : 'Konselor'}
+              </span>
+              <span className="font-bold text-slate-900">
+                {assignedRole === 'ASISTEN' && !loggedInStaff?.roles.masterAdmin
+                  ? asistenName || loggedInStaff?.name || '-'
+                  : konselorName}
+                {!(assignedRole === 'ASISTEN' && !loggedInStaff?.roles.masterAdmin) && asistenName ? (
+                  <span className="block text-[11px] font-medium text-slate-500">
+                    Asisten: {asistenName}
+                  </span>
+                ) : null}
+              </span>
             </div>
             <div>
               <span className="text-slate-500 block">Status</span>
@@ -624,7 +660,13 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
             {canDischargeThisClient ? (
               <button
                 type="button"
-                onClick={() => setIsDischargeModalOpen(true)}
+                onClick={() => {
+                  if (onRequestDischarge) {
+                    onRequestDischarge(client);
+                  } else {
+                    setIsDischargeModalOpen(true);
+                  }
+                }}
                 className="w-full sm:flex-1 min-h-[48px] inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-xl shadow-sm transition"
               >
                 <LogOut className="w-4 h-4" />
@@ -698,25 +740,30 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
               </div>
 
               <div className="p-3.5 rounded-xl bg-[#F7F9F2] border border-slate-200 flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-600">Hari Perawatan</span>
+                <span className="text-xs font-semibold text-slate-600">Lama Perawatan</span>
                 <span
                   className={`text-sm font-extrabold font-mono tabular-nums ${
-                    computedDays !== null && computedDays < 23
-                      ? 'text-rose-600'
-                      : 'text-[#6AAE1F]'
+                    computedDays !== null && computedDays < 28
+                      ? 'text-amber-700'
+                      : 'text-emerald-700'
                   }`}
                 >
-                  {computedDays !== null ? `${computedDays} Hari` : '-'}
+                  {computedDays !== null ? `${computedDays} hari` : '-'}
                 </span>
               </div>
 
-              {computedDays !== null && computedDays < 23 && (
-                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-start gap-2">
-                  <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              {computedDays !== null && computedDays < 28 && (
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-900 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                   <span>
-                    Perawatan baru berjalan <strong>{computedDays} hari</strong> (&lt; 23 hari).
-                    Status akan tercatat sebagai <strong>Pulang Cepat</strong> dan notifikasi akan dikirim ke Admin.
+                    <strong>Belum mencapai minimal 28 hari, kurang {28 - computedDays} hari</strong>.
                   </span>
+                </div>
+              )}
+              {computedDays !== null && computedDays >= 28 && (
+                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-300 text-xs text-emerald-800 flex items-start gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                  <span className="font-semibold">Memenuhi minimal 28 hari</span>
                 </div>
               )}
 

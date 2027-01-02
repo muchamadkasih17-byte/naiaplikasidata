@@ -10,6 +10,9 @@
   "background_color": "#FFFFFF",
   "theme_color": "#8CC63F",
   "lang": "id",
+  "dir": "ltr",
+  "prefer_related_applications": false,
+  "categories": ["medical", "health", "productivity"],
   "icons": [
     {
       "src": "/pwa-192x192.png",

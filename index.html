@@ -2,7 +2,7 @@
 <html lang="id">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>NAI - Yayasan Rehabilitasi Nawasena Arsa Indonesia</title>
     <meta name="description" content="Sistem Informasi Manajemen & Rekam Medis Klien - Yayasan Rehabilitasi Nawasena Arsa Indonesia." />
     <meta property="og:title" content="NAI - Yayasan Rehabilitasi Nawasena Arsa Indonesia" />
@@ -23,6 +23,17 @@
       href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
       rel="stylesheet"
     />
+    <script>
+      window.addEventListener('beforeinstallprompt', function (e) {
+        e.preventDefault();
+        window.__naiDeferredInstallPrompt = e;
+        window.dispatchEvent(new Event('nai-pwa-prompt-ready'));
+      });
+      window.addEventListener('appinstalled', function () {
+        window.__naiDeferredInstallPrompt = null;
+        window.dispatchEvent(new Event('nai-pwa-installed'));
+      });
+    </script>
   </head>
   <body class="bg-[#F7F9F2] text-slate-900 antialiased selection:bg-[#5E217A] selection:text-white">
     <div id="root"></div>

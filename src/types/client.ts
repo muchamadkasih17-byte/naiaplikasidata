@@ -187,6 +187,7 @@ export interface ClientPostPayload extends ClientRecord {
   uploadSource?: 'registrasi' | 'form' | 'import';
   dischargedById?: string;
   dischargedByName?: string;
+  lockAsstForStaff?: boolean;
 }
 
 export interface KonselorFotoItem {
@@ -215,6 +216,7 @@ export interface KonselorSavePayload {
   createdByName?: string;
   dischargedById?: string;
   dischargedByName?: string;
+  lockAsstForStaff?: boolean;
   konselor: Record<string, string | number>;
   identitas: Record<string, string | number>;
   alamat: Record<string, string | number>;
@@ -255,7 +257,7 @@ export const SECTION_METADATA: Array<{
     title: 'Konselor, Penjemputan & Kepulangan',
     shortTitle: 'Konselor',
     description:
-      'Info nama sementara dari Admin, konselor (dikunci sesuai pilihan Admin), asisten konselor, PJ penjemputan 1 & 2, koneksi PJ, status kepulangan, upload foto kepulangan saat memulangkan klien, dan tgl seharusnya pulang.',
+      'Jika akun Konselor/Admin: menampilkan Nama Konselor saja. Jika akun Asisten: menampilkan Asisten Konselor (otomatis & terkunci sesuai pilihan Konselor). Dilengkapi PJ penjemputan, kepulangan, dan foto kepulangan.',
   },
   {
     id: 3,
@@ -310,7 +312,7 @@ export const ALL_55_COLUMNS: ColumnDefinition[] = [
   { key: 'ASST. KONSELOR', label: 'ASST. KONSELOR', section: 2 },
   { key: 'KONEKSI DENGAN PJ', label: 'KONEKSI DENGAN PJ', section: 2 },
   { key: 'TANGGAL KEPULANGAN', label: 'TANGGAL KEPULANGAN', section: 2, isDate: true },
-  { key: '23 HARI', label: '23 HARI', section: 2 },
+  { key: '23 HARI', label: '28 HARI', section: 2 },
 
   { key: 'STATUS MENIKAH', label: 'STATUS MENIKAH', section: 3 },
   { key: 'PENDIDIKAN TERAKHIR', label: 'PENDIDIKAN TERAKHIR', section: 3 },

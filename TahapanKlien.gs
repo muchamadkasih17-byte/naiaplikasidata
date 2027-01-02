@@ -1,16 +1,16 @@
 /**
  * Skrip Tambahan Mandiri: Buat & Perbarui Sheet "Tahapan Klien" BEBAS ERROR
  * -------------------------------------------------------------------
- * - Kolom A–H diisi NILAI ASLI langsung dari "Data Klien" (termasuk Total Hari & Assist),
+ * - Kolom A–I diisi NILAI ASLI langsung dari "Data Klien" (termasuk Asisten Konselor, Total Hari & Assist),
  *   sehingga 100% bebas tulisan #ERROR! / #REF! / #VALUE! / #N/A.
- * - Kolom X–Z menampilkan TANGGAL BATAS MAKSIMAL otomatis dari Tgl Kedatangan:
- *     X: Batas Asesmen (+3 hari)
- *     Y: Batas URICA & WHOQOL Ke-1 (+7 hari)
- *     Z: Batas URICA & WHOQOL Ke-2 (+21 hari)
+ * - Kolom Y–AA menampilkan TANGGAL BATAS MAKSIMAL otomatis dari Tgl Kedatangan:
+ *     Y: Batas Asesmen (+3 hari)
+ *     Z: Batas URICA & WHOQOL Ke-1 (+7 hari)
+ *     AA: Batas URICA & WHOQOL Ke-2 (+21 hari)
  * - Catatan (note) pada sel Asesmen, URICA & WHOQOL Ke-1, dan URICA & WHOQOL Ke-2
  *   juga menampilkan batas tanggal maksimalnya.
  * - Warna centang otomatis (hijau = sesuai / dalam jangka waktu, merah = lewat batas).
- * - Kolom I–W (tanggal pelaksanaan & centang yang sudah diisi) tidak pernah terhapus saat dijalankan ulang.
+ * - Kolom J–X (tanggal pelaksanaan & centang yang sudah diisi) tidak pernah terhapus saat dijalankan ulang.
  */
 
 var TK_SPREADSHEET_ID = ''; // Opsional: kosongkan jika dijalankan dari Ekstensi -> Apps Script di dalam Spreadsheet.
@@ -22,6 +22,7 @@ var TK_HEADERS = [
   'Nama',
   'RM',
   'Konselor',
+  'Asisten Konselor',
   'Tgl Kedatangan',
   'Tgl Kepulangan',
   'Total Hari',
@@ -49,19 +50,19 @@ var TK_DEADLINE_HEADERS = [
   'Batas URICA & WHOQOL Ke-2 (+21 hr)',
 ];
 
-var TK_TOTAL_COLS = 26; // A–Z
-var TK_DATE_COLS = [5, 6, 8, 10, 12, 14, 16, 18, 20, 22]; // E, F, H, J, L, N, P, R, T, V
-var TK_CHECK_COLS = [9, 11, 13, 15, 17, 19, 21, 23]; // I, K, M, O, Q, S, U, W
+var TK_TOTAL_COLS = 27; // A–AA
+var TK_DATE_COLS = [6, 7, 9, 11, 13, 15, 17, 19, 21, 23]; // F, G, I, K, M, O, Q, S, U, W
+var TK_CHECK_COLS = [10, 12, 14, 16, 18, 20, 22, 24]; // J, L, N, P, R, T, V, X
 
 var TK_STAGE_RULES = [
-  { dateCol: 8, checkCol: 9, offsetDays: 0, label: 'Assist' },
-  { dateCol: 10, checkCol: 11, offsetDays: 3, label: 'Asesmen', showNote: true },
-  { dateCol: 12, checkCol: 13, offsetDays: 7, label: 'Rencana Terapi Ke-1' },
-  { dateCol: 14, checkCol: 15, offsetDays: 7, label: 'Konseling Ke-1' },
-  { dateCol: 16, checkCol: 17, offsetDays: 7, label: 'URICA & WHOQOL Ke-1', showNote: true },
-  { dateCol: 18, checkCol: 19, offsetDays: 21, label: 'Rencana Terapi Ke-2' },
-  { dateCol: 20, checkCol: 21, offsetDays: 21, label: 'Konseling Ke-2' },
-  { dateCol: 22, checkCol: 23, offsetDays: 21, label: 'URICA & WHOQOL Ke-2', showNote: true },
+  { dateCol: 9, checkCol: 10, offsetDays: 0, label: 'Assist' },
+  { dateCol: 11, checkCol: 12, offsetDays: 3, label: 'Asesmen', showNote: true },
+  { dateCol: 13, checkCol: 14, offsetDays: 7, label: 'Rencana Terapi Ke-1' },
+  { dateCol: 15, checkCol: 16, offsetDays: 7, label: 'Konseling Ke-1' },
+  { dateCol: 17, checkCol: 18, offsetDays: 7, label: 'URICA & WHOQOL Ke-1', showNote: true },
+  { dateCol: 19, checkCol: 20, offsetDays: 21, label: 'Rencana Terapi Ke-2' },
+  { dateCol: 21, checkCol: 22, offsetDays: 21, label: 'Konseling Ke-2' },
+  { dateCol: 23, checkCol: 24, offsetDays: 21, label: 'URICA & WHOQOL Ke-2', showNote: true },
 ];
 
 function tkNormalizeRm(rm) {
@@ -141,7 +142,7 @@ function tkApplyDeadlinesAndColors(sheet, startRow, endRow) {
   for (var i = 0; i < numRows; i++) {
     var rNum = startRow + i;
     var row = grid[i];
-    var arrivalYmd = tkToYmd(row[4]);
+    var arrivalYmd = tkToYmd(row[5]);
 
     var d3 = arrivalYmd ? tkAddDaysYmd(arrivalYmd, 3) : '';
     var d7 = arrivalYmd ? tkAddDaysYmd(arrivalYmd, 7) : '';
@@ -160,12 +161,7 @@ function tkApplyDeadlinesAndColors(sheet, startRow, endRow) {
       var limitYmd = arrivalYmd ? tkAddDaysYmd(arrivalYmd, rule.offsetDays) : '';
 
       var checkCell = sheet.getRange(rNum, rule.checkCol);
-      if (rule.offsetDays === 0 && arrivalYmd) {
-        // Assist otomatis tercatat sama dengan Tgl Kedatangan & langsung tercentang hijau
-        sheet.getRange(rNum, rule.dateCol).setValue(tkParseDateObj(arrivalYmd)).setNumberFormat('dd/mm/yyyy');
-        checkCell.setValue(true).setBackground('#DCFCE7').setFontColor('#15803D');
-        isChecked = true;
-      } else if (isChecked) {
+      if (isChecked) {
         var cmpYmd = execYmd || todayYmd;
         if (!limitYmd || cmpYmd <= limitYmd) {
           checkCell.setBackground('#DCFCE7').setFontColor('#15803D'); // Hijau: tepat waktu
@@ -179,13 +175,10 @@ function tkApplyDeadlinesAndColors(sheet, startRow, endRow) {
       if (rule.showNote) {
         var dateCell = sheet.getRange(rNum, rule.dateCol);
         if (limitYmd) {
-          if (!execYmd && !isChecked) {
-            dateCell.setValue(tkParseDateObj(limitYmd)).setNumberFormat('dd/mm/yyyy');
-          }
           if (isChecked) {
             dateCell.setFontColor('#1E293B').setFontStyle('normal');
           } else {
-            dateCell.setFontColor('#5B21B6').setFontStyle('italic');
+            dateCell.setFontColor('#475569').setFontStyle('normal');
           }
           dateCell.setNote('Batas maksimal ' + rule.label + ': ' + tkYmdToDmy(limitYmd) + ' (+' + rule.offsetDays + ' hari sejak kedatangan)');
         } else {
@@ -195,7 +188,7 @@ function tkApplyDeadlinesAndColors(sheet, startRow, endRow) {
     }
   }
 
-  var dlRange = sheet.getRange(startRow, 24, numRows, 3);
+  var dlRange = sheet.getRange(startRow, 25, numRows, 3);
   dlRange.setValues(dlMatrix);
   dlRange.setNumberFormat('dd/mm/yyyy');
   dlRange.setHorizontalAlignment('center');
@@ -220,6 +213,19 @@ function buatSheetTahapanKlienMandiri() {
   if (!tSheet) {
     tSheet = ss.insertSheet(TK_SHEET_NAME);
     isNew = true;
+  }
+
+  if (!isNew && tSheet.getLastColumn() >= 5) {
+    // Auto-migrasi aman dari struktur lama (26 kolom) ke 27 kolom (A–AA) dengan menyisipkan kolom Asisten Konselor di kolom E
+    var colEHeader = String(tSheet.getRange(1, 5).getValue() || '').trim().toLowerCase();
+    if (
+      colEHeader &&
+      colEHeader !== 'asisten konselor' &&
+      (colEHeader.indexOf('tgl') !== -1 || colEHeader.indexOf('kedatangan') !== -1)
+    ) {
+      tSheet.insertColumnBefore(5);
+      tSheet.getRange(1, 5).setValue('Asisten Konselor');
+    }
   }
 
   if (tSheet.getMaxColumns() < TK_TOTAL_COLS) {
@@ -251,7 +257,7 @@ function buatSheetTahapanKlienMandiri() {
   tSheet.setFrozenRows(1);
 
   if (isNew) {
-    var widths = [48, 190, 145, 140, 118, 118, 86, 110, 38, 122, 38, 125, 38, 115, 38, 138, 38, 125, 38, 115, 38, 138, 38, 135, 150, 150];
+    var widths = [48, 190, 145, 140, 145, 118, 118, 86, 110, 38, 122, 38, 125, 38, 115, 38, 138, 38, 125, 38, 115, 38, 138, 38, 135, 150, 150];
     for (var w = 0; w < widths.length; w++) {
       tSheet.setColumnWidth(w + 1, widths[w]);
     }
@@ -305,137 +311,230 @@ function buatSheetTahapanKlienMandiri() {
   for (var hi = 0; hi < cHeaders.length; hi++) {
     if (cHeaders[hi] && cMap[cHeaders[hi]] === undefined) cMap[cHeaders[hi]] = hi;
   }
-  if (cMap['NO REKAM MEDIS'] === undefined) {
-    throw new Error('Kolom "NO REKAM MEDIS" tidak ditemukan di sheet "' + cSheet.getName() + '".');
+  var pickCol = function (names) {
+    for (var ni = 0; ni < names.length; ni++) {
+      if (cMap[names[ni]] !== undefined) return cMap[names[ni]];
+    }
+    return undefined;
+  };
+  var rmColIdx = pickCol(['NO REKAM MEDIS', 'NO. REKAM MEDIS', 'NO RM', 'RM']);
+  var namaLengkapIdx = pickCol(['NAMA LENGKAP', 'NAMA']);
+  var namaSemIdx = pickCol(['NAMA SEMENTARA']);
+  var konselorIdx = pickCol(['NAMA KONSELOR', 'KONSELOR']);
+  var asistenIdx = pickCol(['ASST. KONSELOR', 'ASISTEN KONSELOR', 'ASST KONSELOR']);
+  var datangIdx = pickCol(['TANGGAL KEDATANGAN', 'TGL KEDATANGAN', 'TANGGAL']);
+  var pulangIdx = pickCol(['TANGGAL KEPULANGAN', 'TGL KEPULANGAN']);
+
+  if (rmColIdx === undefined && namaLengkapIdx === undefined) {
+    throw new Error('Kolom "NO REKAM MEDIS" atau "NAMA LENGKAP" tidak ditemukan di sheet "' + cSheet.getName() + '".');
   }
 
+  var tkNormName = function (name) {
+    return String(name || '').replace(/\s+/g, ' ').trim().toUpperCase();
+  };
+  var tkToBool = function (v) {
+    if (v === true) return true;
+    var s = String(v || '').trim().toUpperCase();
+    return s === 'TRUE' || s === 'YES' || s === 'YA' || s === '1' || s === '✓';
+  };
+  var tkCleanStageDate = function (v) {
+    if (v === '' || v === null || v === undefined) return '';
+    if (typeof v === 'string' && /^#/.test(v.trim())) return '';
+    return tkParseDateObj(v) || '';
+  };
+
+  // Baca seluruh klien dari Data Klien sesuai urutan baris asli (1-ke-1)
   var clients = [];
-  var clientByRm = {};
   if (cLastRow > headerRowIdx) {
     var startDataRow = headerRowIdx + 1;
     var cValues = cSheet.getRange(startDataRow, 1, cLastRow - headerRowIdx, cLastCol).getValues();
     for (var ri = 0; ri < cValues.length; ri++) {
       var row = cValues[ri];
-      var rmRaw = String(row[cMap['NO REKAM MEDIS']] || '').trim();
-      var rmKey = tkNormalizeRm(rmRaw);
-      if (!rmKey || clientByRm[rmKey]) continue;
+      var rmRaw = rmColIdx !== undefined ? String(row[rmColIdx] || '').trim() : '';
+      var namaLengkap = namaLengkapIdx !== undefined ? String(row[namaLengkapIdx] || '').trim() : '';
+      var namaSem = namaSemIdx !== undefined ? String(row[namaSemIdx] || '').trim() : '';
+      var displayNama = namaLengkap || namaSem || '';
+      if (!rmRaw && !displayNama) continue;
 
-      var namaLengkap = cMap['NAMA LENGKAP'] !== undefined ? String(row[cMap['NAMA LENGKAP']] || '').trim() : '';
-      var namaSem = cMap['NAMA SEMENTARA'] !== undefined ? String(row[cMap['NAMA SEMENTARA']] || '').trim() : '';
-      var konselor = cMap['NAMA KONSELOR'] !== undefined ? String(row[cMap['NAMA KONSELOR']] || '').trim() : '';
-      var datangIdx = cMap['TANGGAL KEDATANGAN'] !== undefined ? cMap['TANGGAL KEDATANGAN'] : cMap['TANGGAL'];
-      var datangObj = datangIdx !== undefined ? tkParseDateObj(row[datangIdx]) : '';
-      var pulangObj = cMap['TANGGAL KEPULANGAN'] !== undefined ? tkParseDateObj(row[cMap['TANGGAL KEPULANGAN']]) : '';
+      var konselor = konselorIdx !== undefined ? String(row[konselorIdx] || '').trim() : '';
+      var asisten = asistenIdx !== undefined ? String(row[asistenIdx] || '').trim() : '';
+      var datangObj = datangIdx !== undefined ? (tkParseDateObj(row[datangIdx]) || '') : '';
+      var pulangObj = pulangIdx !== undefined ? (tkParseDateObj(row[pulangIdx]) || '') : '';
+      var datYmd = tkToYmd(datangObj);
+      var pulYmd = tkToYmd(pulangObj);
 
-      var rec = {
-        rmKey: rmKey,
+      clients.push({
         rm: rmRaw,
-        nama: namaLengkap || namaSem || '',
+        rmKey: tkNormalizeRm(rmRaw),
+        nama: displayNama,
+        nameKey: tkNormName(displayNama),
         konselor: konselor,
+        asisten: asisten,
         datang: datangObj,
         pulang: pulangObj,
-      };
-      clientByRm[rmKey] = rec;
-      clients.push(rec);
+        datYmd: datYmd,
+        pulYmd: pulYmd,
+      });
     }
   }
 
-  var tLastRow = tSheet.getLastRow();
-  var existingByRm = {};
-  if (tLastRow >= 2) {
-    var exRms = tSheet.getRange(2, 3, tLastRow - 1, 1).getValues();
-    for (var ei = 0; ei < exRms.length; ei++) {
-      var k = tkNormalizeRm(exRms[ei][0]);
-      if (k && existingByRm[k] === undefined) existingByRm[k] = ei;
-    }
-  }
+  // Baca seluruh baris Tahapan Klien lama agar progres J–X tetap aman
+  var oldLastRow = tSheet.getLastRow();
+  var existingEntries = [];
+  if (oldLastRow >= 2) {
+    var oldGrid = tSheet.getRange(2, 1, oldLastRow - 1, TK_HEADERS.length).getValues();
+    for (var ei = 0; ei < oldGrid.length; ei++) {
+      var oRow = afSafeRow(oldGrid[ei]);
+      var oNamaRaw = String(oRow[1] || '').trim();
+      var oNama = /^#/.test(oNamaRaw) ? '' : oNamaRaw;
+      var oRmRaw = String(oRow[2] || '').trim();
+      var oRm = /^#/.test(oRmRaw) ? '' : oRmRaw;
+      var oDatYmd = (typeof oRow[5] === 'string' && /^#/.test(oRow[5].trim())) ? '' : tkToYmd(oRow[5]);
+      if (!oRm && !oNama) continue;
 
-  var toAppend = [];
-  for (var ci = 0; ci < clients.length; ci++) {
-    if (existingByRm[clients[ci].rmKey] === undefined) {
-      toAppend.push(clients[ci]);
-    }
-  }
-
-  if (toAppend.length > 0) {
-    var appendStart = Math.max(tSheet.getLastRow(), 1) + 1;
-    if (tSheet.getMaxRows() < appendStart + toAppend.length - 1) {
-      tSheet.insertRowsAfter(tSheet.getMaxRows(), appendStart + toAppend.length - 1 - tSheet.getMaxRows());
-    }
-    var plainOut = [];
-    for (var ai = 0; ai < toAppend.length; ai++) {
-      var it = toAppend[ai];
-      var hasDat = Boolean(it.datang);
-      plainOut.push([
-        '', it.nama, it.rm, it.konselor, it.datang, it.pulang, '', it.datang,
-        hasDat, '', false, '', false, '', false, '', false, '', false, '', false, '', false,
-      ]);
-    }
-    tSheet.getRange(appendStart, 1, plainOut.length, TK_HEADERS.length).setValues(plainOut);
-  }
-
-  var finalLastRow = tSheet.getLastRow();
-  if (finalLastRow >= 2) {
-    var totalRows = finalLastRow - 1;
-    var ahRange = tSheet.getRange(2, 1, totalRows, 8);
-    var ahVals = ahRange.getValues();
-    var ahFormulas = ahRange.getFormulas();
-
-    var nextAh = [];
-    var seq = 1;
-
-    for (var fi = 0; fi < totalRows; fi++) {
-      var cur = afSafeRow(ahVals[fi]);
-      var rmCell = String(cur[2] || '').trim();
-      var rmKey2 = tkNormalizeRm(rmCell);
-      var src = rmKey2 ? clientByRm[rmKey2] : null;
-
-      var fNama = '';
-      var fRm = rmCell;
-      var fKons = '';
-      var fDat = '';
-      var fPul = '';
-
-      if (src) {
-        fNama = src.nama;
-        fRm = src.rm;
-        fKons = src.konselor;
-        fDat = src.datang;
-        fPul = src.pulang;
-      } else if (rmCell || (String(cur[1] || '').trim() && !/^#/.test(String(cur[1] || '')))) {
-        fNama = /^#/.test(String(cur[1] || '')) ? '' : cur[1];
-        fKons = /^#/.test(String(cur[3] || '')) ? '' : cur[3];
-        fDat = /^#/.test(String(cur[4] || '')) ? '' : tkParseDateObj(cur[4]);
-        fPul = /^#/.test(String(cur[5] || '')) ? '' : tkParseDateObj(cur[5]);
+      var stageCells = oRow.slice(9, 24);
+      var progressScore = 0;
+      for (var si = 1; si < stageCells.length; si++) {
+        var sv = stageCells[si];
+        if (sv === true || (sv !== '' && sv !== false && sv !== null && sv !== undefined && !/^#/.test(String(sv).trim()))) {
+          progressScore++;
+        }
       }
 
-      var hasClient = Boolean(fRm || fNama);
-      var totalHariVal = tkDiffDays(tkToYmd(fDat), tkToYmd(fPul));
+      existingEntries.push({
+        oldRmKey: tkNormalizeRm(oRm),
+        nameKey: tkNormName(oNama),
+        datYmd: oDatYmd,
+        stageCells: stageCells,
+        score: progressScore,
+        claimed: false,
+      });
+    }
+  }
 
-      // Kolom H (Assist): ganti rumus/error dengan Tgl Kedatangan valid.
-      var curH = cur[7];
-      var curHFormula = ahFormulas[fi][7];
-      var curHStr = String(curH || '').trim();
-      var isHErr = /^#(ERROR|REF|NAME|VALUE|N\/A|DIV)/i.test(curHStr);
-      var assistVal = (!curHFormula && !isHErr && curHStr !== '')
-        ? (tkParseDateObj(curH) || fDat || '')
-        : (fDat || '');
-
-      if (hasClient) {
-        nextAh.push([seq++, fNama, fRm, fKons, fDat, fPul, totalHariVal, assistVal]);
-      } else {
-        nextAh.push(['', '', '', '', '', '', '', '']);
+  // Pencocokan 3-tahap (RM -> Nama+Tgl Kedatangan -> Nama unik) agar bebas duplikat & orphan
+  var matchedExisting = new Array(clients.length);
+  var pickBest = function (indices) {
+    var bestIdx = -1;
+    var bestScore = -1;
+    for (var ii = 0; ii < indices.length; ii++) {
+      var idx = indices[ii];
+      if (existingEntries[idx].claimed) continue;
+      if (existingEntries[idx].score > bestScore) {
+        bestScore = existingEntries[idx].score;
+        bestIdx = idx;
       }
     }
+    return bestIdx;
+  };
 
-    ahRange.setValues(nextAh);
-    tSheet.getRange(2, 7, totalRows, 1).setNumberFormat('0');
+  for (var p1 = 0; p1 < clients.length; p1++) {
+    if (matchedExisting[p1] || !clients[p1].rmKey) continue;
+    var cands1 = [];
+    for (var e1 = 0; e1 < existingEntries.length; e1++) {
+      if (!existingEntries[e1].claimed && existingEntries[e1].oldRmKey === clients[p1].rmKey) {
+        cands1.push(e1);
+      }
+    }
+    var b1 = pickBest(cands1);
+    if (b1 !== -1) {
+      existingEntries[b1].claimed = true;
+      matchedExisting[p1] = existingEntries[b1];
+    }
+  }
 
+  for (var p2 = 0; p2 < clients.length; p2++) {
+    if (matchedExisting[p2] || !clients[p2].nameKey || !clients[p2].datYmd) continue;
+    var cands2 = [];
+    for (var e2 = 0; e2 < existingEntries.length; e2++) {
+      var ex2 = existingEntries[e2];
+      if (!ex2.claimed && ex2.nameKey === clients[p2].nameKey && ex2.datYmd === clients[p2].datYmd) {
+        cands2.push(e2);
+      }
+    }
+    var b2 = pickBest(cands2);
+    if (b2 !== -1) {
+      existingEntries[b2].claimed = true;
+      matchedExisting[p2] = existingEntries[b2];
+    }
+  }
+
+  var unmatchedClientNameCounts = {};
+  for (var u1 = 0; u1 < clients.length; u1++) {
+    if (!matchedExisting[u1] && clients[u1].nameKey) {
+      unmatchedClientNameCounts[clients[u1].nameKey] = (unmatchedClientNameCounts[clients[u1].nameKey] || 0) + 1;
+    }
+  }
+  var unmatchedExistNameCounts = {};
+  for (var u2 = 0; u2 < existingEntries.length; u2++) {
+    if (!existingEntries[u2].claimed && existingEntries[u2].nameKey) {
+      unmatchedExistNameCounts[existingEntries[u2].nameKey] = (unmatchedExistNameCounts[existingEntries[u2].nameKey] || 0) + 1;
+    }
+  }
+  for (var p3 = 0; p3 < clients.length; p3++) {
+    var nk3 = clients[p3].nameKey;
+    if (matchedExisting[p3] || !nk3) continue;
+    if (unmatchedClientNameCounts[nk3] !== 1 || unmatchedExistNameCounts[nk3] !== 1) continue;
+    for (var e3 = 0; e3 < existingEntries.length; e3++) {
+      if (!existingEntries[e3].claimed && existingEntries[e3].nameKey === nk3) {
+        existingEntries[e3].claimed = true;
+        matchedExisting[p3] = existingEntries[e3];
+        break;
+      }
+    }
+  }
+
+  var rebuiltRows = [];
+  for (var bi = 0; bi < clients.length; bi++) {
+    var cl = clients[bi];
+    var m = matchedExisting[bi];
+    var totalHariVal = (cl.datYmd && cl.pulYmd) ? tkDiffDays(cl.datYmd, cl.pulYmd) : '';
+    var assistDateObj = cl.datYmd ? (tkParseDateObj(cl.datYmd) || '') : '';
+    var sc = m ? m.stageCells : null;
+    var assistDone = cl.datYmd ? true : (sc ? tkToBool(sc[0]) : false);
+
+    rebuiltRows.push([
+      bi + 1,
+      cl.nama,
+      cl.rm,
+      cl.konselor,
+      cl.asisten,
+      cl.datang,
+      cl.pulang,
+      totalHariVal,
+      assistDateObj,
+      assistDone,
+      sc ? tkCleanStageDate(sc[1]) : '',
+      sc ? tkToBool(sc[2]) : false,
+      sc ? tkCleanStageDate(sc[3]) : '',
+      sc ? tkToBool(sc[4]) : false,
+      sc ? tkCleanStageDate(sc[5]) : '',
+      sc ? tkToBool(sc[6]) : false,
+      sc ? tkCleanStageDate(sc[7]) : '',
+      sc ? tkToBool(sc[8]) : false,
+      sc ? tkCleanStageDate(sc[9]) : '',
+      sc ? tkToBool(sc[10]) : false,
+      sc ? tkCleanStageDate(sc[11]) : '',
+      sc ? tkToBool(sc[12]) : false,
+      sc ? tkCleanStageDate(sc[13]) : '',
+      sc ? tkToBool(sc[14]) : false,
+    ]);
+  }
+
+  if (rebuiltRows.length > 0) {
+    var neededLastRow = 1 + rebuiltRows.length;
+    if (tSheet.getMaxRows() < neededLastRow) {
+      tSheet.insertRowsAfter(tSheet.getMaxRows(), neededLastRow - tSheet.getMaxRows());
+    }
+    tSheet.getRange(2, 3, rebuiltRows.length, 1).setNumberFormat('@');
+    tSheet.getRange(2, 1, rebuiltRows.length, TK_HEADERS.length).setValues(rebuiltRows);
+    tSheet.getRange(2, 1, rebuiltRows.length, 1).setNumberFormat('0').setHorizontalAlignment('center');
+    tSheet.getRange(2, 8, rebuiltRows.length, 1).setNumberFormat('0').setHorizontalAlignment('center');
     for (var di = 0; di < TK_DATE_COLS.length; di++) {
-      tSheet.getRange(2, TK_DATE_COLS[di], totalRows, 1).setNumberFormat('dd/mm/yyyy');
+      tSheet.getRange(2, TK_DATE_COLS[di], rebuiltRows.length, 1).setNumberFormat('dd/mm/yyyy');
     }
     for (var cki = 0; cki < TK_CHECK_COLS.length; cki++) {
-      var rng = tSheet.getRange(2, TK_CHECK_COLS[cki], totalRows, 1);
+      var rng = tSheet.getRange(2, TK_CHECK_COLS[cki], rebuiltRows.length, 1);
       var dvs = rng.getDataValidations();
       var missing = false;
       for (var dvi = 0; dvi < dvs.length; dvi++) {
@@ -447,14 +546,38 @@ function buatSheetTahapanKlienMandiri() {
       }
       if (missing) {
         rng.insertCheckboxes();
-        rng.setHorizontalAlignment('center');
       }
+      rng.setHorizontalAlignment('center');
     }
 
-    tkApplyDeadlinesAndColors(tSheet, 2, finalLastRow);
+    tkApplyDeadlinesAndColors(tSheet, 2, neededLastRow);
+
+    if (oldLastRow > neededLastRow) {
+      var extraCount = oldLastRow - neededLastRow;
+      var extraRange = tSheet.getRange(neededLastRow + 1, 1, extraCount, TK_TOTAL_COLS);
+      extraRange.clearContent();
+      extraRange.clearNote();
+      extraRange.clearDataValidations();
+      extraRange.setBackground('#FFFFFF');
+      try {
+        tSheet.deleteRows(neededLastRow + 1, extraCount);
+      } catch (errDelExtra) {}
+    }
+  } else if (oldLastRow >= 2) {
+    var clearCount = oldLastRow - 1;
+    var clearRange = tSheet.getRange(2, 1, clearCount, TK_TOTAL_COLS);
+    clearRange.clearContent();
+    clearRange.clearNote();
+    clearRange.clearDataValidations();
+    clearRange.setBackground('#FFFFFF');
+    if (clearCount > 1) {
+      try {
+        tSheet.deleteRows(3, clearCount - 1);
+      } catch (errDelEmpty) {}
+    }
   }
 
-  var msg = 'Selesai! Total Hari & Assist bebas error, batas tanggal (X–Z) terisi, dan warna centang hijau/merah aktif. Total klien: ' + clients.length + '.';
+  var msg = 'Selesai! Data "Tahapan Klien" sudah disamakan 100% dengan "' + cSheet.getName() + '", Total Hari & Assist bebas error, batas tanggal (Y–AA) terisi, dan warna centang hijau/merah aktif. Total klien: ' + clients.length + '.';
   Logger.log(msg);
   try {
     ss.setActiveSheet(tSheet);

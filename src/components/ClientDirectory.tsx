@@ -1,49 +1,65 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
-  CheckCircle2,
-  CheckSquare,
-  Clock,
+  Bell,
+  Check,
+  ChevronDown,
+  ChevronUp,
   Download,
-  Eye,
+  ExternalLink,
   FileSpreadsheet,
   FolderOpen,
-  HeartPulse,
-  Pencil,
+  Loader2,
+  LogOut,
   RefreshCw,
   RotateCcw,
   Search,
-  Square,
-  Trash2,
   UserCheck,
   UserPlus,
   Users,
 } from 'lucide-react';
 import { ClientRecord } from '../types/client';
-import { TahapanClientRow, TahapanCukup1xDecision } from '../types/tahapan';
-import { getClientTahapanSummaryText } from '../utils/tahapan';
 import {
-  calculateDaysBetween,
+  ClientHandlingDecision,
+  TahapanClientRow,
+  TahapanCukup1xDecision,
+  TahapanStepKey,
+} from '../types/tahapan';
+import {
+  formatIsoToDdMmYyyy,
+  getClientCardTahapanInfo,
+  getClientHandlingKey,
+  getDischargeDurationDays,
+  getHandlingDecisionForClient,
+  getRunningCareDayInfo,
+  getTodayIsoLocal,
+  hasClientAssignedAssistant,
+  isStepDoneLate,
+  MIN_CARE_DAYS,
+} from '../utils/tahapan';
+import {
   exportClientsToCsv,
   formatCellValue,
-  getClient23HariDisplay,
   getClientDisplayName,
+  getStaffAssignmentRoleForClient,
   getTanggalKedatanganRaw,
   isClientDischarged,
-  isClientPendingStaffCompletion,
-  isNewClient,
   toDateInputValue,
 } from '../utils/helpers';
-import { useOfflineSync } from '../hooks/useOfflineSync';
 
 type CardFilter = 'ALL' | 'AKTIF' | 'PULANG_CEPAT' | 'KLIEN_BARU';
-type ClientLifecycleStatus = 'AKTIF' | 'OBSERVASI' | 'PULANG_CEPAT' | 'SUDAH_PULANG';
+type StatusTab = 'AKTIF' | 'PULANG';
 
 interface ClientDirectoryProps {
   clients: ClientRecord[];
   isLoading: boolean;
   error: string | null;
   isSuperAdmin: boolean;
+  loggedInStaff?: {
+    id: string;
+    name: string;
+    roles: { masterAdmin: boolean; konselor: boolean; asst?: boolean };
+  } | null;
   loggedInStaffName?: string;
   initialCardFilter?: CardFilter;
   canEditClient: (client: ClientRecord) => boolean;
@@ -53,6 +69,7 @@ interface ClientDirectoryProps {
   onRetry: () => void;
   onSelectClient: (client: ClientRecord) => void;
   onEditClient: (client: ClientRecord) => void;
+  onOpenDataKlien?: (client: ClientRecord) => void;
   onDeleteClient: (client: ClientRecord) => void;
   onBulkDeleteClients: (clients: ClientRecord[]) => void;
   onNotify?: (message: string) => void;
@@ -60,62 +77,21 @@ interface ClientDirectoryProps {
   onOpenUpload?: () => void;
   tahapanRows?: TahapanClientRow[];
   tahapanDecisions?: Record<string, TahapanCukup1xDecision>;
-}
-
-function getTodayIso(): string {
-  const now = new Date();
-  const yyyy = now.getFullYear();
-  const mm = String(now.getMonth() + 1).padStart(2, '0');
-  const dd = String(now.getDate()).padStart(2, '0');
-  return `${yyyy}-${mm}-${dd}`;
-}
-
-function getClientStatusInfo(
-  client: ClientRecord,
-  todayIso: string
-): {
-  key: ClientLifecycleStatus;
-  label: string;
-  badgeClass: string;
-} {
-  const hasPulang =
-    Boolean(toDateInputValue(client['TANGGAL KEPULANGAN'])) || isClientDischarged(client);
-  const h23 = getClient23HariDisplay(client);
-  const isUnder23 = h23.includes('/23');
-
-  if (hasPulang) {
-    if (isUnder23) {
-      return {
-        key: 'PULANG_CEPAT',
-        label: 'Pulang Cepat',
-        badgeClass: 'bg-rose-50 text-rose-700 border border-rose-200',
-      };
-    }
-    return {
-      key: 'SUDAH_PULANG',
-      label: 'Sudah Pulang',
-      badgeClass: 'bg-purple-50 text-[#5E217A] border border-purple-200',
-    };
-  }
-
-  const arrivalIso = toDateInputValue(getTanggalKedatanganRaw(client));
-  const daysActive = arrivalIso ? calculateDaysBetween(arrivalIso, todayIso) : null;
-  if (
-    isClientPendingStaffCompletion(client) ||
-    (daysActive !== null && daysActive < 23)
-  ) {
-    return {
-      key: 'OBSERVASI',
-      label: 'Dalam Observasi',
-      badgeClass: 'bg-amber-50 text-amber-800 border border-amber-200',
-    };
-  }
-
-  return {
-    key: 'AKTIF',
-    label: 'Aktif',
-    badgeClass: 'bg-[#8CC63F]/20 text-[#3E1252] border border-[#6AAE1F]/40',
-  };
+  handlingDecisions?: Record<string, ClientHandlingDecision>;
+  onSaveTahapanStep?: (params: {
+    client: ClientRecord;
+    stepKey: TahapanStepKey;
+    date: string;
+    checked: boolean;
+  }) => Promise<void>;
+  onToggleCukup1x?: (params: {
+    client: ClientRecord;
+    enabled: boolean;
+  }) => Promise<void>;
+  onOpenTahapanClient?: (client: ClientRecord) => void;
+  onRequestDischarge?: (client: ClientRecord) => void;
+  onUndoDischarge?: (client: ClientRecord) => Promise<void>;
+  onManageAssistant?: (client: ClientRecord) => void;
 }
 
 export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
@@ -123,977 +99,903 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
   isLoading,
   error,
   isSuperAdmin,
+  loggedInStaff = null,
   loggedInStaffName,
   initialCardFilter,
   canEditClient,
-  canViewDetailClient,
   isClientInCardsView,
   getStaffRoleForClient,
   onRetry,
   onSelectClient,
   onEditClient,
-  onDeleteClient,
-  onBulkDeleteClients,
+  onOpenDataKlien,
   onNotify,
   onOpenForm,
   onOpenUpload,
   tahapanRows = [],
   tahapanDecisions = {},
+  handlingDecisions = {},
+  onSaveTahapanStep,
+  onToggleCukup1x,
+  onOpenTahapanClient,
+  onRequestDischarge,
+  onUndoDischarge,
+  onManageAssistant,
 }) => {
-  const [staffScope, setStaffScope] = useState<'MINE' | 'ALL'>('MINE');
-  const { getClientStatus } = useOfflineSync(false);
-  const [cardFilter, setCardFilter] = useState<CardFilter>(initialCardFilter || 'ALL');
-  const [filterNama, setFilterNama] = useState('');
-  const [filterRm, setFilterRm] = useState('');
-  const [filterKonselor, setFilterKonselor] = useState('');
-  const [filterStatus, setFilterStatus] = useState<'' | ClientLifecycleStatus>('');
-  const [filterTanggal, setFilterTanggal] = useState('');
-  const [selectedSet, setSelectedSet] = useState<Set<ClientRecord>>(() => new Set());
+  const [staffScope, setStaffScope] = useState<'MINE' | 'ASISTEN_SAYA' | 'ALL'>('MINE');
+  const [statusTab, setStatusTab] = useState<StatusTab>(
+    initialCardFilter === 'PULANG_CEPAT' ? 'PULANG' : 'AKTIF'
+  );
+  const [searchQuery, setSearchQuery] = useState('');
+  const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({});
+  const [editingDateKey, setEditingDateKey] = useState<string | null>(null);
+  const [savingStepKey, setSavingStepKey] = useState<string | null>(null);
+  const [savingCukupKey, setSavingCukupKey] = useState<string | null>(null);
+  const [undoingDischargeKey, setUndoingDischargeKey] = useState<string | null>(null);
 
-  const todayIso = useMemo(() => getTodayIso(), []);
+  const todayIso = useMemo(() => getTodayIsoLocal(), []);
 
   useEffect(() => {
-    if (initialCardFilter) {
-      setCardFilter(initialCardFilter);
+    if (initialCardFilter === 'PULANG_CEPAT') {
+      setStatusTab('PULANG');
+    } else if (initialCardFilter) {
+      setStatusTab('AKTIF');
     }
   }, [initialCardFilter]);
 
-  const isOwnedByStaff = useMemo(() => {
+  const effectiveStaff = useMemo(
+    () =>
+      loggedInStaff ||
+      (loggedInStaffName
+        ? {
+            id: '',
+            name: loggedInStaffName,
+            roles: { masterAdmin: isSuperAdmin, konselor: !isSuperAdmin },
+          }
+        : null),
+    [loggedInStaff, loggedInStaffName, isSuperAdmin]
+  );
+
+  const isKonselorAccount = !isSuperAdmin && Boolean(effectiveStaff?.roles.konselor);
+  const isAsistenAccount = !isSuperAdmin && !isKonselorAccount;
+
+  useEffect(() => {
+    if (isAsistenAccount && staffScope === 'ASISTEN_SAYA') {
+      setStaffScope('MINE');
+    }
+  }, [isAsistenAccount, staffScope]);
+
+  const isDirectMineClient = useMemo(() => {
     return (client: ClientRecord): boolean => {
-      if (getStaffRoleForClient) return getStaffRoleForClient(client) !== null;
+      const role = getStaffRoleForClient
+        ? getStaffRoleForClient(client)
+        : effectiveStaff
+          ? getStaffAssignmentRoleForClient(client, effectiveStaff)
+          : null;
+      if (isAsistenAccount) {
+        return role === 'ASISTEN';
+      }
+      if (isKonselorAccount) {
+        return role === 'KONSELOR' && !hasClientAssignedAssistant(client);
+      }
       if (isClientInCardsView) return isClientInCardsView(client);
       return canEditClient(client);
     };
-  }, [getStaffRoleForClient, isClientInCardsView, canEditClient]);
+  }, [
+    getStaffRoleForClient,
+    effectiveStaff,
+    isAsistenAccount,
+    isKonselorAccount,
+    isClientInCardsView,
+    canEditClient,
+  ]);
+
+  const isMyAssistantClient = useMemo(() => {
+    return (client: ClientRecord): boolean => {
+      if (!isKonselorAccount) return false;
+      const role = getStaffRoleForClient
+        ? getStaffRoleForClient(client)
+        : effectiveStaff
+          ? getStaffAssignmentRoleForClient(client, effectiveStaff)
+          : null;
+      return role === 'KONSELOR' && hasClientAssignedAssistant(client);
+    };
+  }, [isKonselorAccount, getStaffRoleForClient, effectiveStaff]);
 
   const mineClientsCount = useMemo(() => {
     if (isSuperAdmin) return clients.length;
-    return clients.filter(isOwnedByStaff).length;
-  }, [clients, isSuperAdmin, isOwnedByStaff]);
+    return clients.filter(isDirectMineClient).length;
+  }, [clients, isSuperAdmin, isDirectMineClient]);
+
+  const myAssistantClientsCount = useMemo(() => {
+    if (!isKonselorAccount) return 0;
+    return clients.filter(isMyAssistantClient).length;
+  }, [clients, isKonselorAccount, isMyAssistantClient]);
 
   const scopedClients = useMemo(() => {
     if (isSuperAdmin || staffScope === 'ALL') return clients;
-    return clients.filter(isOwnedByStaff);
-  }, [clients, isSuperAdmin, staffScope, isOwnedByStaff]);
+    if (staffScope === 'ASISTEN_SAYA') {
+      return clients.filter(isMyAssistantClient);
+    }
+    return clients.filter(isDirectMineClient);
+  }, [clients, isSuperAdmin, staffScope, isDirectMineClient, isMyAssistantClient]);
 
-  useEffect(() => {
-    setSelectedSet((prev) => {
-      if (prev.size === 0) return prev;
-      const clientSet = new Set(clients);
-      const next = new Set<ClientRecord>();
-      prev.forEach((c) => {
-        if (clientSet.has(c) && isSuperAdmin) {
-          next.add(c);
-        }
-      });
-      return next.size === prev.size ? prev : next;
-    });
-  }, [clients, isSuperAdmin]);
+  const activeCount = useMemo(
+    () => scopedClients.filter((c) => !isClientDischarged(c)).length,
+    [scopedClients]
+  );
+  const dischargedCount = useMemo(
+    () => scopedClients.filter((c) => isClientDischarged(c)).length,
+    [scopedClients]
+  );
 
-  const stats = useMemo(() => {
-    let aktif = 0;
-    let pulangCepat = 0;
-    let klienBaru = 0;
-
-    scopedClients.forEach((c) => {
-      const info = getClientStatusInfo(c, todayIso);
-      if (info.key === 'AKTIF' || info.key === 'OBSERVASI') aktif++;
-      if (info.key === 'PULANG_CEPAT') pulangCepat++;
-      if (isNewClient(c, todayIso)) klienBaru++;
-    });
-
-    return {
-      total: scopedClients.length,
-      aktif,
-      pulangCepat,
-      klienBaru,
-    };
-  }, [scopedClients, todayIso]);
-
-  const konselorOptions = useMemo(() => {
-    const set = new Set<string>();
-    clients.forEach((c) => {
-      const k = String(c['NAMA KONSELOR'] || '').trim();
-      if (k) set.add(k);
-    });
-    return Array.from(set).sort((a, b) => a.localeCompare(b));
-  }, [clients]);
-
-  const filteredClients = useMemo(() => {
-    const namaQ = filterNama.trim().toLowerCase();
-    const rmQ = filterRm.trim().toLowerCase();
-    const konselorQ = filterKonselor.trim().toLowerCase();
-
-    return scopedClients.filter((client) => {
-      const statusInfo = getClientStatusInfo(client, todayIso);
-
-      if (cardFilter === 'AKTIF' && statusInfo.key !== 'AKTIF' && statusInfo.key !== 'OBSERVASI') {
-        return false;
-      }
-      if (cardFilter === 'PULANG_CEPAT' && statusInfo.key !== 'PULANG_CEPAT') {
-        return false;
-      }
-      if (cardFilter === 'KLIEN_BARU' && !isNewClient(client, todayIso)) {
-        return false;
-      }
-
-      if (filterStatus && statusInfo.key !== filterStatus) {
-        return false;
-      }
-
-      if (namaQ) {
-        const namaSementara = String(client['NAMA SEMENTARA'] || '').toLowerCase();
-        const namaLengkap = String(client['NAMA LENGKAP'] || '').toLowerCase();
-        if (!namaSementara.includes(namaQ) && !namaLengkap.includes(namaQ)) {
-          return false;
-        }
-      }
-
-      if (rmQ) {
+  const enrichedClients = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return scopedClients
+      .filter((client) => {
+        const discharged = isClientDischarged(client);
+        if (statusTab === 'AKTIF' && discharged) return false;
+        if (statusTab === 'PULANG' && !discharged) return false;
+        if (!q) return true;
+        const nama = `${client['NAMA LENGKAP'] || ''} ${client['NAMA SEMENTARA'] || ''}`.toLowerCase();
         const rm = String(client['NO REKAM MEDIS'] || '').toLowerCase();
-        if (!rm.includes(rmQ)) return false;
-      }
-
-      if (konselorQ) {
-        const k = String(client['NAMA KONSELOR'] || '').trim().toLowerCase();
-        if (k !== konselorQ) return false;
-      }
-
-      if (filterTanggal) {
-        const arrivalIso = toDateInputValue(getTanggalKedatanganRaw(client));
-        if (arrivalIso !== filterTanggal) return false;
-      }
-
-      return true;
-    });
+        const konselor = String(client['NAMA KONSELOR'] || '').toLowerCase();
+        const asisten = String(client['ASST. KONSELOR'] || '').toLowerCase();
+        const asal = String(client['SUMBER PASIEN'] || '').toLowerCase();
+        return (
+          nama.includes(q) ||
+          rm.includes(q) ||
+          konselor.includes(q) ||
+          asisten.includes(q) ||
+          asal.includes(q)
+        );
+      })
+      .map((client, idx) => {
+        const tahapanInfo = getClientCardTahapanInfo({
+          client,
+          tahapanRows,
+          decisionsMap: tahapanDecisions,
+          loggedInStaff: effectiveStaff,
+          todayIso,
+        });
+        const cardKey = getClientHandlingKey(client) || `idx:${idx}`;
+        const decision = getHandlingDecisionForClient(client, handlingDecisions);
+        return { client, tahapanInfo, cardKey, decision, origIdx: idx };
+      })
+      .sort((a, b) => {
+        const aRow = typeof a.client._rowNumber === 'number' ? a.client._rowNumber : -1;
+        const bRow = typeof b.client._rowNumber === 'number' ? b.client._rowNumber : -1;
+        const aNoNum = parseInt(String(a.client['NO'] || '').replace(/\D/g, ''), 10) || 0;
+        const bNoNum = parseInt(String(b.client['NO'] || '').replace(/\D/g, ''), 10) || 0;
+        if (statusTab === 'PULANG') {
+          const aPulang = toDateInputValue(a.client['TANGGAL KEPULANGAN']) || '';
+          const bPulang = toDateInputValue(b.client['TANGGAL KEPULANGAN']) || '';
+          if (aPulang !== bPulang) return bPulang.localeCompare(aPulang);
+        }
+        // Urutkan dari yang terakhir / data terbaru di paling atas
+        if (aRow !== bRow) return bRow - aRow;
+        if (aNoNum !== bNoNum) return bNoNum - aNoNum;
+        const aDate = toDateInputValue(getTanggalKedatanganRaw(a.client)) || '';
+        const bDate = toDateInputValue(getTanggalKedatanganRaw(b.client)) || '';
+        if (aDate !== bDate) return bDate.localeCompare(aDate);
+        return b.origIdx - a.origIdx;
+      });
   }, [
     scopedClients,
+    statusTab,
+    searchQuery,
+    tahapanRows,
+    tahapanDecisions,
+    handlingDecisions,
+    effectiveStaff,
     todayIso,
-    cardFilter,
-    filterStatus,
-    filterNama,
-    filterRm,
-    filterKonselor,
-    filterTanggal,
   ]);
 
-  const mobileCardClients = filteredClients;
-
-  const hasActiveFilter = Boolean(
-    cardFilter !== 'ALL' ||
-      filterNama ||
-      filterRm ||
-      filterKonselor ||
-      filterStatus ||
-      filterTanggal
-  );
-
-  const clearFilters = () => {
-    setCardFilter('ALL');
-    setFilterNama('');
-    setFilterRm('');
-    setFilterKonselor('');
-    setFilterStatus('');
-    setFilterTanggal('');
-  };
-
-  const selectedClients = useMemo(
-    () => clients.filter((c) => selectedSet.has(c)),
-    [clients, selectedSet]
-  );
-
-  const allFilteredSelected =
-    isSuperAdmin &&
-    filteredClients.length > 0 &&
-    filteredClients.every((c) => selectedSet.has(c));
-
-  const toggleSelectOne = (client: ClientRecord) => {
-    if (!isSuperAdmin) return;
-    setSelectedSet((prev) => {
-      const next = new Set(prev);
-      if (next.has(client)) next.delete(client);
-      else next.add(client);
-      return next;
-    });
-  };
-
-  const toggleSelectAllFiltered = () => {
-    if (!isSuperAdmin || filteredClients.length === 0) return;
-    setSelectedSet((prev) => {
-      const next = new Set(prev);
-      if (allFilteredSelected) {
-        filteredClients.forEach((c) => next.delete(c));
-      } else {
-        filteredClients.forEach((c) => next.add(c));
-      }
-      return next;
-    });
-  };
-
   const handleExport = () => {
-    const target = selectedClients.length > 0 ? selectedClients : filteredClients;
+    const target = enrichedClients.map((e) => e.client);
     if (target.length === 0) return;
     const today = new Date().toISOString().slice(0, 10);
     exportClientsToCsv(target, `rekap-klien-nai-${today}.csv`);
     onNotify?.(`${target.length} data klien berhasil diexport ke Excel (CSV).`);
   };
 
+  const toggleExpand = (cardKey: string) => {
+    setExpandedKeys((prev) => ({ ...prev, [cardKey]: !prev[cardKey] }));
+  };
+
+  const handleStepCircleClick = async (params: {
+    client: ClientRecord;
+    cardKey: string;
+    stepKey: TahapanStepKey;
+    currentlyChecked: boolean;
+  }) => {
+    if (!onSaveTahapanStep) return;
+    const lockId = `${params.cardKey}:${params.stepKey}`;
+    setSavingStepKey(lockId);
+    try {
+      await onSaveTahapanStep({
+        client: params.client,
+        stepKey: params.stepKey,
+        date: params.currentlyChecked ? '' : todayIso,
+        checked: !params.currentlyChecked,
+      });
+      if (params.currentlyChecked) {
+        setEditingDateKey((prev) => (prev === lockId ? null : prev));
+      }
+    } catch (err) {
+      onNotify?.(err instanceof Error ? err.message : 'Gagal memperbarui tahapan.');
+    } finally {
+      setSavingStepKey(null);
+    }
+  };
+
+  const handleStepDateChange = async (params: {
+    client: ClientRecord;
+    cardKey: string;
+    stepKey: TahapanStepKey;
+    newDate: string;
+  }) => {
+    if (!onSaveTahapanStep || !params.newDate) return;
+    const lockId = `${params.cardKey}:${params.stepKey}`;
+    setSavingStepKey(lockId);
+    try {
+      await onSaveTahapanStep({
+        client: params.client,
+        stepKey: params.stepKey,
+        date: params.newDate,
+        checked: true,
+      });
+      setEditingDateKey(null);
+    } catch (err) {
+      onNotify?.(err instanceof Error ? err.message : 'Gagal mengganti tanggal tahapan.');
+    } finally {
+      setSavingStepKey(null);
+    }
+  };
+
+  const handleToggleCukup = async (params: {
+    client: ClientRecord;
+    cardKey: string;
+    enabled: boolean;
+  }) => {
+    if (!onToggleCukup1x) return;
+    setSavingCukupKey(params.cardKey);
+    try {
+      await onToggleCukup1x({ client: params.client, enabled: params.enabled });
+    } catch (err) {
+      onNotify?.(err instanceof Error ? err.message : 'Gagal menyimpan keputusan Cukup 1x.');
+    } finally {
+      setSavingCukupKey(null);
+    }
+  };
+
+  const openDataKlienModal = (client: ClientRecord) => {
+    if (onOpenDataKlien) {
+      onOpenDataKlien(client);
+    } else {
+      onEditClient(client);
+    }
+  };
+
   return (
-    <div className="space-y-5">
-      {/* Baris Tombol Atas */}
+    <div className="space-y-4">
+      {/* Header & tombol Admin */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-lg sm:text-xl font-bold text-slate-900">
-            Data Klien
-          </h2>
+          <h2 className="text-lg sm:text-xl font-bold text-slate-900">Klien</h2>
           <p className="text-xs text-slate-500">
-            {isSuperAdmin
-              ? 'Kelola registrasi, pembagian konselor, dan pemantauan status klien.'
-              : `Daftar klien untuk akun ${loggedInStaffName || 'Konselor'} (Konselor & Asisten Konselor tetap bisa mengedit).`}
+            {statusTab === 'AKTIF'
+              ? 'Diurutkan dari yang paling mendesak di atas.'
+              : 'Daftar klien yang sudah dipulangkan.'}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
+        <div className="flex flex-wrap items-center gap-2 justify-end">
           {isSuperAdmin && (
             <button
               type="button"
               onClick={onOpenForm}
-              className="min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs sm:text-sm font-bold text-white bg-[#8CC63F] hover:bg-[#6AAE1F] rounded-xl shadow-xs transition whitespace-nowrap"
+              className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-bold text-white bg-[#8CC63F] hover:bg-[#6AAE1F] rounded-xl shadow-xs transition whitespace-nowrap"
             >
               <UserPlus className="w-4 h-4" />
-              <span>+ Tambah Klien</span>
+              <span>Tambah Klien</span>
             </button>
           )}
-
           {isSuperAdmin && onOpenUpload && (
             <button
               type="button"
               onClick={onOpenUpload}
-              className="min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-[#5E217A] hover:bg-[#3E1252] rounded-xl shadow-xs transition whitespace-nowrap"
+              className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-semibold text-white bg-[#5E217A] hover:bg-[#3E1252] rounded-xl shadow-xs transition whitespace-nowrap"
             >
               <FileSpreadsheet className="w-4 h-4" />
-              <span>Upload Data Dari Luar</span>
+              <span>Upload Data</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleExport}
+            disabled={enrichedClients.length === 0 || isLoading}
+            className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-semibold text-slate-700 bg-white hover:bg-[#F7F9F2] border border-slate-300 rounded-xl transition whitespace-nowrap disabled:opacity-50"
+          >
+            <Download className="w-4 h-4 text-[#5E217A]" />
+            <span>Export</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Pilihan tampilan Staf: Milik Saya / Asisten Saya (khusus Konselor) / Semua */}
+      {!isSuperAdmin && (
+        <div className="bg-white p-2 rounded-2xl border border-slate-200 shadow-xs inline-flex flex-wrap gap-1.5 w-full sm:w-auto">
+          <button
+            type="button"
+            onClick={() => setStaffScope('MINE')}
+            className={`flex-1 sm:flex-initial min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs sm:text-sm rounded-xl transition tabular-nums ${
+              staffScope === 'MINE'
+                ? isAsistenAccount
+                  ? 'bg-[#5E217A] text-white font-bold shadow-xs'
+                  : 'bg-[#6AAE1F] text-white font-bold shadow-xs'
+                : 'text-slate-600 hover:bg-[#F7F9F2] font-semibold'
+            }`}
+          >
+            <UserCheck className="w-4 h-4" />
+            <span>Milik Saya ({mineClientsCount})</span>
+          </button>
+
+          {isKonselorAccount && (
+            <button
+              type="button"
+              onClick={() => setStaffScope('ASISTEN_SAYA')}
+              className={`flex-1 sm:flex-initial min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs sm:text-sm rounded-xl transition tabular-nums ${
+                staffScope === 'ASISTEN_SAYA'
+                  ? 'bg-[#5E217A] text-white font-bold shadow-xs'
+                  : 'text-slate-600 hover:bg-[#F7F9F2] font-semibold'
+              }`}
+            >
+              <Users className="w-4 h-4" />
+              <span>Asisten Saya ({myAssistantClientsCount})</span>
             </button>
           )}
 
           <button
             type="button"
-            onClick={handleExport}
-            disabled={filteredClients.length === 0 || isLoading}
-            className="min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold text-slate-700 bg-white hover:bg-[#F7F9F2] border border-slate-300 rounded-xl transition whitespace-nowrap disabled:opacity-50"
+            onClick={() => setStaffScope('ALL')}
+            className={`flex-1 sm:flex-initial min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs sm:text-sm rounded-xl transition tabular-nums ${
+              staffScope === 'ALL'
+                ? 'bg-slate-800 text-white font-bold shadow-xs'
+                : 'text-slate-600 hover:bg-[#F7F9F2] font-semibold'
+            }`}
           >
-            <Download className="w-4 h-4 text-[#5E217A]" />
-            <span>
-              Export{selectedClients.length > 0 ? ` (${selectedClients.length})` : ''}
-            </span>
+            <Users className="w-4 h-4" />
+            <span>Semua ({clients.length})</span>
           </button>
-        </div>
-      </div>
-
-      {/* Pilihan Tampilan Khusus Staf: Milik Akun Saya vs Keseluruhan + Keterangan Warna Peran */}
-      {!isSuperAdmin && (
-        <div className="bg-white p-3 sm:p-3.5 rounded-2xl border border-slate-200 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="inline-flex flex-wrap items-center gap-1.5 bg-[#F7F9F2] p-1 rounded-xl w-full sm:w-auto">
-            <button
-              type="button"
-              onClick={() => setStaffScope('MINE')}
-              className={`flex-1 sm:flex-initial min-h-[40px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs sm:text-sm rounded-lg transition tabular-nums ${
-                staffScope === 'MINE'
-                  ? 'bg-[#6AAE1F] text-white font-bold shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900 font-semibold'
-              }`}
-            >
-              <UserCheck className="w-4 h-4 shrink-0" />
-              <span>Milik Akun Saya ({mineClientsCount})</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setStaffScope('ALL')}
-              className={`flex-1 sm:flex-initial min-h-[40px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs sm:text-sm rounded-lg transition tabular-nums ${
-                staffScope === 'ALL'
-                  ? 'bg-[#5E217A] text-white font-bold shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900 font-semibold'
-              }`}
-            >
-              <Users className="w-4 h-4 shrink-0" />
-              <span>Keseluruhan ({clients.length})</span>
-            </button>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#8CC63F]/15 text-[#3E1252] border border-[#8CC63F]/50">
-              <span className="w-2.5 h-2.5 rounded-full bg-[#6AAE1F]" />
-              Konselor
-            </span>
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-purple-50 text-[#5E217A] border border-purple-200">
-              <span className="w-2.5 h-2.5 rounded-full bg-[#5E217A]" />
-              Asisten Konselor
-            </span>
-          </div>
         </div>
       )}
 
-      {/* 4 Kartu Statistik Atas */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <button
-          type="button"
-          onClick={() => setCardFilter('ALL')}
-          className={`text-left p-4 sm:p-5 rounded-2xl transition flex items-center justify-between gap-3 bg-[#6AAE1F] text-white ${
-            cardFilter === 'ALL'
-              ? 'ring-2 ring-offset-2 ring-[#6AAE1F] shadow-md'
-              : 'opacity-95 hover:opacity-100 shadow-xs'
-          }`}
-        >
-          <div className="min-w-0">
-            <p className="text-xs font-semibold text-lime-50">Total Klien</p>
-            <p className="text-2xl sm:text-3xl font-extrabold font-mono tabular-nums mt-1">
-              {isLoading ? '—' : stats.total}
-            </p>
-          </div>
-          <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-white/20 flex items-center justify-center shrink-0">
-            <Users className="w-5 h-5" />
-          </div>
-        </button>
+      {/* Saringan Aktif / Pulang + Pencarian */}
+      <div className="bg-white p-3 rounded-2xl border border-slate-200 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="inline-flex bg-[#F7F9F2] p-1 rounded-xl gap-1 w-full sm:w-auto">
+          <button
+            type="button"
+            onClick={() => setStatusTab('AKTIF')}
+            className={`flex-1 sm:flex-initial min-h-[40px] px-5 py-2 text-xs sm:text-sm rounded-lg font-bold transition tabular-nums ${
+              statusTab === 'AKTIF'
+                ? 'bg-[#5E217A] text-white shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Aktif ({activeCount})
+          </button>
+          <button
+            type="button"
+            onClick={() => setStatusTab('PULANG')}
+            className={`flex-1 sm:flex-initial min-h-[40px] px-5 py-2 text-xs sm:text-sm rounded-lg font-bold transition tabular-nums ${
+              statusTab === 'PULANG'
+                ? 'bg-[#5E217A] text-white shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Pulang ({dischargedCount})
+          </button>
+        </div>
 
-        <button
-          type="button"
-          onClick={() => setCardFilter('AKTIF')}
-          className={`text-left p-4 sm:p-5 rounded-2xl bg-white transition flex items-center justify-between gap-3 ${
-            cardFilter === 'AKTIF'
-              ? 'border-2 border-[#6AAE1F] ring-2 ring-[#8CC63F]/20 shadow-sm'
-              : 'border border-slate-200 hover:border-[#8CC63F] shadow-xs'
-          }`}
-        >
-          <div className="min-w-0">
-            <p className="text-xs font-semibold text-slate-600">Klien Aktif</p>
-            <p className="text-2xl sm:text-3xl font-extrabold text-[#6AAE1F] font-mono tabular-nums mt-1">
-              {isLoading ? '—' : stats.aktif}
-            </p>
-          </div>
-          <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-[#8CC63F]/15 text-[#6AAE1F] flex items-center justify-center shrink-0">
-            <HeartPulse className="w-5 h-5" />
-          </div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setCardFilter('PULANG_CEPAT')}
-          className={`text-left p-4 sm:p-5 rounded-2xl bg-white transition flex items-center justify-between gap-3 ${
-            cardFilter === 'PULANG_CEPAT'
-              ? 'border-2 border-rose-600 ring-2 ring-rose-500/15 shadow-sm'
-              : 'border border-rose-200 hover:border-rose-400 shadow-xs'
-          }`}
-        >
-          <div className="min-w-0">
-            <p className="text-xs font-semibold text-rose-700">Pulang Cepat</p>
-            <p className="text-2xl sm:text-3xl font-extrabold text-rose-600 font-mono tabular-nums mt-1">
-              {isLoading ? '—' : stats.pulangCepat}
-            </p>
-          </div>
-          <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
-            <AlertTriangle className="w-5 h-5" />
-          </div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setCardFilter('KLIEN_BARU')}
-          className={`text-left p-4 sm:p-5 rounded-2xl bg-white transition flex items-center justify-between gap-3 ${
-            cardFilter === 'KLIEN_BARU'
-              ? 'border-2 border-[#5E217A] ring-2 ring-[#5E217A]/15 shadow-sm'
-              : 'border border-[#5E217A]/30 hover:border-[#5E217A] shadow-xs'
-          }`}
-        >
-          <div className="min-w-0">
-            <p className="text-xs font-semibold text-[#5E217A]">Klien Baru</p>
-            <p className="text-2xl sm:text-3xl font-extrabold text-[#5E217A] font-mono tabular-nums mt-1">
-              {isLoading ? '—' : stats.klienBaru}
-            </p>
-          </div>
-          <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-purple-50 text-[#5E217A] flex items-center justify-center shrink-0">
-            <UserCheck className="w-5 h-5" />
-          </div>
-        </button>
-      </div>
-
-      {/* Filter Bar Rapi */}
-      <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 items-end">
-          <div>
-            <label
-              htmlFor="dash-filter-nama"
-              className="block text-[11px] font-semibold text-slate-600 mb-1"
-            >
-              Nama
-            </label>
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                id="dash-filter-nama"
-                type="search"
-                value={filterNama}
-                onChange={(e) => setFilterNama(e.target.value)}
-                placeholder="Nama klien..."
-                className="w-full pl-8 pr-3 py-2 text-xs sm:text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#8CC63F]"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label
-              htmlFor="dash-filter-rm"
-              className="block text-[11px] font-semibold text-slate-600 mb-1"
-            >
-              No. RM
-            </label>
-            <input
-              id="dash-filter-rm"
-              type="search"
-              value={filterRm}
-              onChange={(e) => setFilterRm(e.target.value)}
-              placeholder="NAI/L/..."
-              className="w-full px-3 py-2 text-xs sm:text-sm font-mono border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#8CC63F]"
-            />
-          </div>
-
-          <div>
-            <label
-              htmlFor="dash-filter-konselor"
-              className="block text-[11px] font-semibold text-slate-600 mb-1"
-            >
-              Konselor
-            </label>
-            <select
-              id="dash-filter-konselor"
-              value={filterKonselor}
-              onChange={(e) => setFilterKonselor(e.target.value)}
-              className="w-full px-3 py-2 text-xs sm:text-sm border border-slate-300 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-[#8CC63F]"
-            >
-              <option value="">Semua Konselor</option>
-              {konselorOptions.map((k) => (
-                <option key={k} value={k}>
-                  {k}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label
-              htmlFor="dash-filter-status"
-              className="block text-[11px] font-semibold text-slate-600 mb-1"
-            >
-              Status
-            </label>
-            <select
-              id="dash-filter-status"
-              value={filterStatus}
-              onChange={(e) => setFilterStatus(e.target.value as '' | ClientLifecycleStatus)}
-              className="w-full px-3 py-2 text-xs sm:text-sm border border-slate-300 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-[#8CC63F]"
-            >
-              <option value="">Semua Status</option>
-              <option value="AKTIF">Aktif</option>
-              <option value="OBSERVASI">Dalam Observasi</option>
-              <option value="PULANG_CEPAT">Pulang Cepat</option>
-              <option value="SUDAH_PULANG">Sudah Pulang</option>
-            </select>
-          </div>
-
-          <div>
-            <label
-              htmlFor="dash-filter-tanggal"
-              className="block text-[11px] font-semibold text-slate-600 mb-1"
-            >
-              Tanggal
-            </label>
-            <input
-              id="dash-filter-tanggal"
-              type="date"
-              value={filterTanggal}
-              onChange={(e) => setFilterTanggal(e.target.value)}
-              className="w-full px-3 py-2 text-xs sm:text-sm font-mono tabular-nums border border-slate-300 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-[#8CC63F]"
-            />
-          </div>
-
-          <div>
-            <button
-              type="button"
-              onClick={clearFilters}
-              disabled={!hasActiveFilter}
-              className="w-full min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition disabled:opacity-45"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Reset</span>
-            </button>
-          </div>
+        <div className="relative flex-1 sm:max-w-xs">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Cari nama, RM, asal, konselor..."
+            className="w-full min-h-[40px] pl-9 pr-3 py-2 text-xs sm:text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#5E217A]"
+          />
         </div>
       </div>
 
-      {/* Kontainer Daftar Klien (HP Kartu / Laptop Tabel) */}
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-        <div className="px-4 sm:px-5 py-3.5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <h3 className="text-sm sm:text-base font-bold text-slate-900">
-              Daftar Klien
-            </h3>
-            <span className="text-xs font-mono tabular-nums text-slate-500">
-              ({filteredClients.length})
-            </span>
-          </div>
-
-          {isSuperAdmin && selectedClients.length > 0 && (
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold text-[#5E217A] tabular-nums">
-                {selectedClients.length} dipilih
-              </span>
-              <button
-                type="button"
-                onClick={() => onBulkDeleteClients(selectedClients)}
-                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg transition"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>Hapus Terpilih</span>
-              </button>
-            </div>
-          )}
-        </div>
-
-        {/* Loading */}
-        {isLoading && (
-          <div className="p-5 grid grid-cols-1 md:grid-cols-3 gap-3">
-            {Array.from({ length: 6 }).map((_, idx) => (
-              <div
-                key={idx}
-                className="border border-slate-200 rounded-xl p-4 animate-pulse space-y-2.5"
-              >
-                <div className="h-4 bg-slate-200 rounded w-2/3" />
-                <div className="h-3 bg-slate-100 rounded w-1/2" />
-                <div className="h-3 bg-slate-100 rounded w-1/3" />
-              </div>
-            ))}
-          </div>
-        )}
-
-        {/* Error */}
-        {!isLoading && error && (
-          <div className="py-12 px-4 text-center space-y-3">
-            <div className="w-12 h-12 rounded-full bg-rose-50 text-rose-600 flex items-center justify-center mx-auto">
-              <AlertTriangle className="w-6 h-6" />
-            </div>
-            <p className="text-sm font-semibold text-slate-800">Gagal memuat data klien</p>
-            <p className="text-xs text-slate-500 max-w-md mx-auto">{error}</p>
-            <button
-              type="button"
-              onClick={onRetry}
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#8CC63F] hover:bg-[#6AAE1F] rounded-xl"
+      {/* Loading */}
+      {isLoading && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+          {Array.from({ length: 4 }).map((_, idx) => (
+            <div
+              key={idx}
+              className="bg-white border border-slate-200 rounded-2xl p-5 animate-pulse space-y-3"
             >
-              <RefreshCw className="w-3.5 h-3.5" />
-              <span>Coba Lagi</span>
-            </button>
-          </div>
-        )}
-
-        {/* Empty */}
-        {!isLoading && !error && filteredClients.length === 0 && (
-          <div className="py-12 px-4 text-center space-y-2">
-            <div className="w-12 h-12 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center mx-auto">
-              <FolderOpen className="w-6 h-6" />
+              <div className="h-5 bg-slate-200 rounded w-1/2" />
+              <div className="h-3.5 bg-slate-100 rounded w-2/3" />
+              <div className="h-3.5 bg-slate-100 rounded w-1/3" />
+              <div className="h-10 bg-slate-100 rounded-xl w-full mt-2" />
             </div>
-            <p className="text-sm font-semibold text-slate-800">
-              {hasActiveFilter ? 'Tidak ada klien yang cocok dengan filter' : 'Belum ada data klien'}
-            </p>
-            {hasActiveFilter && (
-              <button
-                type="button"
-                onClick={clearFilters}
-                className="mt-2 px-4 py-2 text-xs font-semibold text-[#5E217A] bg-purple-50 hover:bg-purple-100 rounded-xl"
-              >
-                Reset Filter
-              </button>
-            )}
+          ))}
+        </div>
+      )}
+
+      {/* Error */}
+      {!isLoading && error && (
+        <div className="bg-white rounded-2xl border border-rose-200 py-10 px-4 text-center space-y-3">
+          <div className="w-12 h-12 rounded-full bg-rose-50 text-rose-600 flex items-center justify-center mx-auto">
+            <AlertTriangle className="w-6 h-6" />
           </div>
-        )}
+          <p className="text-sm font-bold text-slate-800">Gagal memuat data klien</p>
+          <p className="text-xs text-slate-500 max-w-md mx-auto">{error}</p>
+          <button
+            type="button"
+            onClick={onRetry}
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-bold text-white bg-[#6AAE1F] hover:bg-[#5B9819] rounded-xl"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>Coba Lagi</span>
+          </button>
+        </div>
+      )}
 
-        {/* HP PORTRAIT: Daftar Kartu (TANPA FOTO) */}
-        {!isLoading && !error && filteredClients.length > 0 && (
-          <div className="md:hidden p-3.5 space-y-3 bg-[#F7F9F2]/60">
-            {mobileCardClients.length === 0 ? (
-              <p className="text-center text-xs text-slate-500 py-6">
-                Belum ada klien yang ditugaskan untuk akun Anda.
-              </p>
-            ) : (
-              mobileCardClients.map((client, idx) => {
-                const namaSementara =
-                  formatCellValue(client['NAMA SEMENTARA']) ||
-                  getClientDisplayName(client) ||
-                  'Tanpa Nama';
-                const rm = formatCellValue(client['NO REKAM MEDIS']) || 'Belum ada No. RM';
-                const konselor = formatCellValue(client['NAMA KONSELOR']) || 'Belum ditentukan';
-                const asstKonselor = formatCellValue(client['ASST. KONSELOR']);
-                const statusInfo = getClientStatusInfo(client, todayIso);
-                const discharged = isClientDischarged(client);
-                const staffRole =
-                  !isSuperAdmin && getStaffRoleForClient
-                    ? getStaffRoleForClient(client)
-                    : null;
-                const canView =
-                  isSuperAdmin ||
-                  (canViewDetailClient ? canViewDetailClient(client) : canEditClient(client));
-                const canEdit = !discharged && canEditClient(client);
+      {/* Empty */}
+      {!isLoading && !error && enrichedClients.length === 0 && (
+        <div className="bg-white rounded-2xl border border-slate-200 py-12 px-4 text-center space-y-2">
+          <FolderOpen className="w-10 h-10 text-slate-300 mx-auto" />
+          <p className="text-sm font-bold text-slate-800">
+            {searchQuery
+              ? 'Tidak ada klien yang cocok dengan pencarian'
+              : statusTab === 'AKTIF'
+                ? 'Tidak ada klien aktif'
+                : 'Belum ada klien yang pulang'}
+          </p>
+        </div>
+      )}
 
-                const cardSurfaceClass =
-                  staffRole === 'ASISTEN'
-                    ? 'bg-purple-50/80 border-[#5E217A]/35'
-                    : staffRole === 'KONSELOR'
-                      ? 'bg-[#8CC63F]/10 border-[#6AAE1F]/40'
-                      : 'bg-white border-slate-200';
+      {/* Daftar Kartu Klien (hanya 2 tombol: Pengingat & Data Klien) */}
+      {!isLoading && !error && enrichedClients.length > 0 && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+          {enrichedClients.map(({ client, tahapanInfo, cardKey, decision }) => {
+            const nama =
+              getClientDisplayName(client) ||
+              formatCellValue(client['NAMA SEMENTARA']) ||
+              'Tanpa Nama';
+            const rm = formatCellValue(client['NO REKAM MEDIS']) || 'Belum ada No. RM';
+            const arrivalRaw = getTanggalKedatanganRaw(client);
+            const arrivalIso = toDateInputValue(arrivalRaw);
+            const arrivalDisplay = formatIsoToDdMmYyyy(arrivalIso) || '-';
+            const asal = formatCellValue(client['SUMBER PASIEN']) || '-';
+            const statusTat = formatCellValue(client['TAT / TAT MEDIS']) || '-';
+            const konselor = formatCellValue(client['NAMA KONSELOR']) || 'Belum ditentukan';
+            const asisten = formatCellValue(client['ASST. KONSELOR']);
+            const discharged = isClientDischarged(client);
+            const dischargeIso = toDateInputValue(client['TANGGAL KEPULANGAN']);
+            const dischargeDisplay = formatIsoToDdMmYyyy(dischargeIso) || '-';
+            const dischargeDays = discharged
+              ? getDischargeDurationDays(arrivalIso, dischargeIso)
+              : null;
+            const careDayInfo = !discharged ? getRunningCareDayInfo(arrivalIso, todayIso) : null;
 
-                return (
-                  <article
-                    key={`${rm}-${namaSementara}-${idx}`}
-                    className={`rounded-2xl border p-4 shadow-xs space-y-3 ${cardSurfaceClass}`}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <h4 className="text-sm font-bold text-slate-900 truncate">
-                            {namaSementara}
-                          </h4>
-                          {staffRole === 'KONSELOR' && (
-                            <span className="px-2 py-0.5 text-[10px] font-bold rounded-md bg-[#8CC63F]/20 text-[#3E1252] border border-[#6AAE1F]/40">
-                              Konselor
-                            </span>
-                          )}
-                          {staffRole === 'ASISTEN' && (
-                            <span className="px-2 py-0.5 text-[10px] font-bold rounded-md bg-purple-100 text-[#5E217A] border border-purple-200">
-                              Asisten Konselor
-                            </span>
-                          )}
+            const isExpanded = Boolean(expandedKeys[cardKey]);
+            const assignedRole = effectiveStaff
+              ? getStaffAssignmentRoleForClient(client, effectiveStaff)
+              : null;
+            const canCheckSteps = Boolean(
+              onSaveTahapanStep &&
+                (isSuperAdmin || assignedRole === 'KONSELOR' || assignedRole === 'ASISTEN')
+            );
+
+            const isBelumDitangani =
+              !discharged &&
+              !hasClientAssignedAssistant(client) &&
+              Boolean(String(client['NAMA KONSELOR'] || '').trim()) &&
+              (!decision || decision.status === 'belum_ditangani');
+
+            const statusToneClass =
+              tahapanInfo.statusTone === 'merah'
+                ? 'bg-rose-50 text-rose-700 border-rose-200'
+                : tahapanInfo.statusTone === 'kuning'
+                  ? 'bg-amber-50 text-amber-800 border-amber-300'
+                  : tahapanInfo.statusTone === 'hijau'
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                    : 'bg-slate-50 text-slate-700 border-slate-200';
+
+            const borderClass =
+              !discharged && tahapanInfo.statusTone === 'merah'
+                ? 'border-rose-300'
+                : !discharged && tahapanInfo.statusTone === 'kuning'
+                  ? 'border-amber-300'
+                  : 'border-slate-200';
+
+            return (
+              <article
+                key={cardKey}
+                className={`bg-white rounded-2xl border ${borderClass} shadow-xs overflow-hidden flex flex-col justify-between`}
+              >
+                <div className="p-4 sm:p-5 space-y-3">
+                  {/* Baris Nama + No RM + Kemajuan Tahapan */}
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <h3 className="text-base font-bold text-slate-900 leading-snug break-words">
+                        {nama}
+                      </h3>
+                      <p className="text-xs font-mono font-semibold text-[#5E217A] tabular-nums mt-0.5">
+                        {rm}
+                      </p>
+                    </div>
+                    <span className="shrink-0 text-xs font-bold font-mono tabular-nums text-slate-700 bg-slate-100 border border-slate-200 px-2.5 py-1 rounded-lg">
+                      {tahapanInfo.doneCount}/{tahapanInfo.totalCount} selesai
+                    </span>
+                  </div>
+
+                  {/* Info ringkas */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 text-xs text-slate-600 pt-2 border-t border-slate-100">
+                    <div>
+                      <span className="text-slate-400">Kedatangan:</span>{' '}
+                      <strong className="font-mono text-slate-800 tabular-nums">
+                        {arrivalDisplay}
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="text-slate-400">Status:</span>{' '}
+                      <strong className="text-slate-800">{statusTat}</strong>
+                    </div>
+                    <div className="sm:col-span-2">
+                      <span className="text-slate-400">Asal:</span>{' '}
+                      <strong className="text-slate-800">{asal}</strong>
+                    </div>
+                    {assignedRole === 'ASISTEN' && !isSuperAdmin ? (
+                      <div className="sm:col-span-2">
+                        <span className="text-slate-400">Asisten Konselor:</span>{' '}
+                        <strong className="text-[#5E217A]">
+                          {asisten || effectiveStaff?.name || '-'}
+                        </strong>
+                      </div>
+                    ) : (
+                      <>
+                        <div>
+                          <span className="text-slate-400">Konselor:</span>{' '}
+                          <strong className="text-slate-800">{konselor}</strong>
                         </div>
-                        <p className="text-xs font-mono font-semibold text-[#5E217A] tabular-nums mt-0.5">
-                          {rm}
-                        </p>
-                      </div>
-                      <div className="flex flex-col items-end gap-1 shrink-0">
-                        <span
-                          className={`px-2.5 py-0.5 text-[11px] font-bold rounded-lg whitespace-nowrap ${statusInfo.badgeClass}`}
-                        >
-                          {statusInfo.label}
-                        </span>
-                        {(() => {
-                          const syncStat = getClientStatus(client['NO REKAM MEDIS']);
-                          if (syncStat.status === 'pending') {
-                            return (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold rounded-md bg-amber-100 text-amber-800 border border-amber-300 whitespace-nowrap">
-                                <Clock className="w-3 h-3" />
-                                Pending ({syncStat.pendingCount})
-                              </span>
-                            );
-                          }
-                          if (syncStat.status === 'sent') {
-                            return (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold rounded-md bg-[#8CC63F]/20 text-[#3E1252] border border-[#6AAE1F]/40 whitespace-nowrap">
-                                <CheckCircle2 className="w-3 h-3 text-[#6AAE1F]" />
-                                Terkirim
-                              </span>
-                            );
-                          }
-                          return null;
-                        })()}
-                      </div>
-                    </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0 truncate">
+                            {asisten ? (
+                              <>
+                                <span className="text-slate-400">Asisten:</span>{' '}
+                                <strong className="text-[#5E217A]">{asisten}</strong>
+                              </>
+                            ) : (
+                              <span className="text-slate-400">Tanpa asisten</span>
+                            )}
+                          </div>
+                          {!discharged &&
+                            onManageAssistant &&
+                            (isSuperAdmin || assignedRole === 'KONSELOR') && (
+                              <button
+                                type="button"
+                                onClick={() => onManageAssistant(client)}
+                                className="shrink-0 text-[11px] font-bold text-[#5E217A] hover:underline"
+                              >
+                                {asisten ? 'Ganti / Lepas' : 'Pilih Asisten'}
+                              </button>
+                            )}
+                        </div>
+                      </>
+                    )}
+                  </div>
 
-                    <div className="flex flex-col gap-0.5 text-xs text-slate-600 pt-2 border-t border-slate-200/70">
-                      <span className="truncate">
-                        Konselor: <strong className="text-slate-800">{konselor}</strong>
-                      </span>
-                      {asstKonselor && (
-                        <span className="truncate text-[11px] text-[#5E217A] font-medium">
-                          Asisten: <strong>{asstKonselor}</strong>
-                        </span>
-                      )}
-                      {(() => {
-                        const summary = getClientTahapanSummaryText(
-                          client,
-                          tahapanRows,
-                          tahapanDecisions,
-                          todayIso
-                        );
-                        if (!summary) return null;
-                        const toneCls =
-                          summary.tone === 'merah'
-                            ? 'text-rose-700 bg-rose-50 border-rose-200'
-                            : summary.tone === 'kuning'
-                              ? 'text-amber-800 bg-amber-50 border-amber-200'
-                              : summary.tone === 'hijau'
-                                ? 'text-[#3E1252] bg-[#8CC63F]/15 border-[#6AAE1F]/40'
-                                : summary.tone === 'abu'
-                                  ? 'text-slate-600 bg-slate-100 border-slate-200'
-                                  : 'text-slate-700 bg-slate-50 border-slate-200';
-                        return (
-                          <span
-                            className={`mt-1 inline-flex w-fit items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold ${toneCls}`}
-                          >
-                            {summary.text}
-                          </span>
-                        );
-                      })()}
-                    </div>
-
-                    <div className="flex items-center justify-end gap-2">
-                      {canView ? (
-                        <button
-                          type="button"
-                          onClick={() => onSelectClient(client)}
-                          className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#5E217A] bg-white border border-[#5E217A]/30 hover:bg-purple-50 rounded-xl transition"
-                        >
-                          <Eye className="w-3.5 h-3.5" />
-                          <span>Lihat</span>
-                        </button>
-                      ) : (
-                        <span className="text-[11px] text-slate-400 px-2 py-1">Nama saja</span>
-                      )}
-                      {canEdit && (
-                        <button
-                          type="button"
-                          onClick={() => onEditClient(client)}
-                          className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 hover:bg-amber-100 rounded-xl transition"
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                          <span>Edit</span>
-                        </button>
-                      )}
-                      {isSuperAdmin && (
-                        <button
-                          type="button"
-                          onClick={() => onDeleteClient(client)}
-                          className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 rounded-xl transition"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          <span>Hapus</span>
-                        </button>
-                      )}
-                    </div>
-                  </article>
-                );
-              })
-            )}
-          </div>
-        )}
-
-        {/* LAPTOP WIDE: Tabel Besar (TANPA FOTO) */}
-        {!isLoading && !error && filteredClients.length > 0 && (
-          <div className="hidden md:block overflow-x-auto max-h-[65vh] overflow-y-auto">
-            <table className="w-full text-left border-collapse text-sm">
-              <thead className="sticky top-0 z-10 bg-[#F7F9F2] border-b border-slate-200 text-xs font-bold text-slate-600 uppercase tracking-wider">
-                <tr>
-                  {isSuperAdmin && (
-                    <th className="py-3.5 px-4 w-10 text-center">
-                      <button
-                        type="button"
-                        onClick={toggleSelectAllFiltered}
-                        aria-label="Pilih semua baris"
-                        className="inline-flex items-center justify-center text-slate-500 hover:text-[#5E217A]"
-                      >
-                        {allFilteredSelected ? (
-                          <CheckSquare className="w-4 h-4 text-[#6AAE1F]" />
-                        ) : (
-                          <Square className="w-4 h-4" />
-                        )}
-                      </button>
-                    </th>
+                  {/* Lama perawatan berjalan (Aktif) atau informasi kepulangan (Pulang) */}
+                  {!discharged && careDayInfo && (
+                    <p
+                      className={`text-xs font-semibold ${
+                        careDayInfo.isOverMin ? 'text-[#5E217A]' : 'text-slate-700'
+                      }`}
+                    >
+                      {careDayInfo.label}
+                    </p>
                   )}
-                  <th className="py-3.5 px-4">Nama Sementara</th>
-                  <th className="py-3.5 px-4">No. RM</th>
-                  <th className="py-3.5 px-4">Konselor &amp; Asisten</th>
-                  <th className="py-3.5 px-4">Status</th>
-                  <th className="py-3.5 px-4">Tanggal Kedatangan</th>
-                  <th className="py-3.5 px-4 text-right">Aksi</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filteredClients.map((client, idx) => {
-                  const namaSementara =
-                    formatCellValue(client['NAMA SEMENTARA']) ||
-                    getClientDisplayName(client) ||
-                    'Tanpa Nama';
-                  const rm = formatCellValue(client['NO REKAM MEDIS']) || '-';
-                  const konselor = formatCellValue(client['NAMA KONSELOR']) || '-';
-                  const asstKonselor = formatCellValue(client['ASST. KONSELOR']);
-                  const tglDatang = formatCellValue(getTanggalKedatanganRaw(client), true) || '-';
-                  const statusInfo = getClientStatusInfo(client, todayIso);
-                  const discharged = isClientDischarged(client);
-                  const staffRole =
-                    !isSuperAdmin && getStaffRoleForClient
-                      ? getStaffRoleForClient(client)
-                      : null;
-                  const canView =
-                    isSuperAdmin ||
-                    (canViewDetailClient ? canViewDetailClient(client) : canEditClient(client));
-                  const canEdit = !discharged && canEditClient(client);
-                  const isSelected = selectedSet.has(client);
 
-                  const rowClass = isSelected
-                    ? 'bg-[#8CC63F]/15 hover:bg-[#8CC63F]/20'
-                    : staffRole === 'ASISTEN'
-                      ? 'bg-purple-50/75 hover:bg-purple-100/60 transition-colors'
-                      : staffRole === 'KONSELOR'
-                        ? 'bg-[#8CC63F]/10 hover:bg-[#8CC63F]/15 transition-colors'
-                        : 'hover:bg-[#F7F9F2]/80 transition-colors';
-
-                  return (
-                    <tr key={`${rm}-${namaSementara}-${idx}`} className={rowClass}>
-                      {isSuperAdmin && (
-                        <td className="py-3 px-4 text-center">
-                          <input
-                            type="checkbox"
-                            checked={isSelected}
-                            onChange={() => toggleSelectOne(client)}
-                            aria-label={`Pilih ${namaSementara}`}
-                            className="w-4 h-4 rounded border-slate-300 text-[#6AAE1F] focus:ring-[#8CC63F] cursor-pointer"
-                          />
-                        </td>
+                  {discharged && (
+                    <div className="rounded-xl bg-[#F7F9F2] border border-slate-200 px-3 py-2 space-y-1">
+                      <p className="text-xs font-bold text-slate-900">
+                        Pulang {dischargeDisplay}
+                        {dischargeDays !== null ? `, lama perawatan ${dischargeDays} hari` : ''}
+                      </p>
+                      {dischargeDays !== null && (
+                        <p
+                          className={`text-xs font-semibold ${
+                            dischargeDays >= MIN_CARE_DAYS
+                              ? 'text-emerald-700'
+                              : 'text-amber-700'
+                          }`}
+                        >
+                          {dischargeDays >= MIN_CARE_DAYS
+                            ? 'Memenuhi minimal 28 hari'
+                            : `Di bawah minimal 28 hari (kurang ${MIN_CARE_DAYS - dischargeDays} hari)`}
+                        </p>
                       )}
-                      <td className="py-3 px-4 font-semibold text-slate-900">
-                        {canView ? (
+                    </div>
+                  )}
+
+                  {/* Label status tahapan (hanya untuk klien aktif) */}
+                  {!discharged && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={`inline-flex items-center rounded-lg border px-2.5 py-1 text-xs font-bold ${statusToneClass}`}
+                      >
+                        {tahapanInfo.statusLabel}
+                      </span>
+                      {isSuperAdmin && isBelumDitangani && (
+                        <span className="inline-flex items-center rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-800">
+                          Belum Ditangani
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Dua tombol saja: Pengingat & Data Klien */}
+                  <div className="grid grid-cols-2 gap-2.5 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => toggleExpand(cardKey)}
+                      className={`min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-bold rounded-xl border transition ${
+                        isExpanded
+                          ? 'bg-rose-700 text-white border-rose-700 shadow-xs'
+                          : 'bg-rose-600 text-white border-rose-600 hover:bg-rose-700 shadow-xs'
+                      }`}
+                    >
+                      <Bell className="w-4 h-4 shrink-0" />
+                      <span>Pengingat</span>
+                      {isExpanded ? (
+                        <ChevronUp className="w-3.5 h-3.5 shrink-0" />
+                      ) : (
+                        <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => openDataKlienModal(client)}
+                      className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-bold text-slate-800 bg-white border border-slate-300 hover:bg-[#F7F9F2] rounded-xl transition"
+                    >
+                      <span>Data Klien</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Panel Pengingat (memanjang di dalam kartu) */}
+                {isExpanded && (
+                  <div className="border-t border-slate-200 bg-[#F7F9F2]/70 px-4 sm:px-5 py-3.5 space-y-3">
+                    {!String(client['NO REKAM MEDIS'] || '').trim() ? (
+                      <p className="text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-3">
+                        Lengkapi Nomor RM di menu Data Klien terlebih dahulu agar centang tahapan dapat disimpan.
+                      </p>
+                    ) : (
+                      <>
+                        <ul className="divide-y divide-slate-200/80 bg-white rounded-xl border border-slate-200 overflow-hidden">
+                          {tahapanInfo.visibleSteps.map((step) => {
+                            const stepLockId = `${cardKey}:${step.def.key}`;
+                            const isSavingThis = savingStepKey === stepLockId;
+                            const isAutoAssist =
+                              step.def.key === 'assist' && Boolean(step.actualDateIso);
+                            const doneLate = !isAutoAssist && isStepDoneLate(step);
+                            const isEditingDate = editingDateKey === stepLockId;
+                            const daysDiff = step.daysDiff;
+                            const showSoonLabel =
+                              !step.checked &&
+                              step.status !== 'cukup_1x' &&
+                              daysDiff !== null &&
+                              daysDiff >= 0 &&
+                              daysDiff <= 3;
+                            const showLateLabel =
+                              !step.checked &&
+                              step.status !== 'cukup_1x' &&
+                              daysDiff !== null &&
+                              daysDiff < 0;
+
+                            return (
+                              <li
+                                key={step.def.key}
+                                className="flex items-center justify-between gap-2.5 px-3 py-2.5"
+                              >
+                                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                                  <button
+                                    type="button"
+                                    disabled={!canCheckSteps || isSavingThis || isAutoAssist}
+                                    onClick={() => {
+                                      if (isAutoAssist) return;
+                                      void handleStepCircleClick({
+                                        client,
+                                        cardKey,
+                                        stepKey: step.def.key,
+                                        currentlyChecked: step.checked,
+                                      });
+                                    }}
+                                    aria-label={
+                                      isAutoAssist
+                                        ? `${step.def.label} otomatis tercentang`
+                                        : step.checked
+                                          ? `Batalkan ${step.def.label}`
+                                          : `Tandai selesai ${step.def.label}`
+                                    }
+                                    className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 transition border-2 ${
+                                      step.checked
+                                        ? doneLate
+                                          ? 'bg-rose-500 border-rose-600 text-white'
+                                          : 'bg-emerald-500 border-emerald-600 text-white'
+                                        : step.status === 'cukup_1x'
+                                          ? 'bg-[#5E217A]/15 border-[#5E217A]/50 text-[#5E217A]'
+                                          : 'bg-white border-slate-300 hover:border-[#6AAE1F]'
+                                    } ${isAutoAssist ? 'cursor-default' : 'disabled:opacity-60 disabled:cursor-not-allowed'}`}
+                                  >
+                                    {isSavingThis ? (
+                                      <Loader2 className="w-3 h-3 animate-spin" />
+                                    ) : step.checked || step.status === 'cukup_1x' ? (
+                                      <Check className="w-3.5 h-3.5" strokeWidth={3} />
+                                    ) : null}
+                                  </button>
+
+                                  <div className="min-w-0 flex-1">
+                                    <p className="text-xs sm:text-sm font-semibold text-slate-800 leading-snug">
+                                      {step.def.label}
+                                    </p>
+                                    {isAutoAssist && (
+                                      <p className="text-[11px] font-semibold text-emerald-700">
+                                        Otomatis sama dgn Tgl Kedatangan
+                                      </p>
+                                    )}
+                                    {!isAutoAssist && step.status === 'cukup_1x' && (
+                                      <p className="text-[11px] font-semibold text-[#5E217A]">
+                                        Cukup 1x
+                                      </p>
+                                    )}
+                                    {!isAutoAssist && !step.checked && showLateLabel && (
+                                      <p className="text-[11px] font-bold text-rose-600">
+                                        {step.def.wajib ? 'Terlambat' : 'Opsional lewat batas'}
+                                      </p>
+                                    )}
+                                    {!isAutoAssist && !step.checked && showSoonLabel && (
+                                      <p className="text-[11px] font-bold text-amber-700">
+                                        {daysDiff === 0
+                                          ? 'Batas hari ini'
+                                          : `Sisa ${daysDiff} hari`}
+                                      </p>
+                                    )}
+                                  </div>
+                                </div>
+
+                                <div className="shrink-0 text-right">
+                                  {step.checked ? (
+                                    !isAutoAssist && isEditingDate && canCheckSteps ? (
+                                      <input
+                                        type="date"
+                                        autoFocus
+                                        defaultValue={step.actualDateIso || todayIso}
+                                        onBlur={(e) => {
+                                          const val = e.target.value;
+                                          if (val && val !== step.actualDateIso) {
+                                            void handleStepDateChange({
+                                              client,
+                                              cardKey,
+                                              stepKey: step.def.key,
+                                              newDate: val,
+                                            });
+                                          } else {
+                                            setEditingDateKey(null);
+                                          }
+                                        }}
+                                        onChange={(e) => {
+                                          const val = e.target.value;
+                                          if (val) {
+                                            void handleStepDateChange({
+                                              client,
+                                              cardKey,
+                                              stepKey: step.def.key,
+                                              newDate: val,
+                                            });
+                                          }
+                                        }}
+                                        className="px-2 py-1 text-xs font-mono border border-[#5E217A] rounded-lg bg-white"
+                                      />
+                                    ) : isAutoAssist ? (
+                                      <span className="text-xs font-mono font-bold tabular-nums px-2 py-1 text-emerald-700">
+                                        {step.actualDateDisplay || '-'}
+                                      </span>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        disabled={!canCheckSteps}
+                                        onClick={() => setEditingDateKey(stepLockId)}
+                                        title="Tekan untuk mengganti tanggal pelaksanaan"
+                                        className={`text-xs font-mono font-bold tabular-nums px-2 py-1 rounded-lg transition ${
+                                          doneLate
+                                            ? 'text-rose-700 hover:bg-rose-50'
+                                            : 'text-emerald-700 hover:bg-emerald-50'
+                                        } disabled:cursor-default`}
+                                      >
+                                        {step.actualDateDisplay || '-'}
+                                      </button>
+                                    )
+                                  ) : (
+                                    <span className="text-xs font-mono text-slate-600 tabular-nums px-2 py-1">
+                                      {step.deadlineDisplay || '-'}
+                                    </span>
+                                  )}
+                                </div>
+                              </li>
+                            );
+                          })}
+                        </ul>
+
+                      </>
+                    )}
+
+                    {/* Tombol Lakukan Tindakan berada di bawah Tahapan Klien */}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenTahapanClient
+                          ? onOpenTahapanClient(client)
+                          : onSelectClient(client)
+                      }
+                      className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-bold text-white bg-[#5E217A] hover:bg-[#3E1252] rounded-xl shadow-xs transition"
+                    >
+                      <ExternalLink className="w-4 h-4 shrink-0" />
+                      <span>Lakukan Tindakan</span>
+                    </button>
+
+                    {/* Bagian paling bawah Pengingat: Tombol Pulangkan Klien / Batalkan Kepulangan */}
+                    {(isSuperAdmin || assignedRole === 'KONSELOR' || assignedRole === 'ASISTEN') &&
+                      (!discharged && onRequestDischarge ? (
+                        <div className="pt-2 border-t border-slate-200/80">
                           <button
                             type="button"
-                            onClick={() => onSelectClient(client)}
-                            className="hover:text-[#5E217A] text-left"
+                            onClick={() => onRequestDischarge(client)}
+                            className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-xl shadow-xs transition"
                           >
-                            {namaSementara}
+                            <LogOut className="w-4 h-4 shrink-0" />
+                            <span>Pulangkan Klien</span>
                           </button>
-                        ) : (
-                          <span>{namaSementara}</span>
-                        )}
-                      </td>
-                      <td className="py-3 px-4 font-mono text-xs font-semibold text-[#5E217A] tabular-nums">
-                        {rm}
-                      </td>
-                      <td className="py-3 px-4 text-slate-700">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-medium text-slate-800">{konselor}</span>
-                          {staffRole === 'KONSELOR' && (
-                            <span className="px-2 py-0.5 text-[10px] font-bold rounded-md bg-[#8CC63F]/20 text-[#3E1252] border border-[#6AAE1F]/40">
-                              Konselor
-                            </span>
-                          )}
-                          {staffRole === 'ASISTEN' && (
-                            <span className="px-2 py-0.5 text-[10px] font-bold rounded-md bg-purple-100 text-[#5E217A] border border-purple-200">
-                              Asisten Konselor
-                            </span>
-                          )}
                         </div>
-                        {asstKonselor && (
-                          <span className="block text-[11px] text-[#5E217A] font-medium mt-0.5">
-                            Asst: {asstKonselor}
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-3 px-4">
-                        <div className="flex flex-col items-start gap-1">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span
-                              className={`inline-flex px-2.5 py-0.5 text-xs font-bold rounded-lg whitespace-nowrap ${statusInfo.badgeClass}`}
-                            >
-                              {statusInfo.label}
-                            </span>
-                            {(() => {
-                              const syncStat = getClientStatus(client['NO REKAM MEDIS']);
-                              if (syncStat.status === 'pending') {
-                                return (
-                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold rounded-md bg-amber-100 text-amber-800 border border-amber-300 whitespace-nowrap">
-                                    <Clock className="w-3 h-3" />
-                                    Pending ({syncStat.pendingCount})
-                                  </span>
-                                );
+                      ) : discharged && onUndoDischarge ? (
+                        <div className="pt-2 border-t border-slate-200/80">
+                          <button
+                            type="button"
+                            disabled={undoingDischargeKey === cardKey}
+                            onClick={async () => {
+                              setUndoingDischargeKey(cardKey);
+                              try {
+                                await onUndoDischarge(client);
+                              } finally {
+                                setUndoingDischargeKey(null);
                               }
-                              if (syncStat.status === 'sent') {
-                                return (
-                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold rounded-md bg-[#8CC63F]/20 text-[#3E1252] border border-[#6AAE1F]/40 whitespace-nowrap">
-                                    <CheckCircle2 className="w-3 h-3 text-[#6AAE1F]" />
-                                    Terkirim
-                                  </span>
-                                );
-                              }
-                              return null;
-                            })()}
-                          </div>
-                          {(() => {
-                            const summary = getClientTahapanSummaryText(
-                              client,
-                              tahapanRows,
-                              tahapanDecisions,
-                              todayIso
-                            );
-                            if (!summary) return null;
-                            const toneCls =
-                              summary.tone === 'merah'
-                                ? 'text-rose-700 bg-rose-50 border-rose-200'
-                                : summary.tone === 'kuning'
-                                  ? 'text-amber-800 bg-amber-50 border-amber-200'
-                                  : summary.tone === 'hijau'
-                                    ? 'text-[#3E1252] bg-[#8CC63F]/15 border-[#6AAE1F]/40'
-                                    : summary.tone === 'abu'
-                                      ? 'text-slate-600 bg-slate-100 border-slate-200'
-                                      : 'text-slate-700 bg-slate-50 border-slate-200';
-                            return (
-                              <span
-                                className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap ${toneCls}`}
-                              >
-                                {summary.text}
-                              </span>
-                            );
-                          })()}
+                            }}
+                            className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-bold text-amber-800 bg-white border-2 border-amber-500 hover:bg-amber-50 rounded-xl transition disabled:opacity-60"
+                          >
+                            {undoingDischargeKey === cardKey ? (
+                              <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                            ) : (
+                              <RotateCcw className="w-4 h-4 shrink-0" />
+                            )}
+                            <span>Batalkan Kepulangan</span>
+                          </button>
                         </div>
-                      </td>
-                      <td className="py-3 px-4 font-mono text-xs text-slate-700 tabular-nums">
-                        {tglDatang}
-                      </td>
-                      <td className="py-3 px-4 text-right">
-                        <div className="inline-flex items-center justify-end gap-1.5">
-                          {canView ? (
-                            <button
-                              type="button"
-                              onClick={() => onSelectClient(client)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#5E217A] bg-white border border-[#5E217A]/30 hover:bg-[#5E217A] hover:text-white rounded-lg transition"
-                            >
-                              <Eye className="w-3.5 h-3.5" />
-                              <span>Lihat</span>
-                            </button>
-                          ) : (
-                            <span className="text-[11px] text-slate-400 px-1.5">Nama saja</span>
-                          )}
-                          {canEdit && (
-                            <button
-                              type="button"
-                              onClick={() => onEditClient(client)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 hover:bg-amber-600 hover:text-white rounded-lg transition"
-                            >
-                              <Pencil className="w-3.5 h-3.5" />
-                              <span>Edit</span>
-                            </button>
-                          )}
-                          {isSuperAdmin && (
-                            <button
-                              type="button"
-                              onClick={() => onDeleteClient(client)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-600 hover:text-white rounded-lg transition"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                              <span>Hapus</span>
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
+                      ) : null)}
+                  </div>
+                )}
+              </article>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 };

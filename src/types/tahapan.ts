@@ -35,6 +35,7 @@ export interface TahapanClientRow {
   nama: string;
   rm: string;
   konselor: string;
+  asisten?: string;
   tglKedatangan: string; // yyyy-MM-dd
   tglKepulangan: string; // yyyy-MM-dd
   totalHari: string | number;
@@ -83,6 +84,23 @@ export interface AssistantAssignmentNotification {
   assignedByName: string;
   createdAt: string;
   rowNumber?: number;
+  acceptedAt?: string;
+}
+
+export type ClientHandlingStatus = 'belum_ditangani' | 'tangani_sendiri' | 'diserahkan_asisten' | 'diterima_asisten';
+
+export interface ClientHandlingDecision {
+  rm: string;
+  clientKey: string;
+  status: ClientHandlingStatus;
+  decidedBy: string;
+  decidedAt: string; // ISO timestamp
+  assignedAssistant?: string;
+  previousAssistant?: string;
+  acceptedByAssistant?: string;
+  acceptedAt?: string;
+  sharedAt?: string;
+  sharedBy?: string;
 }
 
 export const TAHAPAN_STEP_DEFINITIONS: ReadonlyArray<TahapanStepDefinition> = [
@@ -93,8 +111,8 @@ export const TAHAPAN_STEP_DEFINITIONS: ReadonlyArray<TahapanStepDefinition> = [
     offsetDays: 0,
     wajib: true,
     isTahap2: false,
-    dateColLetter: 'H',
-    checkColLetter: 'I',
+    dateColLetter: 'I',
+    checkColLetter: 'J',
     dateField: 'assistDate',
     checkField: 'assistDone',
   },
@@ -105,8 +123,8 @@ export const TAHAPAN_STEP_DEFINITIONS: ReadonlyArray<TahapanStepDefinition> = [
     offsetDays: 3,
     wajib: true,
     isTahap2: false,
-    dateColLetter: 'J',
-    checkColLetter: 'K',
+    dateColLetter: 'K',
+    checkColLetter: 'L',
     dateField: 'asesmenDate',
     checkField: 'asesmenDone',
   },
@@ -117,8 +135,8 @@ export const TAHAPAN_STEP_DEFINITIONS: ReadonlyArray<TahapanStepDefinition> = [
     offsetDays: 7,
     wajib: true,
     isTahap2: false,
-    dateColLetter: 'L',
-    checkColLetter: 'M',
+    dateColLetter: 'M',
+    checkColLetter: 'N',
     dateField: 'rt1Date',
     checkField: 'rt1Done',
   },
@@ -129,8 +147,8 @@ export const TAHAPAN_STEP_DEFINITIONS: ReadonlyArray<TahapanStepDefinition> = [
     offsetDays: 7,
     wajib: true,
     isTahap2: false,
-    dateColLetter: 'N',
-    checkColLetter: 'O',
+    dateColLetter: 'O',
+    checkColLetter: 'P',
     dateField: 'konseling1Date',
     checkField: 'konseling1Done',
   },
@@ -141,8 +159,8 @@ export const TAHAPAN_STEP_DEFINITIONS: ReadonlyArray<TahapanStepDefinition> = [
     offsetDays: 7,
     wajib: true,
     isTahap2: false,
-    dateColLetter: 'P',
-    checkColLetter: 'Q',
+    dateColLetter: 'Q',
+    checkColLetter: 'R',
     dateField: 'urica1Date',
     checkField: 'urica1Done',
   },
@@ -153,8 +171,8 @@ export const TAHAPAN_STEP_DEFINITIONS: ReadonlyArray<TahapanStepDefinition> = [
     offsetDays: 21,
     wajib: false,
     isTahap2: true,
-    dateColLetter: 'R',
-    checkColLetter: 'S',
+    dateColLetter: 'S',
+    checkColLetter: 'T',
     dateField: 'rt2Date',
     checkField: 'rt2Done',
   },
@@ -165,8 +183,8 @@ export const TAHAPAN_STEP_DEFINITIONS: ReadonlyArray<TahapanStepDefinition> = [
     offsetDays: 21,
     wajib: false,
     isTahap2: true,
-    dateColLetter: 'T',
-    checkColLetter: 'U',
+    dateColLetter: 'U',
+    checkColLetter: 'V',
     dateField: 'konseling2Date',
     checkField: 'konseling2Done',
   },
@@ -177,8 +195,8 @@ export const TAHAPAN_STEP_DEFINITIONS: ReadonlyArray<TahapanStepDefinition> = [
     offsetDays: 21,
     wajib: false,
     isTahap2: true,
-    dateColLetter: 'V',
-    checkColLetter: 'W',
+    dateColLetter: 'W',
+    checkColLetter: 'X',
     dateField: 'urica2Date',
     checkField: 'urica2Done',
   },
@@ -189,6 +207,7 @@ export const TAHAPAN_SHEET_HEADERS: ReadonlyArray<string> = [
   'Nama',
   'RM',
   'Konselor',
+  'Asisten Konselor',
   'Tgl Kedatangan',
   'Tgl Kepulangan',
   'Total Hari',

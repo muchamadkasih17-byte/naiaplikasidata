@@ -2,6 +2,8 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   BarChart3,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Download,
   FileSpreadsheet,
@@ -17,9 +19,9 @@ import { buildTahapanAlertsForUser } from '../utils/tahapan';
 import {
   exportClientsToCsv,
   formatCellValue,
-  getClient23HariDisplay,
   getTanggalKedatanganRaw,
   isClientDischarged,
+  isClientUnder28Days,
   isNewClient,
   toDateInputValue,
 } from '../utils/helpers';
@@ -98,6 +100,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [selectedYear, setSelectedYear] = useState<string>('ALL');
   const [selectedTat, setSelectedTat] = useState<string>('ALL');
   const [hoveredMonthIdx, setHoveredMonthIdx] = useState<number | null>(null);
+  const [showTahapanAlert, setShowTahapanAlert] = useState<boolean>(true);
+  const [showCharts, setShowCharts] = useState<boolean>(true);
 
   const todayIso = useMemo(() => getTodayIso(), []);
 
@@ -124,10 +128,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     clients.forEach((c) => {
       const hasPulang =
         Boolean(toDateInputValue(c['TANGGAL KEPULANGAN'])) || isClientDischarged(c);
-      const isUnder23 = getClient23HariDisplay(c).includes('/23');
+      const isUnder28 = hasPulang && isClientUnder28Days(c);
 
       if (hasPulang) {
-        if (isUnder23) pulangCepat++;
+        if (isUnder28) pulangCepat++;
       } else {
         aktif++;
       }
@@ -207,7 +211,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         const mOut = parseInt(outIso.slice(5, 7), 10) - 1;
         if ((selectedYear === 'ALL' || yOut === selectedYear) && mOut >= 0 && mOut < 12) {
           rows[mOut].pulang++;
-          if (getClient23HariDisplay(c).includes('/23')) {
+          if (isClientUnder28Days(c)) {
             rows[mOut].pulangCepat++;
           }
         }
@@ -232,11 +236,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     scopedClients.forEach((c) => {
       const hasPulang =
         Boolean(formatCellValue(c['TANGGAL KEPULANGAN'])) || isClientDischarged(c);
-      const isUnder23 = getClient23HariDisplay(c).includes('/23');
+      const isUnder28 = hasPulang && isClientUnder28Days(c);
 
       if (!hasPulang) {
         aktif++;
-      } else if (isUnder23) {
+      } else if (isUnder28) {
         pulangCepat++;
       } else {
         pulangNormal++;
@@ -452,71 +456,87 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </p>
               </div>
             </div>
-            <span
-              className={`rounded-lg px-2.5 py-1 text-xs font-bold ${
-                tahapanDashboardAlerts.length > 0
-                  ? isSuperAdmin
-                    ? 'bg-rose-100 text-rose-800 border border-rose-300'
-                    : 'bg-amber-100 text-amber-900 border border-amber-300'
-                  : 'bg-[#8CC63F]/20 text-[#3E1252] border border-[#6AAE1F]/40'
-              }`}
-            >
-              {tahapanDashboardAlerts.length} Item
-            </span>
+            <div className="flex items-center gap-2">
+              <span
+                className={`rounded-lg px-2.5 py-1 text-xs font-bold ${
+                  tahapanDashboardAlerts.length > 0
+                    ? isSuperAdmin
+                      ? 'bg-rose-100 text-rose-800 border border-rose-300'
+                      : 'bg-amber-100 text-amber-900 border border-amber-300'
+                    : 'bg-[#8CC63F]/20 text-[#3E1252] border border-[#6AAE1F]/40'
+                }`}
+              >
+                {tahapanDashboardAlerts.length} Item
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowTahapanAlert((v) => !v)}
+                aria-expanded={showTahapanAlert}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition min-h-[34px]"
+              >
+                <span>{showTahapanAlert ? 'Sembunyikan' : 'Tampilkan'}</span>
+                {showTahapanAlert ? (
+                  <ChevronUp className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5" />
+                )}
+              </button>
+            </div>
           </div>
 
-          {tahapanDashboardAlerts.length === 0 ? (
-            <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs font-medium text-slate-600">
-              {isSuperAdmin
-                ? 'Tidak ada klien dengan tahapan wajib yang terlambat saat ini.'
-                : 'Semua tahapan wajib yang harus segera dikerjakan sudah aman.'}
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-              {tahapanDashboardAlerts.slice(0, 8).map((item) => {
-                const isLate = item.kind === 'terlambat';
-                return (
-                  <div
-                    key={item.id}
-                    className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 bg-white ${
-                      isLate ? 'border-rose-200' : 'border-amber-200'
-                    }`}
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-sm font-bold text-[#3E1252] truncate">
-                          {item.clientName}
-                        </span>
-                        <span
-                          className={`rounded px-1.5 py-0.5 text-[10px] font-bold whitespace-nowrap ${
-                            isLate
-                              ? 'bg-rose-100 text-rose-800'
-                              : 'bg-amber-100 text-amber-900'
-                          }`}
-                        >
-                          {item.daysLabel}
-                        </span>
+          {showTahapanAlert &&
+            (tahapanDashboardAlerts.length === 0 ? (
+              <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs font-medium text-slate-600">
+                {isSuperAdmin
+                  ? 'Tidak ada klien dengan tahapan wajib yang terlambat saat ini.'
+                  : 'Semua tahapan wajib yang harus segera dikerjakan sudah aman.'}
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                {tahapanDashboardAlerts.slice(0, 8).map((item) => {
+                  const isLate = item.kind === 'terlambat';
+                  return (
+                    <div
+                      key={item.id}
+                      className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 bg-white ${
+                        isLate ? 'border-rose-200' : 'border-amber-200'
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-sm font-bold text-[#3E1252] truncate">
+                            {item.clientName}
+                          </span>
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[10px] font-bold whitespace-nowrap ${
+                              isLate
+                                ? 'bg-rose-100 text-rose-800'
+                                : 'bg-amber-100 text-amber-900'
+                            }`}
+                          >
+                            {item.daysLabel}
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-600 truncate mt-0.5">
+                          <strong className="text-slate-800">{item.step.def.shortLabel}</strong>
+                          {' · '}Batas {item.step.deadlineDisplay || '-'}
+                          {isSuperAdmin && item.konselorName ? ` · ${item.konselorName}` : ''}
+                        </p>
                       </div>
-                      <p className="text-xs text-slate-600 truncate mt-0.5">
-                        <strong className="text-slate-800">{item.step.def.shortLabel}</strong>
-                        {' · '}Batas {item.step.deadlineDisplay || '-'}
-                        {isSuperAdmin && item.konselorName ? ` · ${item.konselorName}` : ''}
-                      </p>
+                      {onSelectClient && (
+                        <button
+                          type="button"
+                          onClick={() => onSelectClient(item.client)}
+                          className="shrink-0 min-h-[36px] rounded-lg border border-[#5E217A]/30 bg-[#F7F9F2] px-3 py-1.5 text-xs font-bold text-[#5E217A] hover:bg-[#5E217A] hover:text-white transition"
+                        >
+                          Buka
+                        </button>
+                      )}
                     </div>
-                    {onSelectClient && (
-                      <button
-                        type="button"
-                        onClick={() => onSelectClient(item.client)}
-                        className="shrink-0 min-h-[36px] rounded-lg border border-[#5E217A]/30 bg-[#F7F9F2] px-3 py-1.5 text-xs font-bold text-[#5E217A] hover:bg-[#5E217A] hover:text-white transition"
-                      >
-                        Buka
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
+                  );
+                })}
+              </div>
+            ))}
         </section>
       )}
 
@@ -526,7 +546,38 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           Memuat diagram kedatangan klien...
         </div>
       ) : (
-        <>
+        <section className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 bg-white px-4 py-3 rounded-2xl border border-slate-200 shadow-xs">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-lg bg-[#6AAE1F]/15 text-[#6AAE1F] flex items-center justify-center shrink-0">
+                <BarChart3 className="w-4 h-4" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  Diagram &amp; Distribusi Klien
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Grafik kedatangan/kepulangan bulanan, proporsi status 28 hari, asal, dan TAT.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowCharts((v) => !v)}
+              aria-expanded={showCharts}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition min-h-[36px]"
+            >
+              <span>{showCharts ? 'Sembunyikan Diagram' : 'Tampilkan Diagram'}</span>
+              {showCharts ? (
+                <ChevronUp className="w-3.5 h-3.5" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5" />
+              )}
+            </button>
+          </div>
+
+          {showCharts && (
+          <div className="space-y-5">
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
             {/* Grafik Kedatangan per Bulan */}
             <div className="lg:col-span-2 bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs space-y-4">
@@ -768,7 +819,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <div className="flex items-center justify-between p-2 rounded-xl bg-purple-50">
                   <span className="inline-flex items-center gap-2 font-medium text-[#3E1252]">
                     <span className="w-2.5 h-2.5 rounded-full bg-[#5E217A]" />
-                    Pulang ≥ 23 Hari
+                    Pulang ≥ 28 Hari
                   </span>
                   <span className="font-mono font-bold text-[#3E1252] tabular-nums">
                     {chartSummary.pulangNormal} (
@@ -778,7 +829,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <div className="flex items-center justify-between p-2 rounded-xl bg-rose-50/70">
                   <span className="inline-flex items-center gap-2 font-medium text-rose-900">
                     <span className="w-2.5 h-2.5 rounded-full bg-rose-600" />
-                    Pulang Cepat (&lt; 23 Hr)
+                    Pulang Cepat (&lt; 28 Hr)
                   </span>
                   <span className="font-mono font-bold text-rose-900 tabular-nums">
                     {chartSummary.pulangCepat} (
@@ -877,7 +928,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               )}
             </div>
           </div>
-        </>
+          </div>
+          )}
+        </section>
       )}
     </div>
   );

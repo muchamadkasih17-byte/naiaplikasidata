@@ -12,8 +12,8 @@
  *    Foto KTP/SIM/Paspor, Foto KK, Status Kepulangan, Tgl Seharusnya Pulang,
  *    Jumlah Hari Seharusnya)
  * 5. Tab khusus "Ringkasan Durasi & Pulang" lengkap dengan Kartu KPI, 2 Diagram Otomatis
- *    (Diagram Batang Kedatangan vs Kepulangan per Bulan & Diagram Donat Status 23 Hari), serta
- *    tabel perbandingan Tanggal Kedatangan, Kepulangan, 23 Hari, Rekomendasi & Efektif
+ *    (Diagram Batang Kedatangan vs Kepulangan per Bulan & Diagram Donat Status 28 Hari), serta
+ *    tabel perbandingan Tanggal Kedatangan, Kepulangan, 28 Hari, Rekomendasi & Efektif
  * 6. Fitur Pulangkan & Batalkan Kepulangan (Undo bila salah pencet pulangkan)
  * 7. Folder Foto KTP/SIM/Paspor (1JZwYtfxTFCJymgf79Vg8Z54MK5USb9yK) & Foto KK (1SsrFewXusY6aFFXj0ZvDFjMAcnEz1gsB)
  * 8. Folder Foto Kedatangan (1EbYJRwwGjdD192zcR5VS8kCepIEL2BIZ), Konseling (1tmGIxSAMLViUnDaLFap1MKDNyFo23nq3),
@@ -33,12 +33,14 @@ var SHEET_PROBLEM_REPORTS = 'Laporan_Masalah';
 var SHEET_TAHAPAN = 'Tahapan Klien';
 var TAHAPAN_DECISIONS_PROP_KEY = 'NAWASENA_TAHAPAN_DECISIONS_V1';
 var ASST_NOTIFS_PROP_KEY = 'NAWASENA_ASST_NOTIFS_V1';
+var HANDLING_DECISIONS_PROP_KEY = 'NAWASENA_HANDLING_DECISIONS_V1';
 
 var TAHAPAN_HEADERS = [
   'No',
   'Nama',
   'RM',
   'Konselor',
+  'Asisten Konselor',
   'Tgl Kedatangan',
   'Tgl Kepulangan',
   'Total Hari',
@@ -60,34 +62,34 @@ var TAHAPAN_HEADERS = [
   '✓',
 ];
 
-var TAHAPAN_DATE_COLS = [5, 6, 8, 10, 12, 14, 16, 18, 20, 22]; // E, F, H, J, L, N, P, R, T, V
-var TAHAPAN_CHECK_COLS = [9, 11, 13, 15, 17, 19, 21, 23]; // I, K, M, O, Q, S, U, W
+var TAHAPAN_DATE_COLS = [6, 7, 9, 11, 13, 15, 17, 19, 21, 23]; // F, G, I, K, M, O, Q, S, U, W
+var TAHAPAN_CHECK_COLS = [10, 12, 14, 16, 18, 20, 22, 24]; // J, L, N, P, R, T, V, X
 var TAHAPAN_DEADLINE_HEADERS = [
   'Batas Asesmen (+3 hr)',
   'Batas URICA & WHOQOL Ke-1 (+7 hr)',
   'Batas URICA & WHOQOL Ke-2 (+21 hr)',
 ];
-var TAHAPAN_TOTAL_COLS = 26; // A–W (utama) + X–Z (batas maksimal)
+var TAHAPAN_TOTAL_COLS = 27; // A–X (utama) + Y–AA (batas maksimal)
 var TAHAPAN_STAGE_RULES = [
-  { dateCol: 8, checkCol: 9, offsetDays: 0, label: 'Assist' },
-  { dateCol: 10, checkCol: 11, offsetDays: 3, label: 'Asesmen', showNote: true },
-  { dateCol: 12, checkCol: 13, offsetDays: 7, label: 'Rencana Terapi Ke-1' },
-  { dateCol: 14, checkCol: 15, offsetDays: 7, label: 'Konseling Ke-1' },
-  { dateCol: 16, checkCol: 17, offsetDays: 7, label: 'URICA & WHOQOL Ke-1', showNote: true },
-  { dateCol: 18, checkCol: 19, offsetDays: 21, label: 'Rencana Terapi Ke-2' },
-  { dateCol: 20, checkCol: 21, offsetDays: 21, label: 'Konseling Ke-2' },
-  { dateCol: 22, checkCol: 23, offsetDays: 21, label: 'URICA & WHOQOL Ke-2', showNote: true },
+  { dateCol: 9, checkCol: 10, offsetDays: 0, label: 'Assist' },
+  { dateCol: 11, checkCol: 12, offsetDays: 3, label: 'Asesmen', showNote: true },
+  { dateCol: 13, checkCol: 14, offsetDays: 7, label: 'Rencana Terapi Ke-1' },
+  { dateCol: 15, checkCol: 16, offsetDays: 7, label: 'Konseling Ke-1' },
+  { dateCol: 17, checkCol: 18, offsetDays: 7, label: 'URICA & WHOQOL Ke-1', showNote: true },
+  { dateCol: 19, checkCol: 20, offsetDays: 21, label: 'Rencana Terapi Ke-2' },
+  { dateCol: 21, checkCol: 22, offsetDays: 21, label: 'Konseling Ke-2' },
+  { dateCol: 23, checkCol: 24, offsetDays: 21, label: 'URICA & WHOQOL Ke-2', showNote: true },
 ];
 
 var TAHAPAN_STEP_COL_MAP = {
-  assist: { dateCol: 8, checkCol: 9 },
-  asesmen: { dateCol: 10, checkCol: 11 },
-  rt1: { dateCol: 12, checkCol: 13 },
-  konseling1: { dateCol: 14, checkCol: 15 },
-  urica1: { dateCol: 16, checkCol: 17 },
-  rt2: { dateCol: 18, checkCol: 19 },
-  konseling2: { dateCol: 20, checkCol: 21 },
-  urica2: { dateCol: 22, checkCol: 23 },
+  assist: { dateCol: 9, checkCol: 10 },
+  asesmen: { dateCol: 11, checkCol: 12 },
+  rt1: { dateCol: 13, checkCol: 14 },
+  konseling1: { dateCol: 15, checkCol: 16 },
+  urica1: { dateCol: 17, checkCol: 18 },
+  rt2: { dateCol: 19, checkCol: 20 },
+  konseling2: { dateCol: 21, checkCol: 22 },
+  urica2: { dateCol: 23, checkCol: 24 },
 };
 
 var PROBLEM_REPORT_HEADERS = [
@@ -148,7 +150,7 @@ var BASE_HEADERS = [
   'GOL. DARAH', 'AGAMA', 'SUKU', 'ALAMAT RUMAH', 'JL/DESA - RT/RW',
   'DESA/KELURAHAN', 'KECAMATAN', 'KABUPATEN', 'PROVINSI', 'NO TELEPON/ HP',
   'NAMA KELUARGA (BS DIHUB)', 'PJ PENJEMPUTAN', 'NAMA KONSELOR', 'ASST. KONSELOR',
-  'KONEKSI DENGAN PJ', 'TANGGAL KEPULANGAN', '23 HARI', 'LAMA PERAWATAN',
+  'KONEKSI DENGAN PJ', 'TANGGAL KEPULANGAN', '28 HARI', 'LAMA PERAWATAN',
   'JML PULANG', 'USIA PERTAMA KALI MENGGUNAKAN', 'RIWAYAT KESEHATAN PENYAKIT',
   'SABU', 'GANJA', 'EXTASI', 'BENZO', 'TRAMADOL', 'TRIKHEX',
   'KETERANGAN ZAT LAIN-LAIN', 'RAWAT INAP', 'TEMPAT REHABILITASI (INAP)',
@@ -441,6 +443,11 @@ function ensureClientHeaders(sheet) {
       existingSet['NAMA LENGKAP'] = true;
       sheet.getRange(headerRow, u + 1).setValue('NAMA LENGKAP');
       headerUpdated = true;
+    } else if (curUpper === '23 HARI' && !existingSet['28 HARI']) {
+      existing[u] = '28 HARI';
+      existingSet['28 HARI'] = true;
+      sheet.getRange(headerRow, u + 1).setValue('28 HARI');
+      headerUpdated = true;
     } else if (
       (groupAliases[curUpper] || (curUpper === 'KETERANGAN' && (u >= 59 || isColumnEmptyBelowHeader(sheet, u + 1, headerRow)))) &&
       !existingSet['PENJELASAN DARI GRUP']
@@ -590,13 +597,13 @@ function formatClientSheetAppearance(sheet, headers, explicitHeaderRow) {
       align: 'center',
       note: 'Status kepulangan klien (DIPULANGKAN atau kosong jika masih aktif dirawat).',
     },
-    '23 HARI': {
+    '28 HARI': {
       bg: '#d97706',
       colBg: '#fef3c7',
       colBgAlt: '#fffbeb',
       width: 105,
       align: 'center',
-      note: 'Indikator pulang cepat (< 23 hari). Terisi otomatis "X/23" jika < 23 hari, kosong jika >= 23 hari.',
+      note: 'Indikator pulang cepat (< 28 hari). Terisi otomatis "X/28" jika < 28 hari, kosong jika >= 28 hari.',
     },
     'LAMA PERAWATAN': {
       bg: '#0891b2',
@@ -819,7 +826,7 @@ function formatClientSheetAppearance(sheet, headers, explicitHeaderRow) {
         var rawVal = String(values[r][c2] === null || values[r][c2] === undefined ? '' : values[r][c2]).trim();
         var rawUpper = rawVal.toUpperCase();
 
-        if (colKey === '23 HARI' && rawVal.indexOf('/23') !== -1) {
+        if ((colKey === '28 HARI' || colKey === '23 HARI') && (rawVal.indexOf('/28') !== -1 || rawVal.indexOf('/23') !== -1)) {
           cellBg = '#fecaca';
           cellFc = '#991b1b';
           cellFw = 'bold';
@@ -909,15 +916,16 @@ function formatClientSheetAppearance(sheet, headers, explicitHeaderRow) {
     // Conditional formatting otomatis bila diedit langsung dari Google Sheets
     try {
       var rules = [];
-      if (map['23 HARI'] !== undefined) {
-        var r23 = sheet.getRange(dataStartRow, map['23 HARI'] + 1, Math.max(numRows + 150, 250), 1);
+      var col28Idx = map['28 HARI'] !== undefined ? map['28 HARI'] : map['23 HARI'];
+      if (col28Idx !== undefined) {
+        var r28 = sheet.getRange(dataStartRow, col28Idx + 1, Math.max(numRows + 150, 250), 1);
         rules.push(
           SpreadsheetApp.newConditionalFormatRule()
-            .whenTextContains('/23')
+            .whenTextContains('/28')
             .setBackground('#fecaca')
             .setFontColor('#991b1b')
             .setBold(true)
-            .setRanges([r23])
+            .setRanges([r28])
             .build()
         );
       }
@@ -952,8 +960,8 @@ function parseDaysNumber(val) {
 
 /**
  * Membuat & memperbarui tab khusus 'Ringkasan Durasi & Pulang'
- * Menampilkan KPI + 2 Diagram (Kedatangan vs Kepulangan per Bulan + Status 23 Hari)
- * + tabel ringkas side-by-side untuk Tanggal Kedatangan, Kepulangan, 23 Hari,
+ * Menampilkan KPI + 2 Diagram (Kedatangan vs Kepulangan per Bulan + Status 28 Hari)
+ * + tabel ringkas side-by-side untuk Tanggal Kedatangan, Kepulangan, 28 Hari,
  * Tanggal Rekomendasi Pulang, Jumlah Hari Efektif, dan Jumlah Hari Rekomendasi.
  */
 function refreshDurationSummarySheet() {
@@ -1004,7 +1012,7 @@ function refreshDurationSummarySheet() {
   var rowAligns = [];
 
   var colAlignTemplate = [
-    'center', 'center', 'left', 'left', 'left',
+    'center', 'center', 'left', 'left', 'left', 'left',
     'center', 'center', 'center', 'center', 'center', 'center', 'left'
   ];
 
@@ -1025,6 +1033,7 @@ function refreshDurationSummarySheet() {
       ? String(row[map['NO']]).trim()
       : String(totalKlien);
     var konselor = map['NAMA KONSELOR'] !== undefined ? String(row[map['NAMA KONSELOR']] || '').trim() : '';
+    var asistenKonselor = map['ASST. KONSELOR'] !== undefined ? String(row[map['ASST. KONSELOR']] || '').trim() : '';
     var tglRekomYmd = map['TANGGAL SEHARUSNYA PULANG'] !== undefined
       ? formatDateYmd(row[map['TANGGAL SEHARUSNYA PULANG']])
       : '';
@@ -1082,21 +1091,24 @@ function refreshDurationSummarySheet() {
       }
     }
 
-    // 23 HARI
-    var col23Val = map['23 HARI'] !== undefined ? String(row[map['23 HARI']] || '').trim() : '';
-    if (!col23Val && tglMasukYmd && tglPulangYmd) {
+    // 28 HARI
+    var col28KeyIdx = map['28 HARI'] !== undefined ? map['28 HARI'] : map['23 HARI'];
+    var col23Val = col28KeyIdx !== undefined ? String(row[col28KeyIdx] || '').trim() : '';
+    if (tglMasukYmd && tglPulangYmd) {
       col23Val = calc23HariString(tglMasukYmd, tglPulangYmd);
     }
-    var isUnder23 = col23Val.indexOf('/23') !== -1 || (isDischarged && efektifDays !== null && efektifDays < 23);
+    var isUnder23 = (tglMasukYmd && tglPulangYmd && efektifDays !== null)
+      ? (isDischarged && efektifDays < 28)
+      : (col23Val.indexOf('/28') !== -1 || col23Val.indexOf('/23') !== -1 || (isDischarged && efektifDays !== null && efektifDays < 28));
     if (isUnder23) {
       pulangKurang23++;
-      if (!col23Val && efektifDays !== null) col23Val = efektifDays + '/23';
+      if (!col23Val && efektifDays !== null) col23Val = efektifDays + '/28';
     }
     var display23 = isUnder23
       ? col23Val
-      : (isDischarged && efektifDays !== null && efektifDays >= 23 ? 'Aman (>= 23 Hr)' : '-');
+      : (isDischarged && efektifDays !== null && efektifDays >= 28 ? 'Aman (>= 28 Hr)' : '-');
 
-    // Hitung Kepulangan & Pulang < 23 Hari per bulan
+    // Hitung Kepulangan & Pulang < 28 Hari per bulan
     if (tglPulangYmd && /^\d{4}-\d{2}/.test(tglPulangYmd)) {
       var mOutIdx = Number(tglPulangYmd.slice(5, 7)) - 1;
       if (mOutIdx >= 0 && mOutIdx < 12) {
@@ -1141,6 +1153,7 @@ function refreshDurationSummarySheet() {
       namaSementara || '-',
       namaLengkap || namaSementara || '-',
       konselor || '-',
+      asistenKonselor || '-',
       dMasuk || (tglMasukYmd || '-'),
       dRekom || (tglRekomYmd || '-'),
       jmlRekomStr,
@@ -1152,7 +1165,7 @@ function refreshDurationSummarySheet() {
 
     var zebra = (summaryRows.length - 1) % 2 === 0 ? '#ffffff' : '#f8fafc';
     var rBg = [
-      zebra, zebra, zebra, zebra, zebra,
+      zebra, zebra, zebra, zebra, zebra, zebra,
       '#d1fae5',
       '#ede9fe',
       '#f5f3ff',
@@ -1164,7 +1177,7 @@ function refreshDurationSummarySheet() {
         : (isOverdue ? '#fef3c7' : (isDischarged ? '#bbf7d0' : '#e0f2fe')),
     ];
     var rFc = [
-      '#334155', '#0f172a', '#475569', '#0f172a', '#334155',
+      '#334155', '#0f172a', '#475569', '#0f172a', '#334155', '#5e217a',
       '#065f46',
       '#5b21b6',
       '#5b21b6',
@@ -1176,7 +1189,7 @@ function refreshDurationSummarySheet() {
         : (isOverdue ? '#92400e' : (isDischarged ? '#166534' : '#0369a1')),
     ];
     var rFw = [
-      'normal', 'bold', 'normal', 'bold', 'normal',
+      'normal', 'bold', 'normal', 'bold', 'normal', 'normal',
       'bold',
       'normal',
       'bold',
@@ -1194,10 +1207,10 @@ function refreshDurationSummarySheet() {
   var nowFormatted = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'dd MMM yyyy HH:mm');
   renderSheetKop(
     sumSheet,
-    12,
+    13,
     'YAYASAN REHABILITASI NAWASENA ARSA INDONESIA — RINGKASAN DURASI, KEPULANGAN & DIAGRAM',
     'Diperbarui: ' + nowFormatted +
-      '   |   Legenda:  [Hijau] Sudah Dipulangkan   •   [Merah] Pulang < 23 Hari (X/23)   •   [Ungu] Jadwal & Hari Rekomendasi   •   [Kuning] Lewat Tgl Rekomendasi',
+      '   |   Legenda:  [Hijau] Sudah Dipulangkan   •   [Merah] Pulang < 28 Hari (X/28)   •   [Ungu] Jadwal & Hari Rekomendasi   •   [Kuning] Lewat Tgl Rekomendasi',
     '#4c1d95',
     '#ede9fe',
     '#4c1d95',
@@ -1209,7 +1222,7 @@ function refreshDurationSummarySheet() {
     { startCol: 1, span: 2, label: 'TOTAL KLIEN', val: totalKlien, bg: '#ecfdf5', border: '#10b981', fc: '#065f46' },
     { startCol: 3, span: 2, label: 'AKTIF DIRAWAT', val: aktifDirawat, bg: '#eff6ff', border: '#3b82f6', fc: '#1e40af' },
     { startCol: 5, span: 2, label: 'SUDAH DIPULANGKAN', val: sudahDipulangkan, bg: '#dcfce7', border: '#22c55e', fc: '#166534' },
-    { startCol: 7, span: 3, label: 'PULANG < 23 HARI (PERLU PERHATIAN)', val: pulangKurang23, bg: '#fee2e2', border: '#ef4444', fc: '#991b1b' },
+    { startCol: 7, span: 3, label: 'PULANG < 28 HARI (PERLU PERHATIAN)', val: pulangKurang23, bg: '#fee2e2', border: '#ef4444', fc: '#991b1b' },
     { startCol: 10, span: 3, label: 'AKTIF LEWAT TGL REKOMENDASI', val: lewatRekomendasi, bg: '#fef3c7', border: '#f59e0b', fc: '#92400e' },
   ];
   sumSheet.setRowHeight(3, 22);
@@ -1242,9 +1255,9 @@ function refreshDurationSummarySheet() {
     cardBox.setBorder(true, true, true, true, false, false, kp.border, SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
   }
 
-  // Area Grafik (Baris 6 s.d. 22) + Tabel Sumber Grafik di Kolom N:Q
-  sumSheet.setColumnWidth(13, 24);
-  var monthlyChartTable = [['BULAN', 'KEDATANGAN', 'KEPULANGAN', 'PULANG < 23 HR']];
+  // Area Grafik (Baris 6 s.d. 22) + Tabel Sumber Grafik di Kolom O:R
+  sumSheet.setColumnWidth(14, 24);
+  var monthlyChartTable = [['BULAN', 'KEDATANGAN', 'KEPULANGAN', 'PULANG < 28 HR']];
   for (var mIdx = 0; mIdx < 12; mIdx++) {
     monthlyChartTable.push([
       shortMonths[mIdx],
@@ -1253,7 +1266,7 @@ function refreshDurationSummarySheet() {
       monthlyUnder23[mIdx],
     ]);
   }
-  var mTableHdr = sumSheet.getRange(6, 14, 1, 4);
+  var mTableHdr = sumSheet.getRange(6, 15, 1, 4);
   mTableHdr.setValues([monthlyChartTable[0]]);
   mTableHdr.setBackground('#0f766e');
   mTableHdr.setFontColor('#ffffff');
@@ -1261,7 +1274,7 @@ function refreshDurationSummarySheet() {
   mTableHdr.setFontSize(9);
   mTableHdr.setHorizontalAlignment('center');
 
-  var mTableBody = sumSheet.getRange(7, 14, 12, 4);
+  var mTableBody = sumSheet.getRange(7, 15, 12, 4);
   mTableBody.setValues(monthlyChartTable.slice(1));
   mTableBody.setFontSize(9);
   mTableBody.setHorizontalAlignment('center');
@@ -1271,10 +1284,10 @@ function refreshDurationSummarySheet() {
   var statusChartTable = [
     ['STATUS KLIEN', 'JUMLAH'],
     ['Aktif Dirawat', aktifDirawat],
-    ['Pulang >= 23 Hari', pulangNormalCount],
-    ['Pulang < 23 Hari', pulangKurang23],
+    ['Pulang >= 28 Hari', pulangNormalCount],
+    ['Pulang < 28 Hari', pulangKurang23],
   ];
-  var sTableHdr = sumSheet.getRange(20, 14, 1, 2);
+  var sTableHdr = sumSheet.getRange(20, 15, 1, 2);
   sTableHdr.setValues([statusChartTable[0]]);
   sTableHdr.setBackground('#1e293b');
   sTableHdr.setFontColor('#ffffff');
@@ -1282,13 +1295,13 @@ function refreshDurationSummarySheet() {
   sTableHdr.setFontSize(9);
   sTableHdr.setHorizontalAlignment('center');
 
-  var sTableBody = sumSheet.getRange(21, 14, 3, 2);
+  var sTableBody = sumSheet.getRange(21, 15, 3, 2);
   sTableBody.setValues(statusChartTable.slice(1));
   sTableBody.setFontSize(9);
   sTableBody.setHorizontalAlignment('center');
   sTableBody.setBorder(true, true, true, true, true, true, '#cbd5e1', SpreadsheetApp.BorderStyle.SOLID);
 
-  sumSheet.setColumnWidths(14, 4, 115);
+  sumSheet.setColumnWidths(15, 4, 115);
 
   for (var srRow = 6; srRow <= 22; srRow++) {
     sumSheet.setRowHeight(srRow, 21);
@@ -1297,7 +1310,7 @@ function refreshDurationSummarySheet() {
   try {
     var flowChart = sumSheet.newChart()
       .setChartType(Charts.ChartType.COLUMN)
-      .addRange(sumSheet.getRange('N6:Q18'))
+      .addRange(sumSheet.getRange('O6:R18'))
       .setPosition(6, 1, 6, 4)
       .setOption('title', 'Diagram Kedatangan vs Kepulangan Klien per Bulan')
       .setOption('width', 860)
@@ -1311,9 +1324,9 @@ function refreshDurationSummarySheet() {
 
     var statusChart = sumSheet.newChart()
       .setChartType(Charts.ChartType.PIE)
-      .addRange(sumSheet.getRange('N20:O23'))
+      .addRange(sumSheet.getRange('O20:P23'))
       .setPosition(6, 7, 10, 4)
-      .setOption('title', 'Proporsi Status Kepulangan & 23 Hari')
+      .setOption('title', 'Proporsi Status Kepulangan & 28 Hari')
       .setOption('width', 680)
       .setOption('height', 330)
       .setOption('pieHole', 0.45)
@@ -1323,34 +1336,35 @@ function refreshDurationSummarySheet() {
     sumSheet.insertChart(statusChart);
   } catch (errChart) {}
 
-  // Row 23: Header Tabel Ringkasan Detail
+  // Row 23: Header Tabel Ringkasan Detail (13 kolom: Konselor & Asisten Konselor dipisah)
   var sumHeaders = [
     'NO',
     'NO REKAM MEDIS',
     'NAMA SEMENTARA (GRUP)',
     'NAMA LENGKAP (KTP)',
     'NAMA KONSELOR',
+    'ASISTEN KONSELOR',
     'TANGGAL KEDATANGAN',
     'TANGGAL REKOMENDASI PULANG',
     'JUMLAH HARI REKOMENDASI',
     'TANGGAL KEPULANGAN',
     'JUMLAH HARI EFEKTIF',
-    '23 HARI',
+    '28 HARI',
     'STATUS & KETERANGAN DURASI',
   ];
   var sumHeaderBgs = [
-    '#059669', '#059669', '#0f766e', '#0284c7', '#0d9488',
+    '#059669', '#059669', '#0f766e', '#0284c7', '#0d9488', '#5e217a',
     '#047857', // Kedatangan
     '#7c3aed', // Rekomendasi Pulang
     '#7c3aed', // Jml Hari Rekomendasi
     '#1d4ed8', // Kepulangan
     '#0891b2', // Jml Hari Efektif
-    '#d97706', // 23 Hari
+    '#d97706', // 28 Hari
     '#1e293b', // Status
   ];
 
   var hdrRowIdx = 23;
-  var hdrRange = sumSheet.getRange(hdrRowIdx, 1, 1, 12);
+  var hdrRange = sumSheet.getRange(hdrRowIdx, 1, 1, 13);
   hdrRange.setValues([sumHeaders]);
   hdrRange.setBackgrounds([sumHeaderBgs]);
   hdrRange.setFontColor('#ffffff');
@@ -1363,7 +1377,7 @@ function refreshDurationSummarySheet() {
   sumSheet.setRowHeight(hdrRowIdx, 40);
 
   if (summaryRows.length > 0) {
-    var dataRange = sumSheet.getRange(hdrRowIdx + 1, 1, summaryRows.length, 12);
+    var dataRange = sumSheet.getRange(hdrRowIdx + 1, 1, summaryRows.length, 13);
     dataRange.setValues(summaryRows);
     dataRange.setBackgrounds(rowBgs);
     dataRange.setFontColors(rowFcs);
@@ -1374,11 +1388,11 @@ function refreshDurationSummarySheet() {
     dataRange.setBorder(true, true, true, true, true, true, '#cbd5e1', SpreadsheetApp.BorderStyle.SOLID);
     sumSheet.setRowHeights(hdrRowIdx + 1, summaryRows.length, 28);
 
-    sumSheet.getRange(hdrRowIdx + 1, 6, summaryRows.length, 1).setNumberFormat('dd mmm yyyy');
     sumSheet.getRange(hdrRowIdx + 1, 7, summaryRows.length, 1).setNumberFormat('dd mmm yyyy');
-    sumSheet.getRange(hdrRowIdx + 1, 9, summaryRows.length, 1).setNumberFormat('dd mmm yyyy');
+    sumSheet.getRange(hdrRowIdx + 1, 8, summaryRows.length, 1).setNumberFormat('dd mmm yyyy');
+    sumSheet.getRange(hdrRowIdx + 1, 10, summaryRows.length, 1).setNumberFormat('dd mmm yyyy');
   } else {
-    var emptyRange = sumSheet.getRange(hdrRowIdx + 1, 1, 1, 12);
+    var emptyRange = sumSheet.getRange(hdrRowIdx + 1, 1, 1, 13);
     emptyRange.merge();
     emptyRange.setValue('Belum ada data klien pada tab Data Klien.');
     emptyRange.setHorizontalAlignment('center');
@@ -1386,7 +1400,7 @@ function refreshDurationSummarySheet() {
     sumSheet.setRowHeight(hdrRowIdx + 1, 36);
   }
 
-  var widths = [55, 145, 165, 200, 150, 145, 175, 155, 145, 155, 115, 260];
+  var widths = [55, 145, 165, 200, 150, 150, 145, 175, 155, 145, 155, 115, 260];
   for (var w = 0; w < widths.length; w++) {
     sumSheet.setColumnWidth(w + 1, widths[w]);
   }
@@ -1398,41 +1412,80 @@ function refreshDurationSummarySheet() {
  * untuk memperbarui Kop Yayasan, pewarnaan tabel Data Klien, Data Karyawan (beserta isi default bila kosong),
  * dan tab Ringkasan Durasi & Pulang.
  */
-function rapikanTampilanSpreadsheet() {
+/**
+ * Jalankan fungsi ini sekali untuk memigrasi kolom '23 HARI' -> '28 HARI',
+ * menghitung ulang seluruh nilai pulang < 28 hari (X/28) pada sheet Data Klien,
+ * serta memperbarui tab Ringkasan Durasi & Pulang secara otomatis.
+ */
+function perbaruiKe28Hari() {
   var sheet = getClientsSheet();
   var headers = ensureClientHeaders(sheet);
   var headerRow = findClientHeaderRow(sheet) || CLIENT_HEADER_ROW;
+  var dataStartRow = headerRow + 1;
+  var map = getHeaderMap(headers);
+  var col28Idx = map['28 HARI'] !== undefined ? map['28 HARI'] : map['23 HARI'];
+  var lastRow = sheet.getLastRow();
+
+  if (col28Idx !== undefined && lastRow >= dataStartRow) {
+    var numRows = lastRow - headerRow;
+    var vals = sheet.getRange(dataStartRow, 1, numRows, headers.length).getValues();
+    var out28 = [];
+    for (var i = 0; i < vals.length; i++) {
+      var r = vals[i];
+      var tglIn = formatDateYmd(
+        (map['TANGGAL KEDATANGAN'] !== undefined ? r[map['TANGGAL KEDATANGAN']] : '') ||
+        (map['TANGGAL'] !== undefined ? r[map['TANGGAL']] : '')
+      );
+      var tglOut = map['TANGGAL KEPULANGAN'] !== undefined
+        ? formatDateYmd(r[map['TANGGAL KEPULANGAN']])
+        : '';
+      var curVal = String(r[col28Idx] || '').trim();
+      if (tglIn && tglOut) {
+        out28.push([calc23HariString(tglIn, tglOut)]);
+      } else if (curVal.indexOf('/23') !== -1) {
+        out28.push([curVal.replace('/23', '/28')]);
+      } else {
+        out28.push([curVal]);
+      }
+    }
+    sheet.getRange(dataStartRow, col28Idx + 1, numRows, 1).setNumberFormat('@').setValues(out28);
+  }
+
   formatClientSheetAppearance(sheet, headers, headerRow);
-  getStaffSheet();
   refreshDurationSummarySheet();
+  try {
+    syncAllClientsToTahapanSheet();
+  } catch (errSyncTahapan) {
+    Logger.log('Sinkronisasi Tahapan Klien di perbaruiKe28Hari dilewati: ' + errSyncTahapan);
+  }
   SpreadsheetApp.flush();
   try {
     getTargetSpreadsheet().toast(
-      'Kop Yayasan & tampilan berwarna "' + sheet.getName() + '", "' + SHEET_STAFF + '", serta "' + SHEET_SUMMARY + '" selesai diperbarui.',
+      'Selesai: Kolom 28 Hari diperbarui, Ringkasan Durasi & Pulang disegarkan, dan Total Hari & Assist di Tahapan Klien diperbaiki.',
       'Nawasena Admin',
-      5
+      7
     );
   } catch (e) {}
-  return {
-    sheetName: sheet.getName(),
-    staffSheetName: SHEET_STAFF,
-    summarySheetName: SHEET_SUMMARY,
-    totalHeaders: headers.length,
-    totalStaff: readAllStaff().length,
-  };
+  return { status: 'success', minCareDays: 28 };
+}
+
+function rapikanTampilanSpreadsheet() {
+  getStaffSheet();
+  return perbaruiKe28Hari();
 }
 
 function sinkronkanHeaderTabel() {
-  return rapikanTampilanSpreadsheet();
+  return perbaruiKe28Hari();
 }
 
 function onOpen() {
   try {
     SpreadsheetApp.getUi()
       .createMenu('Nawasena Admin')
+      .addItem('Perbarui Semua (28 Hari, Ringkasan & Tahapan)', 'perbaruiKe28Hari')
       .addItem('Perbarui Kop, Header & Percantik Tampilan', 'rapikanTampilanSpreadsheet')
       .addItem('Perbarui Ringkasan Durasi & Pulang', 'refreshDurationSummarySheet')
-      .addItem('Buat / Sinkronkan Sheet Tahapan Klien', 'buatSheetTahapanKlien')
+      .addItem('Samakan & Perbaiki Sheet Tahapan Klien (Total Hari & Assist)', 'buatSheetTahapanKlien')
       .addItem('Rapikan No. RM & Nama Foto Drive', 'resequenceClientSheetAndPhotos')
       .addToUi();
   } catch (e) {
@@ -1995,7 +2048,7 @@ function calcDaysBetweenYmd(startYmd, endYmd) {
 function calc23HariString(startYmd, endYmd) {
   var days = calcDaysBetweenYmd(startYmd, endYmd);
   if (days === null) return '';
-  return days < 23 ? (days + '/23') : '';
+  return days < 28 ? (days + '/28') : '';
 }
 
 function doGet(e) {
@@ -2168,6 +2221,7 @@ function doGet(e) {
       tahapanKlien: syncedTahapan,
       tahapanDecisions: readTahapanDecisions(),
       assistantNotifications: readAssistantNotifications(),
+      handlingDecisions: readHandlingDecisions(),
     });
   }
   var lastCol = sheet.getLastColumn();
@@ -2206,12 +2260,13 @@ function doGet(e) {
     tahapanKlien: syncedTahapan,
     tahapanDecisions: readTahapanDecisions(),
     assistantNotifications: readAssistantNotifications(),
+    handlingDecisions: readHandlingDecisions(),
   });
 }
 
 function buatSheetTahapanKlien() {
   var rows = syncAllClientsToTahapanSheet();
-  var msg = 'Sheet "' + SHEET_TAHAPAN + '" siap! Total baris klien: ' + rows.length;
+  var msg = 'Sheet "' + SHEET_TAHAPAN + '" sudah disamakan dengan "' + SHEET_CLIENTS + '"! Total baris klien: ' + rows.length;
   Logger.log(msg);
   try {
     var ss = getTargetSpreadsheet();
@@ -2267,6 +2322,20 @@ function ensureTahapanSheet() {
     isNew = true;
   }
 
+  if (!isNew && sheet.getLastColumn() >= 5) {
+    // Auto-migrasi aman dari struktur lama (26 kolom, tanpa kolom Asisten Konselor) ke 27 kolom (A–AA)
+    // tanpa menghapus tanggal pelaksanaan atau centang I–W lama (bergeser rapi ke J–X).
+    var colEHeader = String(sheet.getRange(1, 5).getValue() || '').trim().toLowerCase();
+    if (
+      colEHeader &&
+      colEHeader !== 'asisten konselor' &&
+      (colEHeader.indexOf('tgl') !== -1 || colEHeader.indexOf('kedatangan') !== -1)
+    ) {
+      sheet.insertColumnBefore(5);
+      sheet.getRange(1, 5).setValue('Asisten Konselor');
+    }
+  }
+
   if (sheet.getMaxColumns() < TAHAPAN_TOTAL_COLS) {
     sheet.insertColumnsAfter(sheet.getMaxColumns(), TAHAPAN_TOTAL_COLS - sheet.getMaxColumns());
   }
@@ -2313,7 +2382,7 @@ function ensureTahapanSheet() {
   sheet.setFrozenRows(1);
 
   if (isNew) {
-    var colWidths = [48, 190, 145, 140, 118, 118, 86, 110, 38, 122, 38, 125, 38, 115, 38, 138, 38, 125, 38, 115, 38, 138, 38, 135, 150, 150];
+    var colWidths = [48, 190, 145, 140, 145, 118, 118, 86, 110, 38, 122, 38, 125, 38, 115, 38, 138, 38, 125, 38, 115, 38, 138, 38, 135, 150, 150];
     for (var cw = 0; cw < colWidths.length; cw++) {
       sheet.setColumnWidth(cw + 1, colWidths[cw]);
     }
@@ -2332,7 +2401,7 @@ function applyTahapanDeadlinesAndColors(sheet, startRow, endRow) {
   for (var i = 0; i < numRows; i++) {
     var rNum = startRow + i;
     var row = grid[i];
-    var arrivalYmd = formatTahapanCellDate(row[4]);
+    var arrivalYmd = formatTahapanCellDate(row[5]);
 
     var d3Ymd = arrivalYmd ? addDaysToYmd(arrivalYmd, 3) : '';
     var d7Ymd = arrivalYmd ? addDaysToYmd(arrivalYmd, 7) : '';
@@ -2351,12 +2420,7 @@ function applyTahapanDeadlinesAndColors(sheet, startRow, endRow) {
       var limitYmd = arrivalYmd ? addDaysToYmd(arrivalYmd, rule.offsetDays) : '';
 
       var checkCell = sheet.getRange(rNum, rule.checkCol);
-      if (rule.offsetDays === 0 && arrivalYmd) {
-        // Assist otomatis tercatat sama dengan Tgl Kedatangan & langsung tercentang hijau
-        sheet.getRange(rNum, rule.dateCol).setValue(parseYmdToDateObj(arrivalYmd)).setNumberFormat('dd/mm/yyyy');
-        checkCell.setValue(true).setBackground('#DCFCE7').setFontColor('#15803D');
-        isChecked = true;
-      } else if (isChecked) {
+      if (isChecked) {
         var compareYmd = execYmd || todayYmd;
         if (!limitYmd || compareYmd <= limitYmd) {
           checkCell.setBackground('#DCFCE7').setFontColor('#15803D'); // Hijau: tepat waktu
@@ -2370,13 +2434,10 @@ function applyTahapanDeadlinesAndColors(sheet, startRow, endRow) {
       if (rule.showNote) {
         var dateCell = sheet.getRange(rNum, rule.dateCol);
         if (limitYmd) {
-          if (!execYmd && !isChecked) {
-            dateCell.setValue(parseYmdToDateObj(limitYmd)).setNumberFormat('dd/mm/yyyy');
-          }
           if (isChecked) {
             dateCell.setFontColor('#1E293B').setFontStyle('normal');
           } else {
-            dateCell.setFontColor('#5B21B6').setFontStyle('italic');
+            dateCell.setFontColor('#475569').setFontStyle('normal');
           }
           dateCell.setNote('Batas maksimal ' + rule.label + ': ' + formatYmdToDmy(limitYmd) + ' (+' + rule.offsetDays + ' hari sejak kedatangan)');
         } else {
@@ -2386,7 +2447,7 @@ function applyTahapanDeadlinesAndColors(sheet, startRow, endRow) {
     }
   }
 
-  var dlRange = sheet.getRange(startRow, 24, numRows, 3);
+  var dlRange = sheet.getRange(startRow, 25, numRows, 3);
   dlRange.setValues(deadlineMatrix);
   dlRange.setNumberFormat('dd/mm/yyyy');
   dlRange.setHorizontalAlignment('center');
@@ -2396,6 +2457,8 @@ function applyTahapanDeadlinesAndColors(sheet, startRow, endRow) {
 
 function applyTahapanColumnFormats(sheet, startRow, numRows) {
   if (!numRows || numRows <= 0) return;
+  // Format kolom RM (kolom C) sebagai teks agar nol di depan seperti 00123 tidak hilang
+  sheet.getRange(startRow, 3, numRows, 1).setNumberFormat('@');
   for (var di = 0; di < TAHAPAN_DATE_COLS.length; di++) {
     sheet.getRange(startRow, TAHAPAN_DATE_COLS[di], numRows, 1).setNumberFormat('dd/mm/yyyy');
   }
@@ -2412,31 +2475,36 @@ function parseTahapanRowArray(rowArr, rowNumber) {
     var s = String(v || '').trim().toUpperCase();
     return s === 'TRUE' || s === 'YES' || s === 'YA' || s === '1' || s === '✓';
   };
+  var rawTotalHari = rowArr[7];
+  var cleanTotalHari = (rawTotalHari === null || rawTotalHari === undefined || /^#/.test(String(rawTotalHari).trim()))
+    ? ''
+    : rawTotalHari;
   return {
     rowNumber: rowNumber,
     no: rowArr[0] === null || rowArr[0] === undefined ? '' : rowArr[0],
     nama: String(rowArr[1] || '').trim(),
     rm: String(rowArr[2] || '').trim(),
     konselor: String(rowArr[3] || '').trim(),
-    tglKedatangan: formatTahapanCellDate(rowArr[4]),
-    tglKepulangan: formatTahapanCellDate(rowArr[5]),
-    totalHari: rowArr[6] === null || rowArr[6] === undefined ? '' : rowArr[6],
-    assistDate: formatTahapanCellDate(rowArr[7]),
-    assistDone: toBool(rowArr[8]),
-    asesmenDate: formatTahapanCellDate(rowArr[9]),
-    asesmenDone: toBool(rowArr[10]),
-    rt1Date: formatTahapanCellDate(rowArr[11]),
-    rt1Done: toBool(rowArr[12]),
-    konseling1Date: formatTahapanCellDate(rowArr[13]),
-    konseling1Done: toBool(rowArr[14]),
-    urica1Date: formatTahapanCellDate(rowArr[15]),
-    urica1Done: toBool(rowArr[16]),
-    rt2Date: formatTahapanCellDate(rowArr[17]),
-    rt2Done: toBool(rowArr[18]),
-    konseling2Date: formatTahapanCellDate(rowArr[19]),
-    konseling2Done: toBool(rowArr[20]),
-    urica2Date: formatTahapanCellDate(rowArr[21]),
-    urica2Done: toBool(rowArr[22]),
+    asisten: String(rowArr[4] || '').trim(),
+    tglKedatangan: formatTahapanCellDate(rowArr[5]),
+    tglKepulangan: formatTahapanCellDate(rowArr[6]),
+    totalHari: cleanTotalHari,
+    assistDate: formatTahapanCellDate(rowArr[8]),
+    assistDone: toBool(rowArr[9]),
+    asesmenDate: formatTahapanCellDate(rowArr[10]),
+    asesmenDone: toBool(rowArr[11]),
+    rt1Date: formatTahapanCellDate(rowArr[12]),
+    rt1Done: toBool(rowArr[13]),
+    konseling1Date: formatTahapanCellDate(rowArr[14]),
+    konseling1Done: toBool(rowArr[15]),
+    urica1Date: formatTahapanCellDate(rowArr[16]),
+    urica1Done: toBool(rowArr[17]),
+    rt2Date: formatTahapanCellDate(rowArr[18]),
+    rt2Done: toBool(rowArr[19]),
+    konseling2Date: formatTahapanCellDate(rowArr[20]),
+    konseling2Done: toBool(rowArr[21]),
+    urica2Date: formatTahapanCellDate(rowArr[22]),
+    urica2Done: toBool(rowArr[23]),
   };
 }
 
@@ -2491,6 +2559,7 @@ function getDataKlienLinkSpec(cSheet, cHeaderRow) {
     namaRef: colRef('NAMA LENGKAP'),
     namaSemRef: colRef('NAMA SEMENTARA'),
     konselorRef: colRef('NAMA KONSELOR'),
+    asistenRef: colRef('ASST. KONSELOR'),
     datangRef: colRef('TANGGAL KEDATANGAN') || colRef('TANGGAL'),
     pulangRef: colRef('TANGGAL KEPULANGAN'),
   };
@@ -2502,6 +2571,7 @@ function buildTahapanLinkedFormulas(rowNum, linkSpec) {
   var noFormula = '=IF(' + rmKey + '="","",ROW()-1)';
   var namaFormula = '';
   var konselorFormula = '';
+  var asistenFormula = '';
   var datangFormula = '';
   var pulangFormula = '';
 
@@ -2517,6 +2587,9 @@ function buildTahapanLinkedFormulas(rowNum, linkSpec) {
     if (linkSpec.konselorRef) {
       konselorFormula = '=IF(' + rmKey + '="","",IFERROR(INDEX(' + linkSpec.konselorRef + ',' + matchExpr + ')&"",""))';
     }
+    if (linkSpec.asistenRef) {
+      asistenFormula = '=IF(' + rmKey + '="","",IFERROR(INDEX(' + linkSpec.asistenRef + ',' + matchExpr + ')&"",""))';
+    }
     if (linkSpec.datangRef) {
       var idxDat = 'INDEX(' + linkSpec.datangRef + ',' + matchExpr + ')';
       datangFormula = '=IF(' + rmKey + '="","",IFERROR(IF(' + idxDat + '="","",' + idxDat + '),""))';
@@ -2531,14 +2604,15 @@ function buildTahapanLinkedFormulas(rowNum, linkSpec) {
     no: noFormula,
     nama: namaFormula,
     konselor: konselorFormula,
+    asisten: asistenFormula,
     datang: datangFormula,
     pulang: pulangFormula,
-    totalHari: '=IF(F' + r + '="","",F' + r + '-E' + r + ')',
-    assist: '=IF(E' + r + '="","",E' + r + ')',
+    totalHari: '',
+    assist: '',
   };
 }
 
-function syncAllClientsToTahapanSheet() {
+function syncAllClientsToTahapanSheet(optRmRenameMap) {
   var tSheet = ensureTahapanSheet();
   var cSheet = getClientsSheet();
   var cHeaderRow = findClientHeaderRow(cSheet) || CLIENT_HEADER_ROW;
@@ -2547,150 +2621,273 @@ function syncAllClientsToTahapanSheet() {
   var linkSpec = getDataKlienLinkSpec(cSheet, cHeaderRow);
   var cMap = linkSpec.cMap;
 
+  var pickColIdx = function (names) {
+    for (var ni = 0; ni < names.length; ni++) {
+      if (cMap[names[ni]] !== undefined) return cMap[names[ni]];
+    }
+    return undefined;
+  };
+  var rmColIdx = pickColIdx(['NO REKAM MEDIS', 'NO. REKAM MEDIS', 'NO RM', 'RM']);
+  var namaLengkapIdx = pickColIdx(['NAMA LENGKAP', 'NAMA']);
+  var namaSemIdx = pickColIdx(['NAMA SEMENTARA']);
+  var konselorIdx = pickColIdx(['NAMA KONSELOR', 'KONSELOR']);
+  var asistenIdx = pickColIdx(['ASST. KONSELOR', 'ASISTEN KONSELOR', 'ASST KONSELOR']);
+  var datangIdx = pickColIdx(['TANGGAL KEDATANGAN', 'TGL KEDATANGAN', 'TANGGAL']);
+  var pulangIdx = pickColIdx(['TANGGAL KEPULANGAN', 'TGL KEPULANGAN']);
+
+  // Jangan hapus data Tahapan Klien bila header Data Klien tidak valid / tidak ditemukan
+  if (rmColIdx === undefined && namaLengkapIdx === undefined) {
+    return readAllTahapanRows();
+  }
+
+  var normNameKey = function (name) {
+    return String(name || '').replace(/\s+/g, ' ').trim().toUpperCase();
+  };
+  var toBoolVal = function (v) {
+    if (v === true) return true;
+    var s = String(v || '').trim().toUpperCase();
+    return s === 'TRUE' || s === 'YES' || s === 'YA' || s === '1' || s === '✓';
+  };
+  var cleanStageDate = function (v) {
+    if (v === '' || v === null || v === undefined) return '';
+    if (typeof v === 'string' && /^#/.test(v.trim())) return '';
+    return parseYmdToDateObj(v) || '';
+  };
+
+  // Baca seluruh klien dari Data Klien sesuai urutan baris asli (1-ke-1)
   var clients = [];
-  var clientByRm = {};
   if (cLastRow >= cDataStart) {
     var cLastCol = Math.max(1, cSheet.getLastColumn());
     var cValues = cSheet.getRange(cDataStart, 1, cLastRow - cHeaderRow, cLastCol).getValues();
     for (var ri = 0; ri < cValues.length; ri++) {
       var rArr = cValues[ri];
-      var rmRaw = cMap['NO REKAM MEDIS'] !== undefined ? String(rArr[cMap['NO REKAM MEDIS']] || '').trim() : '';
-      var rmKey = normalizeTahapanRmKey(rmRaw);
-      if (!rmKey) continue;
-      if (clientByRm[rmKey]) continue;
+      var rmRaw = rmColIdx !== undefined ? String(rArr[rmColIdx] || '').trim() : '';
+      var namaLengkap = namaLengkapIdx !== undefined ? String(rArr[namaLengkapIdx] || '').trim() : '';
+      var namaSem = namaSemIdx !== undefined ? String(rArr[namaSemIdx] || '').trim() : '';
+      var displayNama = namaLengkap || namaSem || '';
+      if (!rmRaw && !displayNama) continue;
 
-      var namaLengkap = cMap['NAMA LENGKAP'] !== undefined ? String(rArr[cMap['NAMA LENGKAP']] || '').trim() : '';
-      var namaSem = cMap['NAMA SEMENTARA'] !== undefined ? String(rArr[cMap['NAMA SEMENTARA']] || '').trim() : '';
-      var konselor = cMap['NAMA KONSELOR'] !== undefined ? String(rArr[cMap['NAMA KONSELOR']] || '').trim() : '';
-      var datangIdx = cMap['TANGGAL KEDATANGAN'] !== undefined ? cMap['TANGGAL KEDATANGAN'] : cMap['TANGGAL'];
+      var konselor = konselorIdx !== undefined ? String(rArr[konselorIdx] || '').trim() : '';
+      var asisten = asistenIdx !== undefined ? String(rArr[asistenIdx] || '').trim() : '';
       var datangObj = datangIdx !== undefined ? (parseYmdToDateObj(rArr[datangIdx]) || '') : '';
-      var pulangObj = cMap['TANGGAL KEPULANGAN'] !== undefined ? (parseYmdToDateObj(rArr[cMap['TANGGAL KEPULANGAN']]) || '') : '';
+      var pulangObj = pulangIdx !== undefined ? (parseYmdToDateObj(rArr[pulangIdx]) || '') : '';
+      var datYmd = formatTahapanCellDate(datangObj);
+      var pulYmd = formatTahapanCellDate(pulangObj);
 
-      var rec = {
-        rmKey: rmKey,
+      clients.push({
         rm: rmRaw,
-        nama: namaLengkap || namaSem || '',
+        rmKey: normalizeTahapanRmKey(rmRaw),
+        nama: displayNama,
+        nameKey: normNameKey(displayNama),
         konselor: konselor,
+        asisten: asisten,
         datang: datangObj,
         pulang: pulangObj,
-      };
-      clientByRm[rmKey] = rec;
-      clients.push(rec);
+        datYmd: datYmd,
+        pulYmd: pulYmd,
+      });
     }
   }
 
-  var tLastRow = tSheet.getLastRow();
-  var existingByRm = {};
-  if (tLastRow >= 2) {
-    var existingCount = tLastRow - 1;
-    var existingRms = tSheet.getRange(2, 3, existingCount, 1).getValues();
-    for (var ei = 0; ei < existingRms.length; ei++) {
-      var exRmKey = normalizeTahapanRmKey(existingRms[ei][0]);
-      if (exRmKey && existingByRm[exRmKey] === undefined) {
-        existingByRm[exRmKey] = ei;
+  // Normalisasi peta rename RM bila berasal dari resequenceClientSheetAndPhotos atau edit RM manual
+  var renameMap = {};
+  var renameTargets = {};
+  if (optRmRenameMap && typeof optRmRenameMap === 'object') {
+    for (var rk in optRmRenameMap) {
+      if (Object.prototype.hasOwnProperty.call(optRmRenameMap, rk)) {
+        var oldK = normalizeTahapanRmKey(rk);
+        var newK = normalizeTahapanRmKey(optRmRenameMap[rk]);
+        if (oldK && newK && oldK !== newK) {
+          renameMap[oldK] = newK;
+          renameTargets[newK] = true;
+        }
       }
     }
   }
 
-  var toAppend = [];
-  for (var ci = 0; ci < clients.length; ci++) {
-    var cl = clients[ci];
-    if (existingByRm[cl.rmKey] === undefined) {
-      toAppend.push(cl);
+  // Baca seluruh baris Tahapan Klien yang ada agar progres J–X tetap aman saat diurutkan/di-rename
+  var oldLastRow = tSheet.getLastRow();
+  var existingEntries = [];
+  if (oldLastRow >= 2) {
+    var oldCount = oldLastRow - 1;
+    var oldGrid = tSheet.getRange(2, 1, oldCount, TAHAPAN_HEADERS.length).getValues();
+    for (var ei = 0; ei < oldGrid.length; ei++) {
+      var oRow = oldGrid[ei];
+      var oNamaRaw = String(oRow[1] || '').trim();
+      var oNama = /^#/.test(oNamaRaw) ? '' : oNamaRaw;
+      var oRmRaw = String(oRow[2] || '').trim();
+      var oRm = /^#/.test(oRmRaw) ? '' : oRmRaw;
+      var oDatYmd = (typeof oRow[5] === 'string' && /^#/.test(oRow[5].trim())) ? '' : formatTahapanCellDate(oRow[5]);
+      if (!oRm && !oNama) continue;
+
+      var oRmKey = normalizeTahapanRmKey(oRm);
+      var stageCells = oRow.slice(9, 24); // J–X (15 kolom)
+      var progressScore = 0;
+      for (var si = 1; si < stageCells.length; si++) { // K–X (abaikan auto-check J saat hitung prioritas)
+        var sv = stageCells[si];
+        if (sv === true || (sv !== '' && sv !== false && sv !== null && sv !== undefined && !/^#/.test(String(sv).trim()))) {
+          progressScore++;
+        }
+      }
+
+      existingEntries.push({
+        oldRmKey: oRmKey,
+        mappedRmKey: (oRmKey && renameMap[oRmKey]) ? renameMap[oRmKey] : '',
+        nameKey: normNameKey(oNama),
+        datYmd: oDatYmd,
+        stageCells: stageCells,
+        score: progressScore,
+        claimed: false,
+      });
     }
   }
 
-  if (toAppend.length > 0) {
-    var appendStart = Math.max(tSheet.getLastRow(), 1) + 1;
-    if (tSheet.getMaxRows() < appendStart + toAppend.length - 1) {
-      tSheet.insertRowsAfter(tSheet.getMaxRows(), appendStart + toAppend.length - 1 - tSheet.getMaxRows());
+  // 4-tahap pencocokan aman (setiap baris lama hanya boleh dipakai 1 kali -> bebas duplikat & orphan)
+  var matchedExisting = new Array(clients.length);
+  var pickBest = function (indices) {
+    var bestIdx = -1;
+    var bestScore = -1;
+    for (var ii = 0; ii < indices.length; ii++) {
+      var idx = indices[ii];
+      if (existingEntries[idx].claimed) continue;
+      if (existingEntries[idx].score > bestScore) {
+        bestScore = existingEntries[idx].score;
+        bestIdx = idx;
+      }
     }
-    var newRows = [];
-    for (var ai = 0; ai < toAppend.length; ai++) {
-      var item = toAppend[ai];
-      var hasDat = Boolean(item.datang);
-      newRows.push([
-        '', item.nama, item.rm, item.konselor, item.datang, item.pulang, '', item.datang,
-        hasDat, '', false, '', false, '', false, '', false, '', false, '', false, '', false,
-      ]);
+    return bestIdx;
+  };
+
+  // Pass 1: cocokkan via peta rename RM (menangani tukar RM 01<->02 tanpa tertukar)
+  for (var p1 = 0; p1 < clients.length; p1++) {
+    if (matchedExisting[p1] || !clients[p1].rmKey) continue;
+    var cands1 = [];
+    for (var e1 = 0; e1 < existingEntries.length; e1++) {
+      if (!existingEntries[e1].claimed && existingEntries[e1].mappedRmKey === clients[p1].rmKey) {
+        cands1.push(e1);
+      }
     }
-    tSheet.getRange(appendStart, 1, newRows.length, TAHAPAN_HEADERS.length).setValues(newRows);
-    applyTahapanColumnFormats(tSheet, appendStart, newRows.length);
+    var b1 = pickBest(cands1);
+    if (b1 !== -1) {
+      existingEntries[b1].claimed = true;
+      matchedExisting[p1] = existingEntries[b1];
+    }
   }
 
-  // Perbarui kolom A–H dengan nilai asli bebas error (menghapus semua #ERROR!/#REF!/#N/A/#VALUE!)
-  // serta isi batas maksimal (X–Z) dan warna centang hijau/merah tanpa menyentuh tanggal/centang I–W.
-  var finalLastRow = tSheet.getLastRow();
-  if (finalLastRow >= 2) {
-    var countAll = finalLastRow - 1;
-    var ahRange = tSheet.getRange(2, 1, countAll, 8);
-    var ahVals = ahRange.getValues();
-    var ahFormulas = ahRange.getFormulas();
-
-    var nextAh = [];
-    var seqNo = 1;
-
-    for (var fi = 0; fi < countAll; fi++) {
-      var curRow = ahVals[fi];
-      var rmCell = String(curRow[2] || '').trim();
-      var rmCellKey = normalizeTahapanRmKey(rmCell);
-      var src = rmCellKey ? clientByRm[rmCellKey] : null;
-
-      var finalNama = '';
-      var finalRm = rmCell;
-      var finalKons = '';
-      var finalDat = '';
-      var finalPul = '';
-
-      if (src) {
-        finalNama = src.nama;
-        finalRm = src.rm;
-        finalKons = src.konselor;
-        finalDat = src.datang;
-        finalPul = src.pulang;
-      } else if (rmCell || (String(curRow[1] || '').trim() && !/^#/.test(String(curRow[1] || '')))) {
-        finalNama = /^#/.test(String(curRow[1] || '')) ? '' : curRow[1];
-        finalKons = /^#/.test(String(curRow[3] || '')) ? '' : curRow[3];
-        finalDat = /^#/.test(String(curRow[4] || '')) ? '' : (parseYmdToDateObj(curRow[4]) || '');
-        finalPul = /^#/.test(String(curRow[5] || '')) ? '' : (parseYmdToDateObj(curRow[5]) || '');
-      }
-
-      var hasClient = Boolean(finalRm || finalNama);
-      var datYmd = formatTahapanCellDate(finalDat);
-      var pulYmd = formatTahapanCellDate(finalPul);
-      var totalHariVal = '';
-      if (datYmd && pulYmd) {
-        var diffDays = calcDaysBetweenYmd(datYmd, pulYmd);
-        totalHariVal = diffDays !== null ? diffDays : '';
-      }
-
-      // Assist (kolom H): hapus rumus error / ganti dengan Tgl Kedatangan valid jika kosong, error, atau masih berupa rumus.
-      var curH = curRow[7];
-      var curHFormula = ahFormulas[fi][7];
-      var curHStr = String(curH || '').trim();
-      var isHError = /^#(ERROR|REF|NAME|VALUE|N\/A|DIV)/i.test(curHStr);
-      var assistVal = '';
-      if (!curHFormula && !isHError && curHStr !== '') {
-        assistVal = parseYmdToDateObj(curH) || finalDat || '';
-      } else {
-        assistVal = finalDat || '';
-      }
-
-      if (hasClient) {
-        nextAh.push([seqNo++, finalNama, finalRm, finalKons, finalDat, finalPul, totalHariVal, assistVal]);
-      } else {
-        nextAh.push(['', '', '', '', '', '', '', '']);
+  // Pass 2: cocokkan via RM asli (kecuali baris lama yang sudah di-rename ke RM lain)
+  for (var p2 = 0; p2 < clients.length; p2++) {
+    if (matchedExisting[p2] || !clients[p2].rmKey) continue;
+    var cands2 = [];
+    for (var e2 = 0; e2 < existingEntries.length; e2++) {
+      var ex2 = existingEntries[e2];
+      if (!ex2.claimed && !ex2.mappedRmKey && ex2.oldRmKey === clients[p2].rmKey) {
+        cands2.push(e2);
       }
     }
+    var b2 = pickBest(cands2);
+    if (b2 !== -1) {
+      existingEntries[b2].claimed = true;
+      matchedExisting[p2] = existingEntries[b2];
+    }
+  }
 
-    ahRange.setValues(nextAh);
-    tSheet.getRange(2, 5, countAll, 2).setNumberFormat('dd/mm/yyyy');
-    tSheet.getRange(2, 7, countAll, 1).setNumberFormat('0');
-    tSheet.getRange(2, 8, countAll, 1).setNumberFormat('dd/mm/yyyy');
+  // Pass 3: cocokkan via Nama + Tanggal Kedatangan (bila RM diubah manual di Data Klien)
+  for (var p3 = 0; p3 < clients.length; p3++) {
+    if (matchedExisting[p3] || !clients[p3].nameKey || !clients[p3].datYmd) continue;
+    var cands3 = [];
+    for (var e3 = 0; e3 < existingEntries.length; e3++) {
+      var ex3 = existingEntries[e3];
+      if (!ex3.claimed && ex3.nameKey === clients[p3].nameKey && ex3.datYmd === clients[p3].datYmd) {
+        cands3.push(e3);
+      }
+    }
+    var b3 = pickBest(cands3);
+    if (b3 !== -1) {
+      existingEntries[b3].claimed = true;
+      matchedExisting[p3] = existingEntries[b3];
+    }
+  }
+
+  // Pass 4: cocokkan via Nama unik (hanya bila nama muncul tepat 1 kali di sisa klien & sisa Tahapan)
+  var unmatchedClientNameCounts = {};
+  for (var u1 = 0; u1 < clients.length; u1++) {
+    if (!matchedExisting[u1] && clients[u1].nameKey) {
+      unmatchedClientNameCounts[clients[u1].nameKey] = (unmatchedClientNameCounts[clients[u1].nameKey] || 0) + 1;
+    }
+  }
+  var unmatchedExistNameCounts = {};
+  for (var u2 = 0; u2 < existingEntries.length; u2++) {
+    if (!existingEntries[u2].claimed && existingEntries[u2].nameKey) {
+      unmatchedExistNameCounts[existingEntries[u2].nameKey] = (unmatchedExistNameCounts[existingEntries[u2].nameKey] || 0) + 1;
+    }
+  }
+  for (var p4 = 0; p4 < clients.length; p4++) {
+    var nk4 = clients[p4].nameKey;
+    if (matchedExisting[p4] || !nk4) continue;
+    if (unmatchedClientNameCounts[nk4] !== 1 || unmatchedExistNameCounts[nk4] !== 1) continue;
+    for (var e4 = 0; e4 < existingEntries.length; e4++) {
+      if (!existingEntries[e4].claimed && existingEntries[e4].nameKey === nk4) {
+        existingEntries[e4].claimed = true;
+        matchedExisting[p4] = existingEntries[e4];
+        break;
+      }
+    }
+  }
+
+  // Bangun ulang seluruh baris Tahapan Klien agar 100% sama dengan Data Klien
+  var rebuiltRows = [];
+  for (var bi = 0; bi < clients.length; bi++) {
+    var cl = clients[bi];
+    var m = matchedExisting[bi];
+    var totalHariVal = (cl.datYmd && cl.pulYmd) ? calcDaysBetweenYmd(cl.datYmd, cl.pulYmd) : null;
+    var assistDateObj = cl.datYmd ? (parseYmdToDateObj(cl.datYmd) || '') : '';
+    var sc = m ? m.stageCells : null;
+    var assistDone = cl.datYmd ? true : (sc ? toBoolVal(sc[0]) : false);
+
+    rebuiltRows.push([
+      bi + 1,
+      cl.nama,
+      cl.rm,
+      cl.konselor,
+      cl.asisten,
+      cl.datang,
+      cl.pulang,
+      totalHariVal === null ? '' : totalHariVal,
+      assistDateObj,
+      assistDone,
+      sc ? cleanStageDate(sc[1]) : '',
+      sc ? toBoolVal(sc[2]) : false,
+      sc ? cleanStageDate(sc[3]) : '',
+      sc ? toBoolVal(sc[4]) : false,
+      sc ? cleanStageDate(sc[5]) : '',
+      sc ? toBoolVal(sc[6]) : false,
+      sc ? cleanStageDate(sc[7]) : '',
+      sc ? toBoolVal(sc[8]) : false,
+      sc ? cleanStageDate(sc[9]) : '',
+      sc ? toBoolVal(sc[10]) : false,
+      sc ? cleanStageDate(sc[11]) : '',
+      sc ? toBoolVal(sc[12]) : false,
+      sc ? cleanStageDate(sc[13]) : '',
+      sc ? toBoolVal(sc[14]) : false,
+    ]);
+  }
+
+  if (rebuiltRows.length > 0) {
+    var neededLastRow = 1 + rebuiltRows.length;
+    if (tSheet.getMaxRows() < neededLastRow) {
+      tSheet.insertRowsAfter(tSheet.getMaxRows(), neededLastRow - tSheet.getMaxRows());
+    }
+    tSheet.getRange(2, 3, rebuiltRows.length, 1).setNumberFormat('@');
+    tSheet.getRange(2, 1, rebuiltRows.length, TAHAPAN_HEADERS.length).setValues(rebuiltRows);
+    tSheet.getRange(2, 1, rebuiltRows.length, 1).setNumberFormat('0').setHorizontalAlignment('center');
+    tSheet.getRange(2, 8, rebuiltRows.length, 1).setNumberFormat('0').setHorizontalAlignment('center');
+    for (var di = 0; di < TAHAPAN_DATE_COLS.length; di++) {
+      tSheet.getRange(2, TAHAPAN_DATE_COLS[di], rebuiltRows.length, 1).setNumberFormat('dd/mm/yyyy');
+    }
 
     // Pastikan kolom checkbox benar-benar memiliki checkbox asli
     for (var cIdx = 0; cIdx < TAHAPAN_CHECK_COLS.length; cIdx++) {
-      var checkRange = tSheet.getRange(2, TAHAPAN_CHECK_COLS[cIdx], countAll, 1);
+      var checkRange = tSheet.getRange(2, TAHAPAN_CHECK_COLS[cIdx], rebuiltRows.length, 1);
       var dvList = checkRange.getDataValidations();
       var missingCheckbox = false;
       for (var dvi = 0; dvi < dvList.length; dvi++) {
@@ -2702,11 +2899,39 @@ function syncAllClientsToTahapanSheet() {
       }
       if (missingCheckbox) {
         checkRange.insertCheckboxes();
-        checkRange.setHorizontalAlignment('center');
       }
+      checkRange.setHorizontalAlignment('center');
     }
 
-    applyTahapanDeadlinesAndColors(tSheet, 2, finalLastRow);
+    applyTahapanDeadlinesAndColors(tSheet, 2, neededLastRow);
+
+    // Hapus baris sisa/duplikat/orphan di bawah data klien terakhir agar jumlah baris persis sama
+    if (oldLastRow > neededLastRow) {
+      var extraCount = oldLastRow - neededLastRow;
+      var extraRange = tSheet.getRange(neededLastRow + 1, 1, extraCount, TAHAPAN_TOTAL_COLS);
+      extraRange.clearContent();
+      extraRange.clearNote();
+      extraRange.clearDataValidations();
+      extraRange.setBackground('#FFFFFF');
+      try {
+        tSheet.deleteRows(neededLastRow + 1, extraCount);
+      } catch (errDelExtra) {
+        // Abaikan jika Google Sheets menolak penghapusan baris
+      }
+    }
+  } else if (oldLastRow >= 2) {
+    // Data Klien kosong namun header valid: bersihkan seluruh baris data di Tahapan Klien
+    var clearCount = oldLastRow - 1;
+    var clearRange = tSheet.getRange(2, 1, clearCount, TAHAPAN_TOTAL_COLS);
+    clearRange.clearContent();
+    clearRange.clearNote();
+    clearRange.clearDataValidations();
+    clearRange.setBackground('#FFFFFF');
+    if (clearCount > 1) {
+      try {
+        tSheet.deleteRows(3, clearCount - 1);
+      } catch (errDelEmpty) {}
+    }
   }
 
   return readAllTahapanRows();
@@ -2726,21 +2951,31 @@ function onEdit(e) {
       var startR = Math.max(2, e.range.getRow());
       var endR = e.range.getRow() + e.range.getNumRows() - 1;
       if (endR < 2) return;
-      // Perbarui Total Hari (G) & Assist (H) jika Tgl Kedatangan / Kepulangan diubah
+      // Hitung langsung Total Hari (H) & Assist (I) sebagai nilai asli bebas #ERROR! / #VALUE!
       var numR = endR - startR + 1;
-      var ehVals = editedSheet.getRange(startR, 5, numR, 4).getValues();
-      var ehFormulas = editedSheet.getRange(startR, 5, numR, 4).getFormulas();
-      for (var i = 0; i < numR; i++) {
-        var rNum = startR + i;
-        var datYmd = formatTahapanCellDate(ehVals[i][0]);
-        var pulYmd = formatTahapanCellDate(ehVals[i][1]);
-        var thVal = (datYmd && pulYmd) ? calcDaysBetweenYmd(datYmd, pulYmd) : '';
-        editedSheet.getRange(rNum, 7).setValue(thVal === null ? '' : thVal).setNumberFormat('0');
-        var curH = ehVals[i][3];
-        var curHStr = String(curH || '').trim();
-        if (ehFormulas[i][3] || /^#/.test(curHStr) || curHStr === '') {
-          editedSheet.getRange(rNum, 8).setValue(datYmd ? parseYmdToDateObj(datYmd) : '').setNumberFormat('dd/mm/yyyy');
+      var fgValsEdit = editedSheet.getRange(startR, 6, numR, 2).getValues();
+      var hValsEdit = [];
+      var iValsEdit = [];
+      var jRangeEdit = editedSheet.getRange(startR, 10, numR, 1);
+      var jValsEdit = jRangeEdit.getValues();
+      var jChanged = false;
+      for (var ei = 0; ei < numR; ei++) {
+        var edDatYmd = formatTahapanCellDate(fgValsEdit[ei][0]);
+        var edPulYmd = formatTahapanCellDate(fgValsEdit[ei][1]);
+        var edTotal = (edDatYmd && edPulYmd) ? calcDaysBetweenYmd(edDatYmd, edPulYmd) : null;
+        hValsEdit.push([edTotal === null ? '' : edTotal]);
+        iValsEdit.push([edDatYmd ? (parseYmdToDateObj(edDatYmd) || '') : '']);
+        if (edDatYmd && jValsEdit[ei][0] !== true) {
+          jValsEdit[ei][0] = true;
+          jChanged = true;
         }
+      }
+      editedSheet.getRange(startR, 8, numR, 1).setValues(hValsEdit).setNumberFormat('0');
+      editedSheet.getRange(startR, 9, numR, 1).setValues(iValsEdit).setNumberFormat('dd/mm/yyyy');
+      if (jChanged) {
+        jRangeEdit.insertCheckboxes();
+        jRangeEdit.setValues(jValsEdit);
+        jRangeEdit.setHorizontalAlignment('center');
       }
       applyTahapanDeadlinesAndColors(editedSheet, startR, endR);
     }
@@ -2821,30 +3056,35 @@ function handleSaveTahapanStep(payload) {
     var fbPul = parseYmdToDateObj(fb.tglKepulangan) || '';
     var fbDatYmd = formatTahapanCellDate(fbDat);
     var fbPulYmd = formatTahapanCellDate(fbPul);
-    var fbDiff = (fbDatYmd && fbPulYmd) ? calcDaysBetweenYmd(fbDatYmd, fbPulYmd) : '';
+    var fbTotal = (fbDatYmd && fbPulYmd) ? calcDaysBetweenYmd(fbDatYmd, fbPulYmd) : null;
+    var fbAssistObj = fbDatYmd ? (parseYmdToDateObj(fbDatYmd) || '') : '';
+    tSheet.getRange(appendR, 3).setNumberFormat('@');
     tSheet.getRange(appendR, 1, 1, TAHAPAN_HEADERS.length).setValues([[
       appendR - 1,
       String(fb.nama || '').trim(),
       rmRaw,
       String(fb.konselor || '').trim(),
+      String(fb.asisten || '').trim(),
       fbDat,
       fbPul,
-      fbDiff === null ? '' : fbDiff,
-      fbDat,
-      false, '', false, '', false, '', false, '', false, '', false, '', false, '', false,
+      fbTotal === null ? '' : fbTotal,
+      fbAssistObj,
+      Boolean(fbDatYmd), '', false, '', false, '', false, '', false, '', false, '', false, '', false,
     ]]);
     applyTahapanColumnFormats(tSheet, appendR, 1);
-    tSheet.getRange(appendR, 7).setNumberFormat('0');
+    tSheet.getRange(appendR, 8).setNumberFormat('0');
+    tSheet.getRange(appendR, 9).setNumberFormat('dd/mm/yyyy');
     targetRow = appendR;
   }
 
   var dateYmd = formatDateYmd(payload.date || '');
   var checkedBool = Boolean(payload.checked);
-  var arrivalYmd = formatTahapanCellDate(tSheet.getRange(targetRow, 5).getValue());
+  var arrivalYmd = formatTahapanCellDate(tSheet.getRange(targetRow, 6).getValue());
 
   if (stepKey === 'assist') {
     var assistTarget = dateYmd ? parseYmdToDateObj(dateYmd) : (arrivalYmd ? parseYmdToDateObj(arrivalYmd) : '');
     tSheet.getRange(targetRow, colSpec.dateCol).setValue(assistTarget).setNumberFormat('dd/mm/yyyy');
+    if (arrivalYmd || dateYmd) checkedBool = true;
   } else {
     var dateCell = tSheet.getRange(targetRow, colSpec.dateCol);
     if (dateYmd) {
@@ -2924,6 +3164,109 @@ function handleAddAssistantNotification(payload) {
     tahapanSupported: true,
     assistantNotifications: filtered.slice(-200),
     message: 'Notifikasi untuk Asisten Konselor tersimpan.',
+  });
+}
+
+function removeAssistantNotificationsHelper(params) {
+  var list = readAssistantNotifications();
+  var rmKey = normalizeTahapanRmKey((params && params.noRekamMedis) || '');
+  var nameKey = String((params && params.clientName) || '').trim().toLowerCase();
+  var staffKey = String((params && params.targetStaffName) || '').trim().toLowerCase();
+  var filtered = list.filter(function (item) {
+    var sameClient = rmKey
+      ? normalizeTahapanRmKey(item.noRekamMedis || '') === rmKey
+      : Boolean(nameKey) && String(item.clientName || '').trim().toLowerCase() === nameKey;
+    if (!sameClient) return true;
+    if (!staffKey) return false;
+    return String(item.targetStaffName || '').trim().toLowerCase() !== staffKey;
+  });
+  PropertiesService.getScriptProperties().setProperty(
+    ASST_NOTIFS_PROP_KEY,
+    JSON.stringify(filtered.slice(-200))
+  );
+  return filtered.slice(-200);
+}
+
+function handleRemoveAssistantNotification(payload) {
+  var remaining = removeAssistantNotificationsHelper({
+    targetStaffName: payload.targetStaffName || '',
+    noRekamMedis: payload.noRekamMedis || '',
+    clientName: payload.clientName || '',
+  });
+  return jsonOut({
+    status: 'success',
+    tahapanSupported: true,
+    assistantNotifications: remaining,
+    message: 'Notifikasi asisten lama berhasil dihapus.',
+  });
+}
+
+function readHandlingDecisions() {
+  try {
+    var raw = PropertiesService.getScriptProperties().getProperty(HANDLING_DECISIONS_PROP_KEY);
+    if (!raw) return {};
+    var parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch (err) {
+    return {};
+  }
+}
+
+function handleSaveHandlingDecision(payload) {
+  var decision = payload.decision;
+  if (!decision || (!decision.clientKey && !decision.rm)) {
+    return jsonOut({ status: 'error', message: 'Data keputusan penanganan klien tidak lengkap.' });
+  }
+  var map = readHandlingDecisions();
+  var key = String(decision.clientKey || '').trim();
+  var rmKey = normalizeTahapanRmKey(decision.rm || '');
+  if (key) map[key] = decision;
+  if (rmKey) map['rm:' + rmKey] = decision;
+  PropertiesService.getScriptProperties().setProperty(HANDLING_DECISIONS_PROP_KEY, JSON.stringify(map));
+
+  // Jika asisten diganti atau dibatalkan, bersihkan notifikasi usang milik asisten sebelumnya
+  if (decision.previousAssistant) {
+    removeAssistantNotificationsHelper({
+      targetStaffName: decision.previousAssistant,
+      noRekamMedis: decision.rm || '',
+    });
+  }
+
+  return jsonOut({
+    status: 'success',
+    handlingSupported: true,
+    handlingDecisions: map,
+    message: 'Keputusan penanganan klien berhasil disimpan.',
+  });
+}
+
+function handleAcceptAssistantNotification(payload) {
+  var notifId = String(payload.notificationId || '').trim();
+  var staffKey = String(payload.targetStaffName || '').trim().toLowerCase();
+  var rmKey = normalizeTahapanRmKey(payload.noRekamMedis || '');
+  var list = readAssistantNotifications();
+  var nowIso = new Date().toISOString();
+  var updated = list.map(function (item) {
+    var matchId = notifId && item.id === notifId;
+    var matchFallback =
+      staffKey &&
+      String(item.targetStaffName || '').trim().toLowerCase() === staffKey &&
+      rmKey &&
+      normalizeTahapanRmKey(item.noRekamMedis || '') === rmKey;
+    if (matchId || matchFallback) {
+      item.acceptedAt = nowIso;
+    }
+    return item;
+  });
+  PropertiesService.getScriptProperties().setProperty(
+    ASST_NOTIFS_PROP_KEY,
+    JSON.stringify(updated.slice(-200))
+  );
+  return jsonOut({
+    status: 'success',
+    tahapanSupported: true,
+    assistantNotifications: updated.slice(-200),
+    message: 'Penyerahan klien kepada Asisten diterima.',
   });
 }
 
@@ -3123,7 +3466,7 @@ function processPhotoUploads(payload) {
   };
 }
 
-function resequenceClientSheetAndPhotos() {
+function resequenceClientSheetAndPhotos(optInitialRenameMap) {
   var sheet = getClientsSheet();
   var headers = ensureClientHeaders(sheet);
   var headerRow = findClientHeaderRow(sheet) || CLIENT_HEADER_ROW;
@@ -3170,6 +3513,7 @@ function resequenceClientSheetAndPhotos() {
   var updatedRows = 0;
   var renamedPhotos = 0;
   var nextMatrix = [];
+  var seqRenameMap = {};
 
   for (var j = 0; j < entries.length; j++) {
     var r = entries[j].row.slice();
@@ -3206,6 +3550,10 @@ function resequenceClientSheetAndPhotos() {
       usedMonthlySeqs[monthCode][seqCandidate] = true;
       var padMonthSeq = seqCandidate < 10 ? ('0' + seqCandidate) : String(seqCandidate);
       effectiveRm = 'NAI/' + gender + '/' + monthCode + '/' + padMonthSeq;
+    }
+
+    if (curRmVal && effectiveRm && normalizeTahapanRmKey(curRmVal) !== normalizeTahapanRmKey(effectiveRm)) {
+      seqRenameMap[normalizeTahapanRmKey(curRmVal)] = effectiveRm;
     }
 
     if (String(r[map['NO']] || '') !== noVal || String(r[map['NO. 2']] || '') !== no2Val || String(r[map['NO REKAM MEDIS']] || '') !== effectiveRm) {
@@ -3248,8 +3596,26 @@ function resequenceClientSheetAndPhotos() {
   sheet.getRange(dataStartRow, 1, nextMatrix.length, headers.length).setValues(nextMatrix);
   formatClientSheetAppearance(sheet, headers, headerRow);
   refreshDurationSummarySheet();
+  var finalRenameMap = {};
+  for (var srk in seqRenameMap) {
+    if (Object.prototype.hasOwnProperty.call(seqRenameMap, srk)) {
+      finalRenameMap[srk] = seqRenameMap[srk];
+    }
+  }
+  if (optInitialRenameMap && typeof optInitialRenameMap === 'object') {
+    for (var irk in optInitialRenameMap) {
+      if (Object.prototype.hasOwnProperty.call(optInitialRenameMap, irk)) {
+        var initOldKey = normalizeTahapanRmKey(irk);
+        var initMidVal = optInitialRenameMap[irk];
+        var initMidKey = normalizeTahapanRmKey(initMidVal);
+        if (initOldKey && initMidKey) {
+          finalRenameMap[initOldKey] = seqRenameMap[initMidKey] || initMidVal;
+        }
+      }
+    }
+  }
   try {
-    syncAllClientsToTahapanSheet();
+    syncAllClientsToTahapanSheet(finalRenameMap);
   } catch (errThpSeq) {
     // Jangan gagalkan resequence jika sheet Tahapan Klien gagal diperbarui
   }
@@ -3293,7 +3659,7 @@ function handleCreateMonthlyReport(bulan, tahun) {
     'JML HARI REKOMENDASI',
     'TANGGAL KEPULANGAN',
     'JML HARI EFEKTIF',
-    '23 HARI',
+    '28 HARI',
     'STATUS KEPULANGAN',
     'NAMA KONSELOR'
   ];
@@ -3309,7 +3675,7 @@ function handleCreateMonthlyReport(bulan, tahun) {
     'JUMLAH HARI SEHARUSNYA',
     'TANGGAL KEPULANGAN',
     'LAMA PERAWATAN',
-    '23 HARI',
+    '28 HARI',
     'STATUS KEPULANGAN',
     'NAMA KONSELOR'
   ];
@@ -3530,6 +3896,7 @@ function saveKonselorRecordFast(payload) {
     if (alreadyDischarged && (
       hKey === 'STATUS KEPULANGAN' ||
       hKey === 'TANGGAL KEPULANGAN' ||
+      hKey === '28 HARI' ||
       hKey === '23 HARI' ||
       hKey === 'LAMA PERAWATAN' ||
       hKey === 'JML PULANG' ||
@@ -3539,6 +3906,9 @@ function saveKonselorRecordFast(payload) {
       continue;
     }
     if (isUpdate && adminLockedCols[hKey] && String(existingRowArr[k] || '').trim() !== '') {
+      continue;
+    }
+    if (isUpdate && payload.lockAsstForStaff && hKey === 'ASST. KONSELOR' && String(existingRowArr[k] || '').trim() !== '') {
       continue;
     }
     if (Object.prototype.hasOwnProperty.call(merged, hKey) && merged[hKey] !== undefined) {
@@ -3571,8 +3941,9 @@ function saveKonselorRecordFast(payload) {
       if (map['JML PULANG'] !== undefined && map['LAMA PERAWATAN'] !== undefined) {
         rowOut[map['JML PULANG']] = rowOut[map['LAMA PERAWATAN']];
       }
-      if (map['23 HARI'] !== undefined) {
-        rowOut[map['23 HARI']] = calc23HariString(arrivalYmd, actualPulangYmd);
+      var c28Save = map['28 HARI'] !== undefined ? map['28 HARI'] : map['23 HARI'];
+      if (c28Save !== undefined) {
+        rowOut[c28Save] = calc23HariString(arrivalYmd, actualPulangYmd);
       }
     }
   }
@@ -3612,7 +3983,8 @@ function saveKonselorRecordFast(payload) {
     var notifRm = map['NO REKAM MEDIS'] !== undefined ? String(rowOut[map['NO REKAM MEDIS']] || '').trim() : '';
     var notifKonselor = map['NAMA KONSELOR'] !== undefined ? String(rowOut[map['NAMA KONSELOR']] || '').trim() : '';
     var notifLama = map['LAMA PERAWATAN'] !== undefined ? String(rowOut[map['LAMA PERAWATAN']] || '').trim() : '';
-    var notif23 = map['23 HARI'] !== undefined ? String(rowOut[map['23 HARI']] || '').trim() : '';
+    var c28Notif = map['28 HARI'] !== undefined ? map['28 HARI'] : map['23 HARI'];
+    var notif23 = c28Notif !== undefined ? String(rowOut[c28Notif] || '').trim() : '';
     recordDischargeNotification({
       id: 'dchg-' + Date.now() + '-' + Math.floor(Math.random() * 10000),
       clientName: notifName,
@@ -3620,7 +3992,7 @@ function saveKonselorRecordFast(payload) {
       tanggalKedatangan: arrivalYmd,
       tanggalKepulangan: actualPulangYmd,
       lamaPerawatan: notifLama || (notifDays !== null ? notifDays + ' Hari' : ''),
-      status23Hari: notif23 || (notifDays !== null && notifDays < 23 ? notifDays + '/23' : ''),
+      status23Hari: notif23 || (notifDays !== null && notifDays < 28 ? notifDays + '/28' : ''),
       daysCount: notifDays,
       konselorName: notifKonselor,
       dischargedById: String(payload.dischargedById || payload.createdById || '').trim(),
@@ -3820,6 +4192,7 @@ function handleKonselorOfflineTextSync(payload) {
     if (alreadyDischarged && (
       hKey === 'STATUS KEPULANGAN' ||
       hKey === 'TANGGAL KEPULANGAN' ||
+      hKey === '28 HARI' ||
       hKey === '23 HARI' ||
       hKey === 'LAMA PERAWATAN' ||
       hKey === 'JML PULANG' ||
@@ -3829,6 +4202,9 @@ function handleKonselorOfflineTextSync(payload) {
       continue;
     }
     if (adminLockedCols[hKey] && String(existingRowArr[k] || '').trim() !== '') {
+      continue;
+    }
+    if (payload.lockAsstForStaff && hKey === 'ASST. KONSELOR' && String(existingRowArr[k] || '').trim() !== '') {
       continue;
     }
     if (Object.prototype.hasOwnProperty.call(merged, hKey)) {
@@ -3849,8 +4225,9 @@ function handleKonselorOfflineTextSync(payload) {
       if (map['JML PULANG'] !== undefined && map['LAMA PERAWATAN'] !== undefined) {
         rowOut[map['JML PULANG']] = rowOut[map['LAMA PERAWATAN']];
       }
-      if (map['23 HARI'] !== undefined) {
-        rowOut[map['23 HARI']] = calc23HariString(arrivalYmd, actualPulangYmd);
+      var c28Upd = map['28 HARI'] !== undefined ? map['28 HARI'] : map['23 HARI'];
+      if (c28Upd !== undefined) {
+        rowOut[c28Upd] = calc23HariString(arrivalYmd, actualPulangYmd);
       }
     }
   }
@@ -3880,7 +4257,7 @@ function handleKonselorOfflineTextSync(payload) {
       tanggalKedatangan: arrivalYmd,
       tanggalKepulangan: actualPulangYmd,
       lamaPerawatan: map['LAMA PERAWATAN'] !== undefined ? String(rowOut[map['LAMA PERAWATAN']] || '').trim() : '',
-      status23Hari: map['23 HARI'] !== undefined ? String(rowOut[map['23 HARI']] || '').trim() : '',
+      status23Hari: (map['28 HARI'] !== undefined ? String(rowOut[map['28 HARI']] || '').trim() : (map['23 HARI'] !== undefined ? String(rowOut[map['23 HARI']] || '').trim() : '')),
       daysCount: notifDays,
       konselorName: notifKonselor,
       dischargedById: String(payload.dischargedById || payload.createdById || '').trim(),
@@ -4048,6 +4425,18 @@ function doPost(e) {
 
     if (action === 'addAssistantNotification') {
       return handleAddAssistantNotification(payload);
+    }
+
+    if (action === 'saveHandlingDecision') {
+      return handleSaveHandlingDecision(payload);
+    }
+
+    if (action === 'acceptAssistantNotification') {
+      return handleAcceptAssistantNotification(payload);
+    }
+
+    if (action === 'removeAssistantNotification') {
+      return handleRemoveAssistantNotification(payload);
     }
 
     if (action === 'saveKonselor' || (payload.konselor && payload.identitas && payload.alamat && payload.riwayat)) {
@@ -4379,6 +4768,11 @@ function doPost(e) {
       sheet.deleteRow(delRow);
       formatClientSheetAppearance(sheet, headers, headerRow);
       refreshDurationSummarySheet();
+      try {
+        syncAllClientsToTahapanSheet();
+      } catch (errSyncDel) {
+        Logger.log('Sinkronisasi Tahapan Klien pasca hapus diabaikan: ' + errSyncDel);
+      }
       return jsonOut({
         status: 'success',
         action: 'deleted',
@@ -4434,6 +4828,7 @@ function doPost(e) {
       if (alreadyDischarged && (
         hKey === 'STATUS KEPULANGAN' ||
         hKey === 'TANGGAL KEPULANGAN' ||
+        hKey === '28 HARI' ||
         hKey === '23 HARI' ||
         hKey === 'LAMA PERAWATAN' ||
         hKey === 'JML PULANG' ||
@@ -4444,6 +4839,9 @@ function doPost(e) {
       }
       if (lockKonselorForStaff && adminLockedCols[hKey] && String(existingRowArr[k] || '').trim() !== '') {
         continue; // Pertahankan kolom pilihan Admin & Konselor saat diubah oleh akun Staf
+      }
+      if (Boolean(payload.lockAsstForStaff) && targetRow >= dataStartRow && hKey === 'ASST. KONSELOR' && String(existingRowArr[k] || '').trim() !== '') {
+        continue; // Pertahankan pilihan Asisten saat diedit oleh akun Asisten
       }
       if (Object.prototype.hasOwnProperty.call(payload, hKey) && payload[hKey] !== undefined) {
         rowOut[k] = payload[hKey];
@@ -4464,6 +4862,7 @@ function doPost(e) {
     if (cancelDischarge) {
       if (map['STATUS KEPULANGAN'] !== undefined) rowOut[map['STATUS KEPULANGAN']] = '';
       if (map['TANGGAL KEPULANGAN'] !== undefined) rowOut[map['TANGGAL KEPULANGAN']] = '';
+      if (map['28 HARI'] !== undefined) rowOut[map['28 HARI']] = '';
       if (map['23 HARI'] !== undefined) rowOut[map['23 HARI']] = '';
       if (map['LAMA PERAWATAN'] !== undefined) rowOut[map['LAMA PERAWATAN']] = '';
       if (map['JML PULANG'] !== undefined) rowOut[map['JML PULANG']] = '';
@@ -4561,20 +4960,36 @@ function doPost(e) {
       }
     }
 
-    // Pastikan aturan 23 Hari (<23: X/23, >=23: kosong) & status DIPULANGKAN tetap konsisten
+    // Pastikan aturan 28 Hari (<28: X/28, >=28: kosong) & status DIPULANGKAN tetap konsisten
     if (alreadyDischarged && map['STATUS KEPULANGAN'] !== undefined) {
       rowOut[map['STATUS KEPULANGAN']] = 'DIPULANGKAN';
     } else if (!cancelDischarge && map['STATUS KEPULANGAN'] !== undefined && String(rowOut[map['STATUS KEPULANGAN']] || '').trim().toUpperCase() === 'DIPULANGKAN') {
-      if (arrivalYmd && actualPulangYmd && map['23 HARI'] !== undefined) {
-        rowOut[map['23 HARI']] = calc23HariString(arrivalYmd, actualPulangYmd);
+      var c28Final = map['28 HARI'] !== undefined ? map['28 HARI'] : map['23 HARI'];
+      if (arrivalYmd && actualPulangYmd && c28Final !== undefined) {
+        rowOut[c28Final] = calc23HariString(arrivalYmd, actualPulangYmd);
       }
+    }
+
+    var preSaveOldRm = (targetRow >= dataStartRow && map['NO REKAM MEDIS'] !== undefined)
+      ? String(existingRowArr[map['NO REKAM MEDIS']] || '').trim()
+      : '';
+    var postSaveNewRm = map['NO REKAM MEDIS'] !== undefined ? String(rowOut[map['NO REKAM MEDIS']] || '').trim() : '';
+    var saveRmRenameMap = {};
+    if (preSaveOldRm && postSaveNewRm && normalizeTahapanRmKey(preSaveOldRm) !== normalizeTahapanRmKey(postSaveNewRm)) {
+      saveRmRenameMap[preSaveOldRm] = postSaveNewRm;
     }
 
     var wasCreatedRow = targetRow < dataStartRow;
     if (targetRow >= dataStartRow) {
+      if (map['NO REKAM MEDIS'] !== undefined) {
+        sheet.getRange(targetRow, map['NO REKAM MEDIS'] + 1).setNumberFormat('@');
+      }
       sheet.getRange(targetRow, 1, 1, headers.length).setValues([rowOut]);
     } else {
       var insertRow = Math.max(sheet.getLastRow(), headerRow) + 1;
+      if (map['NO REKAM MEDIS'] !== undefined) {
+        sheet.getRange(insertRow, map['NO REKAM MEDIS'] + 1).setNumberFormat('@');
+      }
       sheet.getRange(insertRow, 1, 1, headers.length).setValues([rowOut]);
       targetRow = insertRow;
     }
@@ -4620,7 +5035,8 @@ function doPost(e) {
       var notifRm = map['NO REKAM MEDIS'] !== undefined ? String(rowOut[map['NO REKAM MEDIS']] || '').trim() : '';
       var notifKonselor = map['NAMA KONSELOR'] !== undefined ? String(rowOut[map['NAMA KONSELOR']] || '').trim() : '';
       var notifLama = map['LAMA PERAWATAN'] !== undefined ? String(rowOut[map['LAMA PERAWATAN']] || '').trim() : '';
-      var notif23 = map['23 HARI'] !== undefined ? String(rowOut[map['23 HARI']] || '').trim() : '';
+      var c28Ntf = map['28 HARI'] !== undefined ? map['28 HARI'] : map['23 HARI'];
+      var notif23 = c28Ntf !== undefined ? String(rowOut[c28Ntf] || '').trim() : '';
       recordDischargeNotification({
         id: 'dchg-' + Date.now() + '-' + Math.floor(Math.random() * 10000),
         clientName: notifName,
@@ -4628,7 +5044,7 @@ function doPost(e) {
         tanggalKedatangan: arrivalYmd,
         tanggalKepulangan: actualPulangYmd,
         lamaPerawatan: notifLama || (notifDays !== null ? notifDays + ' Hari' : ''),
-        status23Hari: notif23 || (notifDays !== null && notifDays < 23 ? notifDays + '/23' : ''),
+        status23Hari: notif23 || (notifDays !== null && notifDays < 28 ? notifDays + '/28' : ''),
         daysCount: notifDays,
         konselorName: notifKonselor,
         dischargedById: String(payload.dischargedById || payload.createdById || '').trim(),
@@ -4640,16 +5056,15 @@ function doPost(e) {
 
     var seqSummary = { updatedRows: 0, renamedPhotos: 0 };
     if (!payload.skipResequence) {
-      seqSummary = resequenceClientSheetAndPhotos();
+      seqSummary = resequenceClientSheetAndPhotos(saveRmRenameMap);
     } else {
       formatClientSheetAppearance(sheet, headers, headerRow);
       refreshDurationSummarySheet();
-    }
-
-    try {
-      syncAllClientsToTahapanSheet();
-    } catch (errThpMain) {
-      // Jangan gagalkan penyimpanan utama
+      try {
+        syncAllClientsToTahapanSheet(saveRmRenameMap);
+      } catch (errThpMain) {
+        // Jangan gagalkan penyimpanan utama
+      }
     }
 
     var photoErrorList = uploadResult.photoErrors || [];
