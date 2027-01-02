@@ -1,5 +1,5 @@
-/* Service Worker NAI Rehab - App Shell Cache Only + Background Sync */
-const CACHE_NAME = 'nai-app-shell-v2';
+/* Service Worker DATA KLIEN - App Shell Cache Only + Background Sync */
+const CACHE_NAME = 'nai-app-shell-v3';
 const OFFLINE_DB_NAME = 'nai_offline_db';
 const OFFLINE_DB_VERSION = 1;
 const STORE_QUEUE = 'sync_queue';
@@ -15,7 +15,6 @@ const APP_SHELL_URLS = [
   '/manifest.json',
   '/pwa-192x192.png',
   '/pwa-512x512.png',
-  '/pwa-maskable-512x512.png',
   '/apple-touch-icon.png',
   '/assets/aistudio/image_980b5141.png',
 ];
@@ -363,3 +362,25 @@ self.addEventListener('sync', (event) => {
     event.waitUntil(drainQueueInServiceWorker());
   }
 });
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const targetUrl = (event.notification.data && event.notification.data.url) || '/?view=notifikasi';
+  event.waitUntil(
+    self.clients
+      .matchAll({ includeUncontrolled: true, type: 'window' })
+      .then((windowClients) => {
+        for (const client of windowClients) {
+          if ('focus' in client) {
+            client.postMessage({ type: 'NAI_OPEN_NOTIFIKASI' });
+            return client.focus();
+          }
+        }
+        if (self.clients.openWindow) {
+          return self.clients.openWindow(targetUrl);
+        }
+        return undefined;
+      })
+  );
+});
+

@@ -20,15 +20,51 @@
 @layer base {
   html {
     font-family: var(--font-sans);
-    background-color: #f7f9f2;
+    background-color: #f5f7f3;
+    color: #1e293b;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 
   body {
-    background-color: #f7f9f2;
+    background-color: #f5f7f3;
+    color: #1e293b;
+    line-height: 1.55;
   }
 
   .tabular-nums {
     font-variant-numeric: tabular-nums;
+  }
+
+  /* Gaya ikon ringkas & elegan ala tombol Xiaomi HyperOS / Redmi */
+  svg.lucide:not(.lucide-check) {
+    stroke-width: 1.75;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  button {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button:not(:disabled):active {
+    transform: scale(0.98);
+  }
+}
+
+/* Cegah menu/pilihan menempel di atas keyboard HP */
+@media (max-width: 767px) {
+  html[data-keyboard-open="true"] nav[aria-label="Menu Bawah HP"] {
+    display: none !important;
+  }
+}
+
+@keyframes nai-loading-slide {
+  0% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(300%);
   }
 }
 

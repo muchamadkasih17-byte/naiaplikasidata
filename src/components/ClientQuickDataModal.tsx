@@ -27,6 +27,7 @@ import {
   isClientDischarged,
   toDateInputValue,
 } from '../utils/helpers';
+import { OptionPickerField } from './OptionPickerField';
 
 interface ClientQuickDataModalProps {
   client: ClientRecord | null;
@@ -150,13 +151,21 @@ export const ClientQuickDataModal: React.FC<ClientQuickDataModalProps> = ({
   }, [staffMembers, form.konselor]);
 
   const asistenOptions = useMemo(() => {
+    const konselorLower = form.konselor.trim().toLowerCase();
+    const currentAsstLower = form.asisten.trim().toLowerCase();
     const list = staffMembers
-      .filter((s) => s.roles.asst)
+      .filter((s) => {
+        if (!s.roles.asst) return false;
+        const sLower = s.name.trim().toLowerCase();
+        if (currentAsstLower && sLower === currentAsstLower) return true;
+        if (konselorLower && sLower === konselorLower) return false;
+        return true;
+      })
       .map((s) => s.name.trim())
       .filter(Boolean);
     if (form.asisten && !list.includes(form.asisten)) list.push(form.asisten);
     return list;
-  }, [staffMembers, form.asisten]);
+  }, [staffMembers, form.asisten, form.konselor]);
 
   if (!client) return null;
 
@@ -384,63 +393,48 @@ export const ClientQuickDataModal: React.FC<ClientQuickDataModalProps> = ({
               <label htmlFor="qk-asal" className="block text-xs font-bold text-slate-700 mb-1">
                 Asal Kedatangan{renderMissingLabel(form.asalKedatangan)}
               </label>
-              <input
+              <OptionPickerField
                 id="qk-asal"
-                type="text"
-                list="qk-asal-list"
                 disabled={!canEdit}
                 value={form.asalKedatangan}
-                onChange={(e) => setForm((p) => ({ ...p, asalKedatangan: e.target.value }))}
-                placeholder="Pilih / ketik asal kedatangan"
+                options={SUMBER_PASIEN_OPTIONS}
+                onChange={(val) => setForm((p) => ({ ...p, asalKedatangan: val }))}
+                placeholder="Pilih asal kedatangan"
+                customPlaceholder="Ketik asal kedatangan"
                 className={fieldCls(form.asalKedatangan)}
               />
-              <datalist id="qk-asal-list">
-                {SUMBER_PASIEN_OPTIONS.map((opt) => (
-                  <option key={opt} value={opt} />
-                ))}
-              </datalist>
             </div>
 
             <div>
               <label htmlFor="qk-status" className="block text-xs font-bold text-slate-700 mb-1">
                 Status{renderMissingLabel(form.statusTat)}
               </label>
-              <input
+              <OptionPickerField
                 id="qk-status"
-                type="text"
-                list="qk-status-list"
                 disabled={!canEdit}
                 value={form.statusTat}
-                onChange={(e) => setForm((p) => ({ ...p, statusTat: e.target.value }))}
-                placeholder="TAT / NON TAT / MEDIS"
+                options={TAT_OPTIONS}
+                onChange={(val) => setForm((p) => ({ ...p, statusTat: val }))}
+                placeholder="Pilih status (TAT / NON TAT / MEDIS)"
+                customPlaceholder="Ketik status"
                 className={fieldCls(form.statusTat)}
               />
-              <datalist id="qk-status-list">
-                {TAT_OPTIONS.map((opt) => (
-                  <option key={opt} value={opt} />
-                ))}
-              </datalist>
             </div>
 
             <div>
               <label htmlFor="qk-biaya" className="block text-xs font-bold text-slate-700 mb-1">
                 Sumber Biaya{renderMissingLabel(form.sumberBiaya)}
               </label>
-              <input
+              <OptionPickerField
                 id="qk-biaya"
-                type="text"
-                list="qk-biaya-list"
                 disabled={!canEdit}
                 value={form.sumberBiaya}
-                onChange={(e) => setForm((p) => ({ ...p, sumberBiaya: e.target.value }))}
-                placeholder="MANDIRI / Lain-lain"
+                options={SUMBER_BIAYA_OPTIONS}
+                onChange={(val) => setForm((p) => ({ ...p, sumberBiaya: val }))}
+                placeholder="Pilih sumber biaya"
+                customPlaceholder="Ketik sumber biaya"
                 className={fieldCls(form.sumberBiaya)}
               />
-              <datalist id="qk-biaya-list">
-                {SUMBER_BIAYA_OPTIONS.map((opt) => (
-                  <option key={opt} value={opt} />
-                ))}
-              </datalist>
             </div>
 
             {isAsistenView ? (

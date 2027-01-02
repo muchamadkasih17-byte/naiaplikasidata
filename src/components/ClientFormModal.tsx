@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { getTahapanScheduleFromArrival } from '../utils/tahapan';
+import { getTahapanScheduleFromArrival, normalizeTahapanRm } from '../utils/tahapan';
+import { OptionPickerField } from './OptionPickerField';
 import {
   AlertCircle,
   ArrowLeft,
+  ArrowLeftRight,
   ArrowRight,
   Bell,
   CheckCircle2,
@@ -11,6 +13,7 @@ import {
   ExternalLink,
   FileText,
   FolderOpen,
+  Forward,
   Image as ImageIcon,
   Info,
   Loader2,
@@ -22,6 +25,7 @@ import {
   ShieldCheck,
   Trash2,
   Upload,
+  UserCheck,
   UserPlus,
   X,
 } from 'lucide-react';
@@ -147,6 +151,8 @@ interface ClientFormModalProps {
     dischargedByName: string;
   }) => void;
   onUndoClientDischarge?: (client: ClientRecord) => void;
+  onManageAssistant?: (client: ClientRecord) => void;
+  onTakeOverClient?: (client: ClientRecord) => Promise<void> | void;
   onClose: () => void;
   onStepSynced?: () => void;
   onSuccess: (
@@ -160,9 +166,9 @@ interface ClientFormModalProps {
 }
 
 const INPUT_CLASS =
-  'w-full px-3.5 py-2 text-sm border border-slate-300 rounded-xl bg-white text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#8CC63F] focus:border-[#6AAE1F]';
+  'w-full min-h-[44px] px-3.5 py-2.5 text-[15px] sm:text-sm leading-snug border border-slate-300/90 rounded-xl bg-white text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#5A9718]/25 focus:border-[#5A9718] transition';
 
-const LABEL_CLASS = 'block text-xs font-semibold text-slate-700 mb-1';
+const LABEL_CLASS = 'block text-[13px] font-semibold text-slate-800 mb-1.5 leading-snug';
 
 const HUBUNGAN_KELUARGA_OPTIONS = [
   'Ibu Kandung',
@@ -362,10 +368,14 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
   onRecordCreatedByMe,
   onNotifyAssignedCounselor,
   onNotifyAssignedAssistant,
+  onManageAssistant,
+  onTakeOverClient,
   onClose,
   onStepSynced,
   onSuccess,
 }) => {
+  const [confirmTakeOverInForm, setConfirmTakeOverInForm] = useState(false);
+  const [isTakingOverInForm, setIsTakingOverInForm] = useState(false);
   const isEditMode = Boolean(editingClient);
   const isSuperAdmin = Boolean(loggedInStaff?.roles.masterAdmin);
   const isRegistrationLocked = !isSuperAdmin;
@@ -3008,14 +3018,20 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
         return;
       }
 
-      const finalRes = await saveClient(
-        buildClientPayload(trimmedName, false, {
-          skipResequence: true,
-          overrideRowNumber: savedRow,
-          forceUpdate: Boolean(savedRow || hasCreatedRowInSession || isEditMode),
-          overrideUrls: photoSync.updatedUrls,
-        })
-      );
+      const savedPhotoFields: Partial<ClientRecord> = {};
+      Object.entries(photoSync.updatedUrls).forEach(([cat, url]) => {
+        if (!url) return;
+        const meta = getPhotoCategoryMeta(cat as PhotoCategory);
+        savedPhotoFields[meta.columnKey] = url;
+      });
+
+      const savedRecord: ClientRecord = {
+        ...form,
+        ...savedPhotoFields,
+        _rowNumber: savedRow ?? undefined,
+        _createdById: editingClient?._createdById || loggedInStaff?.id,
+        _createdByName: editingClient?._createdByName || loggedInStaff?.name,
+      };
 
       if (!isEditMode) {
         onRecordCreatedByMe?.({
@@ -3039,7 +3055,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
       const successMsg = counselorTarget
         ? `Registrasi "${trimmedName}" disimpan & notifikasi dikirim ke Konselor ${counselorTarget}.`
         : `Registrasi "${trimmedName}" berhasil disimpan.`;
-      onSuccess(trimmedName, isEditMode, finalRes.warning || undefined, successMsg);
+      onSuccess(trimmedName, isEditMode, res.warning || undefined, successMsg, savedRecord);
     } catch (err) {
       setErrorMsg(
         err instanceof Error
@@ -3067,6 +3083,9 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
         syncedRowNumber ?? editingClient?._rowNumber ?? null;
       let uploadedUrls: Partial<Record<PhotoCategory, string>> = {};
 
+      let savedRow: number | null = activeRowNumber;
+      let photoWarning: string | undefined;
+
       if (hasNewPhotos) {
         const textFirstPayload = buildClientPayload(trimmedName, false, {
           skipResequence: true,
@@ -3074,6 +3093,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
         const textFirstRes = await saveClient(textFirstPayload);
         if (typeof textFirstRes.rowNumber === 'number' && textFirstRes.rowNumber >= 2) {
           activeRowNumber = textFirstRes.rowNumber;
+          savedRow = textFirstRes.rowNumber;
           setSyncedRowNumber(textFirstRes.rowNumber);
         }
         const nextRm = String(form['NO REKAM MEDIS'] || '').trim();
@@ -3083,6 +3103,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
 
         const photoSync = await uploadPendingPhotosSequentially(trimmedName, activeRowNumber);
         activeRowNumber = photoSync.rowNumber ?? activeRowNumber;
+        savedRow = activeRowNumber;
         uploadedUrls = photoSync.updatedUrls;
 
         if (photoSync.failedErrors.length > 0) {
@@ -3092,27 +3113,42 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
           );
           return;
         }
+        photoWarning = textFirstRes.warning || undefined;
+      } else {
+        const finalPayload = buildClientPayload(trimmedName, false, {
+          skipResequence: true,
+          overrideRowNumber: activeRowNumber,
+          forceUpdate: Boolean(activeRowNumber || hasCreatedRowInSession || isEditMode),
+          overrideUrls: uploadedUrls,
+        });
+        const res = await saveClient(finalPayload);
+        const serverPhotoWarnings = Array.isArray(res.photoErrors)
+          ? res.photoErrors.filter(Boolean)
+          : [];
+        photoWarning =
+          serverPhotoWarnings.length > 0
+            ? `Peringatan upload foto gagal: ${serverPhotoWarnings.join('; ')}. Data teks tetap tersimpan ke Spreadsheet.`
+            : res.warning || undefined;
+
+        savedRow =
+          typeof res.rowNumber === 'number' && res.rowNumber >= 2
+            ? res.rowNumber
+            : activeRowNumber;
       }
 
-      const finalPayload = buildClientPayload(trimmedName, false, {
-        skipResequence: true,
-        overrideRowNumber: activeRowNumber,
-        forceUpdate: Boolean(activeRowNumber || hasCreatedRowInSession || isEditMode),
-        overrideUrls: uploadedUrls,
+      const savedPhotoFields: Partial<ClientRecord> = {};
+      Object.entries(uploadedUrls).forEach(([cat, url]) => {
+        if (!url) return;
+        const meta = getPhotoCategoryMeta(cat as PhotoCategory);
+        savedPhotoFields[meta.columnKey] = url;
       });
-      const res = await saveClient(finalPayload);
-      const serverPhotoWarnings = Array.isArray(res.photoErrors)
-        ? res.photoErrors.filter(Boolean)
-        : [];
-      const photoWarning =
-        serverPhotoWarnings.length > 0
-          ? `Peringatan upload foto gagal: ${serverPhotoWarnings.join('; ')}. Data teks tetap tersimpan ke Spreadsheet.`
-          : res.warning || undefined;
-
-      const savedRow =
-        typeof res.rowNumber === 'number' && res.rowNumber >= 2
-          ? res.rowNumber
-          : activeRowNumber;
+      const savedRecord: ClientRecord = {
+        ...form,
+        ...savedPhotoFields,
+        _rowNumber: savedRow ?? undefined,
+        _createdById: editingClient?._createdById || loggedInStaff?.id,
+        _createdByName: editingClient?._createdByName || loggedInStaff?.name,
+      };
 
       if (!isEditMode) {
         onRecordCreatedByMe?.({
@@ -3135,7 +3171,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
       maybeNotifyAssistantAfterSave(trimmedName, savedRow);
       clearDraftStorage();
       setIsConfirmingSubmit(false);
-      onSuccess(trimmedName, isEditMode, photoWarning);
+      onSuccess(trimmedName, isEditMode, photoWarning, undefined, savedRecord);
     } catch (saveErr) {
       setErrorMsg(
         saveErr instanceof Error
@@ -3572,7 +3608,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
           <div>
             <label htmlFor={urlInputId} className={LABEL_CLASS}>
               Link Foto Google Drive ({meta.columnKey}){' '}
-              <span className="text-slate-400 font-normal">
+              <span className="text-slate-500 font-normal">
                 (otomatis terisi saat upload / bisa tempel link)
               </span>
             </label>
@@ -3604,7 +3640,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
           onClick={(e) => e.stopPropagation()}
         >
           {/* Modal Header NAI */}
-          <div className="px-4 sm:px-6 py-4 bg-[#6AAE1F] text-white flex justify-between items-center gap-3">
+          <div className="px-4 sm:px-6 py-4 bg-[#4E8416] text-white flex justify-between items-center gap-3">
             <div className="flex items-center gap-3 min-w-0">
               <div className="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center shrink-0">
                 {isEditMode ? <Edit3 className="w-5 h-5" /> : <UserPlus className="w-5 h-5" />}
@@ -3670,12 +3706,12 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                     aria-selected={isActive}
                     disabled={isSubmitting || isStepSyncing}
                     onClick={() => void handleNavigateToStep(step.tabId)}
-                    className={`py-3 px-3 border-b-2 flex items-center justify-center gap-2 transition min-h-[44px] ${
+                    className={`py-3 px-3 border-b-2 flex items-center justify-center gap-2 transition min-h-[46px] text-[13px] ${
                       isActive
-                        ? 'border-[#5E217A] text-[#3E1252] bg-[#F7F9F2]'
+                        ? 'border-[#5E217A] text-[#3E1252] bg-[#F5EEF8]/65 font-bold'
                         : hasErr
                           ? 'border-rose-500 text-rose-700 bg-rose-50/70'
-                          : 'border-transparent text-slate-500 hover:text-slate-800 hover:bg-slate-50'
+                          : 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-50'
                     }`}
                   >
                     <span
@@ -3699,33 +3735,177 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
           <form
             ref={formScrollRef}
             onSubmit={handleRequestConfirm}
-            className="p-4 sm:p-6 pb-20 sm:pb-8 max-h-[78vh] overflow-y-auto space-y-5 bg-[#F7F9F2]"
+            className="p-4 sm:p-6 pb-20 sm:pb-10 max-h-[78vh] overflow-y-auto space-y-5 bg-[#f5f7f3]"
           >
-            {/* Mini Header Abu-Abu 2 Baris Khusus Mode Konselor */}
-            {!isSuperAdmin && (
-              <div className="rounded-xl border border-slate-200 bg-slate-100 px-4 py-2.5 text-xs text-slate-700 space-y-0.5">
-                <p className="font-semibold text-slate-900 truncate">
-                  Nama Sementara: {form['NAMA SEMENTARA'] || form['NAMA LENGKAP'] || '-'}
-                </p>
-                <p className="font-mono tabular-nums text-slate-600 truncate">
-                  Tanggal Kedatangan: {formatCellValue(form['TANGGAL KEDATANGAN'], true) || '-'}
-                </p>
-              </div>
-            )}
+            {/* Keterangan Penanggung Jawab & Tombol Limpahkan ke Asisten / Ambil Alih / Ganti Asisten
+                Diletakkan di dalam area scroll tepat di bawah 4 pilihan agar ikut bergeser ke atas tertutup 4 pilihan saat di-scroll */}
+            {isEditMode &&
+              editingClient &&
+              !isDischargedLocked &&
+              !isEditingAsAsisten &&
+              (isSuperAdmin || assignedRoleForClient === 'KONSELOR') &&
+              (onManageAssistant || onTakeOverClient) &&
+              (() => {
+                const editRmNorm = normalizeTahapanRm(editingClient['NO REKAM MEDIS']);
+                const latestClient =
+                  existingClients.find((c) => {
+                    if (editingClient._rowNumber && c._rowNumber === editingClient._rowNumber) {
+                      return true;
+                    }
+                    return Boolean(editRmNorm) && normalizeTahapanRm(c['NO REKAM MEDIS']) === editRmNorm;
+                  }) || editingClient;
+                const liveKonselor = String(
+                  latestClient['NAMA KONSELOR'] || form['NAMA KONSELOR'] || loggedInStaff?.name || '-'
+                ).trim();
+                const liveAsisten = String(latestClient['ASST. KONSELOR'] || '').trim();
+                const hasAsst = Boolean(liveAsisten);
 
-            {draftNotice && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#8CC63F]/60 bg-white px-4 py-2.5 text-xs text-[#437012]">
-                <div className="flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-[#6AAE1F] shrink-0" />
-                  <span>{draftNotice}</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleResetForm}
-                  className="font-semibold text-[#5E217A] hover:underline"
-                >
-                  {isEditMode ? 'Kembalikan Data Asli' : 'Hapus Draf & Mulai Baru'}
-                </button>
+                return (
+                  <div
+                    className={`rounded-2xl border px-4 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.04)] space-y-2.5 ${
+                      hasAsst
+                        ? 'bg-[#F5EEF8]/90 border-[#5E217A]/25'
+                        : 'bg-[#EEF6DF]/90 border-[#8CC63F]/45'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2.5">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span
+                          className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
+                            hasAsst
+                              ? 'bg-[#5E217A]/12 text-[#5E217A]'
+                              : 'bg-[#6AAE1F]/15 text-[#437012]'
+                          }`}
+                        >
+                          <UserCheck className="w-4 h-4" />
+                        </span>
+                        <div className="min-w-0 leading-tight">
+                          <span
+                            className={`text-[11px] font-semibold block ${
+                              hasAsst ? 'text-[#5E217A]/80' : 'text-[#437012]/80'
+                            }`}
+                          >
+                            Ditangani
+                          </span>
+                          <strong className="text-xs sm:text-sm font-semibold text-slate-900 truncate block">
+                            {hasAsst ? liveAsisten : liveKonselor}
+                          </strong>
+                        </div>
+                      </div>
+
+                      {!hasAsst && onManageAssistant && (
+                        <button
+                          type="button"
+                          onClick={() => onManageAssistant(latestClient)}
+                          className="min-h-[36px] inline-flex items-center justify-center gap-1.5 px-4 py-1.5 text-xs font-semibold text-white bg-[#5E217A] hover:bg-[#4A1862] rounded-full transition shrink-0"
+                        >
+                          <Forward className="w-3.5 h-3.5 shrink-0" />
+                          <span>Limpahkan</span>
+                        </button>
+                      )}
+
+                      {hasAsst && !confirmTakeOverInForm && (
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {onTakeOverClient && (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmTakeOverInForm(true)}
+                              className="min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-[#3F6B0E] bg-[#6AAE1F]/12 hover:bg-[#6AAE1F]/20 rounded-full transition"
+                            >
+                              <UserCheck className="w-3.5 h-3.5 shrink-0" />
+                              <span>Ambil Alih</span>
+                            </button>
+                          )}
+                          {onManageAssistant && (
+                            <button
+                              type="button"
+                              onClick={() => onManageAssistant(latestClient)}
+                              className="min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-[#5E217A] bg-slate-50 hover:bg-[#5E217A]/8 border border-slate-200/90 rounded-full transition"
+                            >
+                              <ArrowLeftRight className="w-3.5 h-3.5 shrink-0" />
+                              <span>Ganti</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {hasAsst && confirmTakeOverInForm && (
+                      <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-2.5 flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-[11px] font-medium text-slate-700 leading-snug">
+                          Ambil alih dari <strong className="text-slate-900">{liveAsisten}</strong>? Data tetap utuh.
+                        </p>
+                        <div className="flex items-center gap-1.5 ml-auto">
+                          <button
+                            type="button"
+                            disabled={isTakingOverInForm}
+                            onClick={() => setConfirmTakeOverInForm(false)}
+                            className="min-h-[32px] px-3 py-1 text-[11px] font-semibold text-slate-600 bg-white border border-slate-200 hover:bg-slate-100 rounded-full transition disabled:opacity-60"
+                          >
+                            Batal
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isTakingOverInForm}
+                            onClick={async () => {
+                              if (!onTakeOverClient) return;
+                              setIsTakingOverInForm(true);
+                              try {
+                                await onTakeOverClient(latestClient);
+                                setConfirmTakeOverInForm(false);
+                              } finally {
+                                setIsTakingOverInForm(false);
+                              }
+                            }}
+                            className="min-h-[32px] inline-flex items-center justify-center gap-1 px-3 py-1 text-[11px] font-semibold text-white bg-[#6AAE1F] hover:bg-[#5B9819] rounded-full transition disabled:opacity-60"
+                          >
+                            {isTakingOverInForm ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                            ) : (
+                              <UserCheck className="w-3.5 h-3.5 shrink-0" />
+                            )}
+                            <span>Ya</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+            {/* Gabungan 1 Kotak: Nama Sementara, Tanggal Kedatangan & Kembalikan Data Asli */}
+            {(!isSuperAdmin || draftNotice) && (
+              <div className="rounded-2xl border border-slate-200/80 bg-white px-4 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.04)] space-y-2.5">
+                {!isSuperAdmin && (
+                  <div className="text-[13px] text-slate-700 space-y-0.5 leading-snug">
+                    <p className="font-semibold text-slate-900 truncate">
+                      Nama Sementara: {form['NAMA SEMENTARA'] || form['NAMA LENGKAP'] || '-'}
+                    </p>
+                    <p className="font-mono tabular-nums text-slate-600 truncate">
+                      Tanggal Kedatangan: {formatCellValue(form['TANGGAL KEDATANGAN'], true) || '-'}
+                    </p>
+                  </div>
+                )}
+
+                {draftNotice && (
+                  <div
+                    className={`flex flex-wrap items-center justify-between gap-2 text-xs text-[#437012] ${
+                      !isSuperAdmin ? 'pt-2.5 border-t border-slate-100' : ''
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <CheckCircle2 className="w-4 h-4 text-[#6AAE1F] shrink-0" />
+                      <span>{draftNotice}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleResetForm}
+                      className="font-semibold text-[#5E217A] hover:underline shrink-0"
+                    >
+                      {isEditMode ? 'Kembalikan Data Asli' : 'Hapus Draf & Mulai Baru'}
+                    </button>
+                  </div>
+                )}
               </div>
             )}
 
@@ -3802,7 +3982,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                     <div className="flex items-center justify-between gap-2 mb-1">
                       <label htmlFor="m-reg-nama" className="text-xs font-semibold text-slate-700">
                         1. NAMA SEMENTARA <span className="text-rose-600">*</span>{' '}
-                        <span className="text-slate-400 font-normal">
+                        <span className="text-slate-500 font-normal">
                           (sesuai info awal Grup WhatsApp)
                         </span>
                       </label>
@@ -3834,7 +4014,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
 
                   <div>
                     <label htmlFor="m-gender-code" className={LABEL_CLASS}>
-                      L/P <span className="text-slate-400 font-normal">(untuk No. RM)</span>
+                      L/P <span className="text-slate-500 font-normal">(untuk No. RM)</span>
                     </label>
                     <select
                       id="m-gender-code"
@@ -3901,7 +4081,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                   <div>
                     <label htmlFor="m-bulan" className={LABEL_CLASS}>
                       BULAN{' '}
-                      <span className="text-slate-400 font-normal">(otomatis dari tanggal)</span>
+                      <span className="text-slate-500 font-normal">(otomatis dari tanggal)</span>
                     </label>
                     <select
                       id="m-bulan"
@@ -3952,7 +4132,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                   <div>
                     <label htmlFor="m-reg-konselor" className={LABEL_CLASS}>
                       4. KONSELOR{' '}
-                      <span className="text-slate-400 font-normal">(pilih staf penerima tugas)</span>
+                      <span className="text-slate-500 font-normal">(pilih staf penerima tugas)</span>
                     </label>
                     <select
                       id="m-reg-konselor"
@@ -4110,7 +4290,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                   <div className="lg:col-span-2">
                     <label htmlFor="m-penjelasan-grup" className={LABEL_CLASS}>
                       7. PENJELASAN DARI GRUP{' '}
-                      <span className="text-slate-400 font-normal">
+                      <span className="text-slate-500 font-normal">
                         (keterangan awal dari grup WhatsApp Yayasan)
                       </span>
                     </label>
@@ -4209,18 +4389,24 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                           </span>
                         )}
                       </div>
-                      <input
+                      <OptionPickerField
                         id="m-konselor"
-                        type="text"
-                        list="datalist-konselor"
                         disabled={isKonselorLocked}
                         value={form['NAMA KONSELOR']}
-                        onChange={(e) => updateField('NAMA KONSELOR', e.target.value, e.target)}
+                        options={konselorList}
+                        onChange={(val, el) =>
+                          updateField(
+                            'NAMA KONSELOR',
+                            val,
+                            el instanceof HTMLInputElement ? el : undefined
+                          )
+                        }
                         placeholder={
                           isKonselorLocked
                             ? 'Otomatis sesuai pilihan Master Admin'
-                            : 'Pilih atau ketik nama konselor'
+                            : 'Pilih nama konselor'
                         }
+                        customPlaceholder="Ketik nama konselor"
                         title={
                           isKonselorLocked
                             ? 'Nama Konselor mengikuti Registrasi dan hanya dapat diubah oleh Master Admin.'
@@ -4230,13 +4416,6 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                           isKonselorLocked ? 'bg-slate-100 text-slate-600 cursor-not-allowed' : ''
                         }`}
                       />
-                      {!isKonselorLocked && (
-                        <datalist id="datalist-konselor">
-                          {konselorList.map((n) => (
-                            <option key={n} value={n} />
-                          ))}
-                        </datalist>
-                      )}
                     </div>
                   )}
 
@@ -4245,13 +4424,19 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                     <label htmlFor="m-pj-1" className={LABEL_CLASS}>
                       2. PJ PENJEMPUTAN 1
                     </label>
-                    <input
+                    <OptionPickerField
                       id="m-pj-1"
-                      type="text"
-                      list="datalist-pj"
                       value={pj1}
-                      onChange={(e) => handleUpdatePjSlot(1, e.target.value, e.target)}
-                      placeholder="Pilih atau ketik PJ Penjemputan 1"
+                      options={pjList}
+                      onChange={(val, el) =>
+                        handleUpdatePjSlot(
+                          1,
+                          val,
+                          el instanceof HTMLInputElement ? el : undefined
+                        )
+                      }
+                      placeholder="Pilih PJ Penjemputan 1"
+                      customPlaceholder="Ketik nama PJ Penjemputan 1"
                       className={INPUT_CLASS}
                     />
                   </div>
@@ -4261,42 +4446,43 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                     <label htmlFor="m-pj-2" className={LABEL_CLASS}>
                       3. PJ PENJEMPUTAN 2
                     </label>
-                    <input
+                    <OptionPickerField
                       id="m-pj-2"
-                      type="text"
-                      list="datalist-pj"
                       value={pj2}
-                      onChange={(e) => handleUpdatePjSlot(2, e.target.value, e.target)}
-                      placeholder="Opsional: PJ Penjemputan 2"
+                      options={pjList}
+                      onChange={(val, el) =>
+                        handleUpdatePjSlot(
+                          2,
+                          val,
+                          el instanceof HTMLInputElement ? el : undefined
+                        )
+                      }
+                      placeholder="Opsional: Pilih PJ Penjemputan 2"
+                      customPlaceholder="Ketik nama PJ Penjemputan 2"
                       className={INPUT_CLASS}
                     />
                   </div>
-
-                  <datalist id="datalist-pj">
-                    {pjList.map((n) => (
-                      <option key={n} value={n} />
-                    ))}
-                  </datalist>
 
                   {/* 4) Koneksi dengan PJ */}
                   <div>
                     <label htmlFor="m-koneksi" className={LABEL_CLASS}>
                       4. KONEKSI DENGAN PJ
                     </label>
-                    <input
+                    <OptionPickerField
                       id="m-koneksi"
-                      type="text"
-                      list="datalist-koneksi"
                       value={form['KONEKSI DENGAN PJ']}
-                      onChange={(e) => updateField('KONEKSI DENGAN PJ', e.target.value, e.target)}
-                      placeholder="Terhubung / Terkendala / Belum"
+                      options={['Terhubung', 'Terkendala', 'Belum']}
+                      onChange={(val, el) =>
+                        updateField(
+                          'KONEKSI DENGAN PJ',
+                          val,
+                          el instanceof HTMLInputElement ? el : undefined
+                        )
+                      }
+                      placeholder="Pilih koneksi dengan PJ"
+                      customPlaceholder="Ketik keterangan koneksi"
                       className={INPUT_CLASS}
                     />
-                    <datalist id="datalist-koneksi">
-                      <option value="Terhubung" />
-                      <option value="Terkendala" />
-                      <option value="Belum" />
-                    </datalist>
                   </div>
                 </div>
               </section>
@@ -4319,7 +4505,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
                     <label htmlFor="m-nama" className="text-xs font-semibold text-slate-700">
                       1. NAMA SESUAI KTP (NAMA RESMI) <span className="text-rose-600">*</span>{' '}
-                      <span className="text-slate-400 font-normal">
+                      <span className="text-slate-500 font-normal">
                         (jika sama dengan Nama Sementara Admin, biarkan saja; Nama Sementara tetap tersimpan sebagai riwayat awal)
                       </span>
                     </label>
@@ -4397,7 +4583,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
 
                 <div>
                   <label htmlFor="m-rekom" className={LABEL_CLASS}>
-                    NOMOR REKOM <span className="text-slate-400 font-normal">(jika ada)</span>
+                    NOMOR REKOM <span className="text-slate-500 font-normal">(jika ada)</span>
                   </label>
                   <input
                     id="m-rekom"
@@ -4413,7 +4599,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                 <div>
                   <div className="flex items-center justify-between mb-1">
                     <label htmlFor="m-nik" className="text-xs font-semibold text-slate-700">
-                      4. NIK <span className="text-slate-400 font-normal">(opsional, 16 digit)</span>
+                      4. NIK <span className="text-slate-500 font-normal">(opsional, 16 digit)</span>
                     </label>
                     <span
                       className={`text-[11px] font-mono tabular-nums ${
@@ -4505,7 +4691,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                 {/* 9) Umur Otomatis */}
                 <div>
                   <label htmlFor="m-umur" className={LABEL_CLASS}>
-                    9. UMUR <span className="text-slate-400 font-normal">(otomatis terisi)</span>
+                    9. UMUR <span className="text-slate-500 font-normal">(otomatis terisi)</span>
                   </label>
                   <input
                     id="m-umur"
@@ -4893,7 +5079,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                   <div className="flex items-center justify-between mb-1">
                     <label htmlFor="m-alamat-rumah" className="text-xs font-semibold text-slate-700">
                       6. ALAMAT RUMAH{' '}
-                      <span className="text-slate-400 font-normal">
+                      <span className="text-slate-500 font-normal">
                         (terisi otomatis dari isian alamat di atas)
                       </span>
                     </label>

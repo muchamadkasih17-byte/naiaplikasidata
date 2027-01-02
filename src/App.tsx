@@ -8,6 +8,7 @@ import {
   AlertTriangle,
   BarChart3,
   Bell,
+  BellRing,
   Check,
   CheckCircle2,
   Clock,
@@ -24,6 +25,7 @@ import {
   Settings,
   Table,
   TrendingUp,
+  UserCheck,
   Users,
   WifiOff,
   X,
@@ -108,6 +110,7 @@ import {
   toDateInputValue,
 } from './utils/helpers';
 import { AppLoginScreen } from './components/AppLoginScreen';
+import { AppLoadingScreen } from './components/AppLoadingScreen';
 import { BrandLogoImage } from './components/BrandLogoImage';
 import { StaffAvatar } from './components/StaffAvatar';
 import { DashboardView } from './components/DashboardView';
@@ -133,6 +136,13 @@ import {
 } from './components/StaffSettingsView';
 import { PWAInstallBanner } from './components/PWAInstallBanner';
 import { useOfflineSync } from './hooks/useOfflineSync';
+import { useVirtualKeyboardOpen } from './hooks/useVirtualKeyboardOpen';
+import {
+  getMobileNotificationPermission,
+  MobileNotifPermission,
+  requestMobileNotificationPermission,
+  showMobileNotification,
+} from './utils/mobileNotifications';
 
 type MainView = 'dashboard' | 'klien' | 'notifikasi' | 'laporan' | 'impor' | 'pengaturan';
 type KlienSubView = 'daftar' | 'spreadsheet';
@@ -225,6 +235,7 @@ function writeCachedProblemReports(reports: ProblemReportRecord[]): void {
 }
 
 export default function App() {
+  const isKeyboardOpen = useVirtualKeyboardOpen();
   const [activeView, setActiveView] = useState<MainView>('dashboard');
   const [klienSubView, setKlienSubView] = useState<KlienSubView>('daftar');
   const [initialClientCardFilter, setInitialClientCardFilter] = useState<
@@ -268,6 +279,9 @@ export default function App() {
   const [deletingClients, setDeletingClients] = useState<ClientRecord[]>([]);
   const [isFormModalOpen, setIsFormModalOpen] = useState(false);
   const [notifTick, setNotifTick] = useState(0);
+  const [mobileNotifPermission, setMobileNotifPermission] = useState<MobileNotifPermission>(
+    () => getMobileNotificationPermission()
+  );
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [toastVariant, setToastVariant] = useState<'success' | 'warning'>('success');
   const {
@@ -309,6 +323,7 @@ export default function App() {
   const prevKnownAlertKeysRef = useRef<Set<string> | null>(null);
   const lastClientFetchAtRef = useRef<number>(0);
   const [loadedForStaffId, setLoadedForStaffId] = useState<string>('');
+  const [skipInitialLoadingScreen, setSkipInitialLoadingScreen] = useState<boolean>(false);
 
   const loggedInStaff = useMemo(
     () => staffMembers.find((s) => s.id === loggedInStaffId) || null,
@@ -466,7 +481,14 @@ export default function App() {
       const decision = matchClient
         ? getHandlingDecisionForClient(matchClient, handlingDecisions)
         : null;
-      if (decision?.status === 'diterima_asisten' && decision.acceptedAt) return;
+      if (
+        decision?.status === 'diterima_asisten' &&
+        decision.acceptedAt &&
+        (!decision.acceptedByAssistant ||
+          decision.acceptedByAssistant.trim().toLowerCase() === myNameLower)
+      ) {
+        return;
+      }
       if (
         decision?.status === 'tangani_sendiri' &&
         decision.decidedBy &&
@@ -541,7 +563,7 @@ export default function App() {
         'Klien';
 
       items.push({
-        id: `notif-asst-dec-${key || rmStr}`,
+        id: `notif-asst-dec-${key || rmStr}-${decision.decidedAt || ''}`,
         kind: 'konselor_to_asisten',
         client,
         clientName: cName,
@@ -581,6 +603,25 @@ export default function App() {
     // Urutkan batas asesmen paling dekat di atas
     return items.sort((a, b) => a.sortDaysDiff - b.sortDaysDiff);
   }, [loggedInStaff, isSuperAdmin, clients, handlingDecisions, pendingTasks, unreadAssistantNotifs, notifTick]);
+
+  const pendingNotifClientKeys = useMemo(() => {
+    const set = new Set<string>();
+    pendingNewClientNotifs.forEach((item) => {
+      if (item.client) {
+        const key = getClientHandlingKey(item.client);
+        if (key) set.add(key);
+        const rmNorm = normalizeTahapanRm(item.client['NO REKAM MEDIS']);
+        if (rmNorm) set.add(`rm:${rmNorm}`);
+        if (typeof item.client._rowNumber === 'number') {
+          set.add(`row:${item.client._rowNumber}`);
+        }
+      } else {
+        const rmNorm = normalizeTahapanRm(item.noRekamMedis);
+        if (rmNorm) set.add(`rm:${rmNorm}`);
+      }
+    });
+    return set;
+  }, [pendingNewClientNotifs]);
 
   const totalNotificationCount = isSuperAdmin
     ? earlyDischargeAlerts.length + pendingProblemReports.length
@@ -660,6 +701,7 @@ export default function App() {
       prevKnownAlertKeysRef.current = null;
       setLoginPopupMode(null);
       setLoadedForStaffId('');
+      setSkipInitialLoadingScreen(false);
       setActiveView('dashboard');
       setKlienSubView('daftar');
       setLaporanSubView('diagram');
@@ -1081,7 +1123,7 @@ export default function App() {
         setNotifTick((v) => v + 1);
         setToastVariant('success');
         setToastMessage(
-          `Asisten klien "${getClientDisplayName(client)}" dilepas. Seluruh data sebelumnya tetap utuh dan dapat dilanjutkan oleh Konselor atau asisten baru.`
+          `Klien "${getClientDisplayName(client)}" diambil alih untuk dikerjakan sendiri. Seluruh data sebelumnya tetap utuh dan berpindah ke menu Milik Saya.`
         );
       } catch (err) {
         setToastVariant('warning');
@@ -1259,6 +1301,51 @@ export default function App() {
     }
   }, [loggedInStaff?.id, loadClients, loadProblemReports, syncStaffWithServer]);
 
+  // Jika koneksi lambat, langsung masuk ke aplikasi setelah 8 detik
+  // sementara pemuatan data tetap berjalan di latar belakang.
+  useEffect(() => {
+    if (!loggedInStaff || loadedForStaffId === loggedInStaff.id || skipInitialLoadingScreen) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setSkipInitialLoadingScreen(true);
+    }, 8000);
+    return () => window.clearTimeout(timer);
+  }, [loggedInStaff?.id, loadedForStaffId, skipInitialLoadingScreen]);
+
+  // Arahkan langsung ke tab Notifikasi ketika notifikasi di HP diketuk
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('view') === 'notifikasi') {
+        setActiveView('notifikasi');
+      }
+    } catch {
+      // Abaikan
+    }
+
+    const handleOpenNotif = () => {
+      setActiveView('notifikasi');
+    };
+
+    const handleSwMessage = (event: MessageEvent) => {
+      if (event.data && event.data.type === 'NAI_OPEN_NOTIFIKASI') {
+        setActiveView('notifikasi');
+      }
+    };
+
+    window.addEventListener('nai-open-notifikasi', handleOpenNotif);
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('message', handleSwMessage);
+    }
+    return () => {
+      window.removeEventListener('nai-open-notifikasi', handleOpenNotif);
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.removeEventListener('message', handleSwMessage);
+      }
+    };
+  }, []);
+
   // Sinkronkan data berkala & saat tab kembali aktif agar notifikasi kepulangan dari konselor & foto staf segera muncul
   useEffect(() => {
     if (!loggedInStaffId) return;
@@ -1295,27 +1382,44 @@ export default function App() {
     };
   }, [loggedInStaffId, loadClients, loadProblemReports]);
 
-  // Tampilkan Pop-up Ungu (Konselor) / Pop-up Merah (Admin < 23 hari) / Pop-up Laporan Masalah Baru (Admin) saat login pertama kali,
-  // serta notifikasi real-time jika ada data baru masuk saat aplikasi terbuka
+  // Tampilkan Pop-up Ungu (Konselor/Asisten) / Pop-up Merah (Admin < 28 hari) / Pop-up Laporan Masalah Baru (Admin) saat login pertama kali,
+  // serta notifikasi real-time di aplikasi & HP jika ada klien baru atau operan masuk
   useEffect(() => {
     if (!loggedInStaff || isLoading) return;
     if (loadedForStaffId !== loggedInStaff.id) return;
 
     const currentAlertKeys = new Set<string>([
       ...earlyDischargeAlerts.map((a) => `early:${a.clientKey}`),
-      ...pendingTasks.map((t) => `task:${t.notificationId}`),
+      ...pendingNewClientNotifs.map((n) => `new:${n.id}`),
       ...(isSuperAdmin
         ? pendingProblemReports.map((r) => `rep:${r.Tanggal_Jam}:${r.Nama}`)
         : []),
     ]);
 
+    const notifyOnMobile = (item: (typeof pendingNewClientNotifs)[number]) => {
+      const isOperan = item.kind === 'konselor_to_asisten';
+      void showMobileNotification({
+        title: isOperan ? 'Operan Klien Baru' : 'Klien Baru untuk Anda',
+        body: isOperan
+          ? `${item.clientName} (${item.noRekamMedis}) diserahkan oleh Konselor ${item.assignedByName}. Ketuk untuk menerima.`
+          : `${item.clientName} (${item.noRekamMedis}) dibagikan oleh Admin ${item.assignedByName}. Ketuk untuk memilih.`,
+        tag: `nai-client-${item.noRekamMedis || item.id}`,
+        url: '/?view=notifikasi',
+        dedupeKey: `${loggedInStaff.id}:${item.id}`,
+      });
+    };
+
     if (lastNotifiedLoginRef.current !== loggedInStaff.id) {
       lastNotifiedLoginRef.current = loggedInStaff.id;
       prevKnownAlertKeysRef.current = currentAlertKeys;
 
+      if (!isSuperAdmin && pendingNewClientNotifs.length > 0) {
+        notifyOnMobile(pendingNewClientNotifs[0]);
+      }
+
       if (shownLoginPopupStaffRef.current !== loggedInStaff.id) {
         shownLoginPopupStaffRef.current = loggedInStaff.id;
-        if (!isSuperAdmin && pendingTasks.length > 0) {
+        if (!isSuperAdmin && pendingNewClientNotifs.length > 0) {
           setLoginPopupMode('purple');
         } else if (isSuperAdmin && earlyDischargeAlerts.length > 0) {
           setLoginPopupMode('red');
@@ -1333,8 +1437,8 @@ export default function App() {
     const newlyAddedEarly = earlyDischargeAlerts.find(
       (a) => !prevKeys.has(`early:${a.clientKey}`)
     );
-    const newlyAddedTask = pendingTasks.find(
-      (t) => !prevKeys.has(`task:${t.notificationId}`)
+    const newlyAddedNewClients = pendingNewClientNotifs.filter(
+      (n) => !prevKeys.has(`new:${n.id}`)
     );
     const newlyAddedReport = isSuperAdmin
       ? pendingProblemReports.find(
@@ -1352,21 +1456,43 @@ export default function App() {
       setToastMessage(
         `Laporan Masalah Baru dari ${newlyAddedReport.Peran} ${newlyAddedReport.Nama}.`
       );
-    } else if (newlyAddedTask) {
+    } else if (newlyAddedNewClients.length > 0) {
+      const first = newlyAddedNewClients[0];
       setToastVariant('warning');
       setToastMessage(
-        `Klien baru untuk Anda: "${newlyAddedTask.clientName}" dibagi oleh Admin ${newlyAddedTask.assignedBy}.`
+        first.kind === 'konselor_to_asisten'
+          ? `Operan klien baru: "${first.clientName}" diserahkan oleh Konselor ${first.assignedByName}.`
+          : `Klien baru untuk Anda: "${first.clientName}" dibagi oleh Admin ${first.assignedByName}.`
       );
+      newlyAddedNewClients.forEach((item) => notifyOnMobile(item));
     }
   }, [
     loggedInStaff,
     isSuperAdmin,
     isLoading,
     loadedForStaffId,
-    pendingTasks,
+    pendingNewClientNotifs,
     earlyDischargeAlerts,
     pendingProblemReports,
   ]);
+
+  const handleEnableMobileNotifications = useCallback(async () => {
+    const next = await requestMobileNotificationPermission();
+    setMobileNotifPermission(next);
+    if (next === 'granted') {
+      setToastVariant('success');
+      setToastMessage('Notifikasi HP aktif. Anda akan mendapat pemberitahuan saat ada klien baru.');
+      void showMobileNotification({
+        title: 'Notifikasi HP Aktif',
+        body: 'Anda akan menerima notifikasi saat mendapat klien baru atau operan klien.',
+        tag: 'nai-notif-enabled',
+        url: '/?view=notifikasi',
+      });
+    } else if (next === 'denied') {
+      setToastVariant('warning');
+      setToastMessage('Notifikasi HP diblokir. Izinkan notifikasi di pengaturan browser/HP.');
+    }
+  }, []);
 
   // Pastikan Staf biasa tidak bisa membuka tab impor khusus Master Admin
   useEffect(() => {
@@ -1678,7 +1804,7 @@ export default function App() {
     const deletedSet = new Set(deletedList);
     setClients((prev) => prev.filter((item) => !deletedSet.has(item)));
     setToastMessage(summaryText);
-    await loadClients();
+    void loadClients(true);
   };
 
   const handleFormSuccess = async (
@@ -1729,7 +1855,7 @@ export default function App() {
       );
     }
     if (!isOfflineQueued) {
-      await loadClients(true);
+      void loadClients(true);
     }
   };
 
@@ -1959,7 +2085,20 @@ export default function App() {
     );
   }
 
+  // Setelah memilih nama & sandi, tampilkan layar loading berlogo & jargon Yayasan
+  // selama data klien masih dimuat pertama kali dari Google Spreadsheet.
+  // Jika gagal atau terlalu lama, otomatis langsung masuk ke aplikasi.
+  if (loadedForStaffId !== loggedInStaff.id && !error && !skipInitialLoadingScreen) {
+    return (
+      <AppLoadingScreen
+        brandLogo={brandLogo}
+        staffName={loggedInStaff.name}
+      />
+    );
+  }
+
   const loggedInStaffAvatar = staffAvatars[loggedInStaff.id] || loggedInStaff.fotoProfil;
+  const firstPendingNewNotif = pendingNewClientNotifs[0] || null;
   const firstPendingTask = pendingTasks[0] || null;
   const firstEarlyAlert = earlyDischargeAlerts[0] || null;
   const firstPendingReport = pendingProblemReports[0] || null;
@@ -2104,7 +2243,7 @@ export default function App() {
               <h1 className="text-xs sm:text-base font-extrabold text-[#3E1252] leading-tight truncate">
                 NAI - Yayasan Rehabilitasi Nawasena Arsa Indonesia
               </h1>
-              <p className="text-[9px] sm:text-[11px] font-extrabold tracking-wider text-[#6AAE1F] uppercase leading-tight truncate mt-0.5">
+              <p className="text-[10px] sm:text-[11px] font-bold tracking-wider text-[#4E8416] uppercase leading-tight truncate mt-0.5">
                 PEDULI - MENGEDUKASI - MENGISPIRASI
               </p>
             </div>
@@ -2187,10 +2326,10 @@ export default function App() {
         </div>
       </header>
 
-      {/* Laptop Left Sidebar (Hijau #8CC63F Teks Putih) */}
+      {/* Laptop Left Sidebar (Hijau NAI Nyaman Dibaca Teks Putih) */}
       <aside
         aria-label="Navigasi Utama Laptop"
-        className="hidden md:flex md:w-60 md:flex-col md:fixed md:top-16 md:bottom-0 md:left-0 bg-[#8CC63F] text-white z-30 border-r border-[#6AAE1F]"
+        className="hidden md:flex md:w-60 md:flex-col md:fixed md:top-16 md:bottom-0 md:left-0 bg-[#589119] text-white z-30 border-r border-[#477712]"
       >
         <nav className="flex-1 px-3 py-4 space-y-1.5 overflow-y-auto">
           {sidebarNavItems.map((item) => {
@@ -2204,8 +2343,8 @@ export default function App() {
                 onClick={() => handleSelectView(item.id)}
                 className={`w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl text-sm transition ${
                   isActive
-                    ? 'bg-[#6AAE1F] text-white font-bold shadow-sm'
-                    : 'text-white/95 hover:bg-[#6AAE1F]/70 font-semibold'
+                    ? 'bg-[#3D690E] text-white font-bold shadow-xs'
+                    : 'text-white/95 hover:bg-[#497B12] font-medium'
                 }`}
               >
                 <span className="flex items-center gap-3 min-w-0">
@@ -2239,7 +2378,7 @@ export default function App() {
               void triggerSyncNow();
             }}
             disabled={isLoading}
-            className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-white bg-[#6AAE1F] hover:bg-[#5E217A] rounded-xl transition disabled:opacity-50"
+            className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-white bg-[#3D690E] hover:bg-[#5E217A] rounded-xl transition disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
             <span>{isLoading ? 'Memuat...' : 'Muat Ulang Data'}</span>
@@ -2258,7 +2397,7 @@ export default function App() {
       {/* Main Content Area */}
       <div className="md:pl-60 pb-24 md:pb-12">
         <PWAInstallBanner variant="ios-banner" />
-        <main className="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-5">
+        <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-7 space-y-6">
           {/* Screen 1: Dashboard (Statistik + Diagram Kedatangan Klien, tanpa daftar klien) */}
           {activeView === 'dashboard' && (
             <DashboardView
@@ -2352,6 +2491,8 @@ export default function App() {
                   onRequestDischarge={(client) => setDischargeTargetClient(client)}
                   onUndoDischarge={handleUndoDischarge}
                   onManageAssistant={(client) => setAssistantPickerClient(client)}
+                  onTakeOverClient={handleLepasAsisten}
+                  pendingNotifClientKeys={pendingNotifClientKeys}
                 />
               )}
 
@@ -2388,23 +2529,46 @@ export default function App() {
                           ? `Anda memiliki ${earlyDischargeAlerts.length + pendingProblemReports.length} pemberitahuan Admin`
                           : 'Tidak ada klien baru'
                         : pendingNewClientNotifs.length > 0
-                          ? `Anda memiliki ${pendingNewClientNotifs.length} klien baru yang dibagikan oleh Admin`
+                          ? `Anda memiliki ${pendingNewClientNotifs.length} klien baru menunggu keputusan`
                           : 'Tidak ada klien baru'}
                     </p>
+                    {mobileNotifPermission === 'denied' && (
+                      <p className="text-[11px] font-medium text-amber-700 mt-1">
+                        Notifikasi HP diblokir di pengaturan browser/HP.
+                      </p>
+                    )}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    void loadClients();
-                    void loadProblemReports();
-                  }}
-                  disabled={isLoading}
-                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#5E217A] bg-purple-50 hover:bg-purple-100 border border-[#5E217A]/25 rounded-xl transition disabled:opacity-50"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-                  <span>Perbarui</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  {mobileNotifPermission === 'default' && (
+                    <button
+                      type="button"
+                      onClick={() => void handleEnableMobileNotifications()}
+                      className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-[#5E217A] hover:bg-[#3E1252] rounded-xl shadow-xs transition"
+                    >
+                      <BellRing className="w-3.5 h-3.5" />
+                      <span>Aktifkan Notifikasi HP</span>
+                    </button>
+                  )}
+                  {mobileNotifPermission === 'granted' && (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-2 text-[11px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl">
+                      <BellRing className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>Notifikasi HP Aktif</span>
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void loadClients();
+                      void loadProblemReports();
+                    }}
+                    disabled={isLoading}
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#5E217A] bg-purple-50 hover:bg-purple-100 border border-[#5E217A]/25 rounded-xl transition disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+                    <span>Perbarui</span>
+                  </button>
+                </div>
               </div>
 
               {/* Kartu Klien Baru (diurutkan batas asesmen paling dekat di atas) */}
@@ -2447,28 +2611,28 @@ export default function App() {
                           </div>
 
                           {/* Rincian singkat */}
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 text-xs text-slate-600 pt-2 border-t border-slate-100">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2 text-[13px] text-slate-700 pt-2.5 border-t border-slate-100 leading-relaxed">
                             <div>
-                              <span className="text-slate-400">Jenis Kelamin:</span>{' '}
-                              <strong className="text-slate-800">{item.gender}</strong>
+                              <span className="text-slate-500">Jenis Kelamin:</span>{' '}
+                              <strong className="font-semibold text-slate-900">{item.gender}</strong>
                             </div>
                             <div>
-                              <span className="text-slate-400">Tgl Kedatangan:</span>{' '}
-                              <strong className="font-mono text-slate-800 tabular-nums">
+                              <span className="text-slate-500">Tgl Kedatangan:</span>{' '}
+                              <strong className="font-mono font-semibold text-slate-900 tabular-nums">
                                 {item.arrivalDisplay}
                               </strong>
                             </div>
                             <div>
-                              <span className="text-slate-400">Asal:</span>{' '}
-                              <strong className="text-slate-800">{item.asal}</strong>
+                              <span className="text-slate-500">Asal:</span>{' '}
+                              <strong className="font-semibold text-slate-900">{item.asal}</strong>
                             </div>
                             <div>
-                              <span className="text-slate-400">Status:</span>{' '}
-                              <strong className="text-slate-800">{item.statusTat}</strong>
+                              <span className="text-slate-500">Status:</span>{' '}
+                              <strong className="font-semibold text-slate-900">{item.statusTat}</strong>
                             </div>
                             <div className="sm:col-span-2">
-                              <span className="text-slate-400">Sumber Biaya:</span>{' '}
-                              <strong className="text-slate-800">{item.sumberBiaya}</strong>
+                              <span className="text-slate-500">Sumber Biaya:</span>{' '}
+                              <strong className="font-semibold text-slate-900">{item.sumberBiaya}</strong>
                             </div>
                           </div>
 
@@ -2906,10 +3070,12 @@ export default function App() {
         </main>
       </div>
 
-      {/* HP Bottom Navigation Bar */}
+      {/* HP Bottom Navigation Bar (disembunyikan saat keyboard HP terbuka) */}
       <nav
         aria-label="Menu Bawah HP"
-        className="md:hidden fixed bottom-0 inset-x-0 bg-white border-t border-slate-200 z-30 grid grid-cols-4 pb-[env(safe-area-inset-bottom)] shadow-[0_-2px_10px_rgba(15,23,42,0.06)]"
+        className={`md:hidden fixed bottom-0 inset-x-0 bg-white border-t border-slate-200 z-30 grid grid-cols-4 pb-[env(safe-area-inset-bottom)] shadow-[0_-2px_10px_rgba(15,23,42,0.06)] ${
+          isKeyboardOpen ? 'hidden' : ''
+        }`}
       >
         {mobileBottomNavItems.map((item) => {
           const Icon = item.icon;
@@ -2945,8 +3111,8 @@ export default function App() {
         })}
       </nav>
 
-      {/* Screen 6: Pop-up Ungu (Konselor, saat pertama kali masuk) */}
-      {loginPopupMode === 'purple' && firstPendingTask && (
+      {/* Screen 6: Pop-up Ungu (Konselor/Asisten, saat pertama kali masuk) */}
+      {loginPopupMode === 'purple' && (firstPendingNewNotif || firstPendingTask) && (
         <div
           role="dialog"
           aria-modal="true"
@@ -2958,7 +3124,9 @@ export default function App() {
               <div className="flex items-center gap-2.5">
                 <Bell className="w-5 h-5 shrink-0" />
                 <h2 id="popup-ungu-title" className="text-base font-bold">
-                  Klien Baru Untuk Kamu
+                  {firstPendingNewNotif?.kind === 'konselor_to_asisten'
+                    ? 'Operan Klien Baru'
+                    : 'Klien Baru Untuk Kamu'}
                 </h2>
               </div>
               <button
@@ -2973,16 +3141,20 @@ export default function App() {
             <div className="p-5 space-y-4">
               <div className="bg-purple-50 border border-[#5E217A]/25 rounded-xl p-4 space-y-1">
                 <p className="text-sm font-bold text-slate-900">
-                  {firstPendingTask.clientName} - Dibagi oleh Admin {firstPendingTask.assignedBy}
+                  {firstPendingNewNotif
+                    ? firstPendingNewNotif.kind === 'konselor_to_asisten'
+                      ? `${firstPendingNewNotif.clientName} - Diserahkan oleh Konselor ${firstPendingNewNotif.assignedByName}`
+                      : `${firstPendingNewNotif.clientName} - Dibagi oleh Admin ${firstPendingNewNotif.assignedByName}`
+                    : `${firstPendingTask!.clientName} - Dibagi oleh Admin ${firstPendingTask!.assignedBy}`}
                 </p>
-                {firstPendingTask.noRekamMedis && (
+                {(firstPendingNewNotif?.noRekamMedis || firstPendingTask?.noRekamMedis) && (
                   <p className="text-xs text-slate-600 font-mono tabular-nums">
-                    No. RM: {firstPendingTask.noRekamMedis}
+                    No. RM: {firstPendingNewNotif?.noRekamMedis || firstPendingTask?.noRekamMedis}
                   </p>
                 )}
-                {pendingTasks.length > 1 && (
+                {pendingNewClientNotifs.length > 1 && (
                   <p className="text-xs font-medium text-[#5E217A] pt-1">
-                    +{pendingTasks.length - 1} klien baru lainnya menunggu dilengkapi.
+                    +{pendingNewClientNotifs.length - 1} klien baru lainnya menunggu keputusan di Notifikasi.
                   </p>
                 )}
               </div>
@@ -2997,13 +3169,12 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => {
-                    const target = firstPendingTask.client;
                     setLoginPopupMode(null);
-                    handleEditClient(target, 2);
+                    handleSelectView('notifikasi');
                   }}
                   className="px-4 py-2.5 text-sm font-semibold text-white bg-[#5E217A] hover:bg-[#3E1252] rounded-xl shadow-xs transition min-h-[44px]"
                 >
-                  Lihat Klien
+                  Buka Notifikasi
                 </button>
               </div>
             </div>
@@ -3171,6 +3342,8 @@ export default function App() {
           setNotifTick((v) => v + 1);
           void sendAssistantNotificationToGas(entry);
         }}
+        onManageAssistant={(client) => setAssistantPickerClient(client)}
+        onTakeOverClient={handleLepasAsisten}
         onClose={() => {
           setIsFormModalOpen(false);
           setEditingClient(null);
@@ -3396,8 +3569,27 @@ export default function App() {
               `Klien "${info.clientName}" berstatus Pulang (${info.actualDays ?? 0} hari).`
             );
           }
+          setClients((prev) =>
+            prev.map((c) => {
+              const matchesRow =
+                typeof info.client._rowNumber === 'number' &&
+                c._rowNumber === info.client._rowNumber;
+              const matchesRm =
+                Boolean(info.noRekamMedis) &&
+                normalizeTahapanRm(c['NO REKAM MEDIS']) ===
+                  normalizeTahapanRm(info.noRekamMedis);
+              if (!matchesRow && !matchesRm && c !== info.client) return c;
+              return {
+                ...c,
+                STATUS: 'DIPULANGKAN',
+                'TANGGAL KEPULANGAN': info.tanggalKepulangan,
+                'LAMA PERAWATAN': info.lamaPerawatan,
+                '28 HARI': info.status23Hari,
+              };
+            })
+          );
           setDischargeTargetClient(null);
-          void loadClients();
+          void loadClients(true);
         }}
       />
 
@@ -3428,8 +3620,8 @@ export default function App() {
               <div className="min-w-0">
                 <h3 className="text-base font-bold">
                   {String(assistantPickerClient['ASST. KONSELOR'] || '').trim()
-                    ? 'Ganti / Lepas Asisten Konselor'
-                    : 'Pilih Asisten Konselor'}
+                    ? 'Ganti Asisten / Ambil Alih'
+                    : 'Limpahkan ke Asisten'}
                 </h3>
                 <p className="text-xs text-purple-100 truncate">
                   {getClientDisplayName(assistantPickerClient)}
@@ -3459,57 +3651,80 @@ export default function App() {
                   </p>
                 </div>
               )}
-              {staffMembers
-                .filter((s) => s.roles.asst)
-                .map((asst) => {
+              {(() => {
+                const currentAsstName = String(
+                  assistantPickerClient['ASST. KONSELOR'] || ''
+                ).trim();
+                const currentAsstLower = currentAsstName.toLowerCase();
+                const clientKonselorLower = String(
+                  assistantPickerClient['NAMA KONSELOR'] || ''
+                )
+                  .trim()
+                  .toLowerCase();
+                const eligibleAssistants = staffMembers.filter((s) => {
+                  if (!s.roles.asst) return false;
+                  const sLower = s.name.trim().toLowerCase();
+                  if (currentAsstLower && sLower === currentAsstLower) return true;
+                  // Jangan tampilkan konselor utama klien sebagai asisten untuk kliennya sendiri
+                  if (clientKonselorLower && sLower === clientKonselorLower) return false;
+                  return true;
+                });
+
+                if (eligibleAssistants.length === 0) {
+                  return (
+                    <p className="text-xs text-slate-500 text-center py-6">
+                      Belum ada staf lain dengan peran Asisten Konselor. Atur pembagian peran di menu Pengaturan Staf.
+                    </p>
+                  );
+                }
+
+                return eligibleAssistants.map((asst) => {
                   const activeHandled = countActiveClientsHandledByAssistant(asst.name, clients);
                   const busy = Boolean(isHandlingActionBusy);
-                  const currentAsstName = String(
-                    assistantPickerClient['ASST. KONSELOR'] || ''
-                  ).trim();
                   const isCurrent =
-                    Boolean(currentAsstName) &&
-                    currentAsstName.toLowerCase() === asst.name.trim().toLowerCase();
+                    Boolean(currentAsstLower) &&
+                    currentAsstLower === asst.name.trim().toLowerCase();
+                  const roleLabelParts = ['Asisten Konselor'];
+                  if (asst.roles.masterAdmin) roleLabelParts.push('Admin');
+                  else if (asst.roles.konselor) roleLabelParts.push('Konselor');
+
                   return (
                     <button
                       key={asst.id}
                       type="button"
                       disabled={busy || isCurrent}
                       onClick={() => void handleSerahkanKeAsisten(assistantPickerClient, asst.name)}
-                      className={`w-full min-h-[52px] px-4 py-3 rounded-xl border transition flex items-center justify-between gap-3 text-left disabled:opacity-70 ${
+                      className={`w-full min-h-[54px] px-4 py-3 rounded-xl border transition flex items-center justify-between gap-3 text-left disabled:opacity-70 ${
                         isCurrent
                           ? 'border-[#5E217A] bg-purple-50 cursor-default'
                           : 'border-slate-200 hover:border-[#5E217A] hover:bg-purple-50/50'
                       }`}
                     >
                       <div className="min-w-0">
-                        <span className="text-sm font-bold text-slate-900">{asst.name}</span>
-                        {isCurrent && (
-                          <span className="block text-[11px] font-semibold text-[#5E217A]">
-                            Sedang ditugaskan
-                          </span>
-                        )}
+                        <span className="text-sm font-bold text-slate-900 block truncate">
+                          {asst.name}
+                        </span>
+                        <span className="block text-[11px] font-medium text-slate-500">
+                          {isCurrent ? 'Sedang ditugaskan' : roleLabelParts.join(' · ')}
+                        </span>
                       </div>
                       <span className="text-xs font-semibold font-mono tabular-nums text-[#5E217A] bg-purple-50 border border-purple-200 px-2.5 py-1 rounded-lg shrink-0">
                         {activeHandled} klien aktif
                       </span>
                     </button>
                   );
-                })}
-              {staffMembers.filter((s) => s.roles.asst).length === 0 && (
-                <p className="text-xs text-slate-500 text-center py-6">
-                  Belum ada staf dengan peran Asisten Konselor.
-                </p>
-              )}
+                });
+              })()}
               {String(assistantPickerClient['ASST. KONSELOR'] || '').trim() && (
                 <div className="pt-2 border-t border-slate-200">
                   <button
                     type="button"
                     disabled={Boolean(isHandlingActionBusy)}
                     onClick={() => void handleLepasAsisten(assistantPickerClient)}
-                    className="w-full min-h-[44px] px-4 py-2.5 rounded-xl border border-amber-400 bg-amber-50 hover:bg-amber-100 text-xs font-bold text-amber-900 transition disabled:opacity-60"
+                    className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-full bg-[#6AAE1F]/12 hover:bg-[#6AAE1F]/20 text-xs font-semibold text-[#3F6B0E] transition disabled:opacity-60"
                   >
-                    Tanpa Asisten / Tarik Kembali ke Konselor
+                    <UserCheck className="w-4 h-4 shrink-0" />
+                    <span>Ambil Alih</span>
                   </button>
                 </div>
               )}
@@ -3533,7 +3748,9 @@ export default function App() {
         type="button"
         onClick={() => setIsHelpOpen(true)}
         aria-label="Pusat Bantuan dan Laporkan Masalah"
-        className="fixed bottom-20 md:bottom-5 right-4 z-50 inline-flex items-center gap-2 px-4 py-3 rounded-full bg-[#5E217A] hover:bg-[#3E1252] text-white font-bold text-xs sm:text-sm shadow-xl border border-white/20 transition min-h-[44px]"
+        className={`fixed bottom-20 md:bottom-5 right-4 z-50 inline-flex items-center gap-2 px-4 py-3 rounded-full bg-[#5E217A] hover:bg-[#3E1252] text-white font-bold text-xs sm:text-sm shadow-xl border border-white/20 transition min-h-[44px] ${
+          isKeyboardOpen ? 'hidden md:inline-flex' : ''
+        }`}
       >
         <HelpCircle className="w-5 h-5 shrink-0" />
         <span>Bantuan</span>

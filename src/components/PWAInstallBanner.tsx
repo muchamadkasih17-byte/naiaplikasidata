@@ -86,16 +86,16 @@ export const PWAInstallBanner: React.FC<PWAInstallBannerProps> = ({
               <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-3 bg-[#F7F9F2]">
                 <div className="flex items-center gap-3 min-w-0">
                   <img
-                    src="/pwa-192x192.png"
-                    alt="Ikon NAI Rehab"
-                    className="w-10 h-10 rounded-xl border border-slate-200 bg-white object-contain shrink-0"
+                    src="/pwa-192x192.png?v=3"
+                    alt="Ikon DATA KLIEN"
+                    className="w-10 h-10 object-contain shrink-0"
                   />
                   <div className="min-w-0">
                     <h2
                       id="pwa-guide-title"
                       className="text-sm font-extrabold text-[#3E1252] leading-tight"
                     >
-                      Pasang NAI Rehab di HP
+                      Pasang DATA KLIEN di HP
                     </h2>
                     <p className="text-[11px] text-slate-600 leading-tight mt-0.5">
                       Tampil layar penuh &amp; tetap aman saat offline
@@ -316,7 +316,7 @@ export const PWAInstallBanner: React.FC<PWAInstallBannerProps> = ({
                 </p>
               ) : (
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Unduh NAI Rehab ke layar utama HP agar lebih cepat dibuka, tampil penuh seperti
+                  Unduh DATA KLIEN ke layar utama HP agar lebih cepat dibuka, tampil penuh seperti
                   aplikasi asli, dan tetap menyimpan antrian saat sinyal lemah.
                 </p>
               )}

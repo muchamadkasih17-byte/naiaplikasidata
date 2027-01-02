@@ -902,6 +902,56 @@ export function hasClientAssignedAssistant(client: ClientRecord): boolean {
 }
 
 /**
+ * Menentukan apakah sebuah klien masih menunggu jawaban/keputusan akun login
+ * di menu Notifikasi (belum dipilih "Tangani Sendiri", "Serahkan ke Asisten", atau "Terima").
+ * Klien yang masih pending TIDAK boleh muncul di menu Klien untuk akun terkait.
+ */
+export function isClientPendingUserDecision(
+  client: ClientRecord,
+  loggedInStaff:
+    | { id: string; name: string; roles: { masterAdmin: boolean; konselor?: boolean; asst?: boolean } }
+    | null
+    | undefined,
+  handlingDecisions: Record<string, ClientHandlingDecision>
+): boolean {
+  if (!loggedInStaff || loggedInStaff.roles.masterAdmin) return false;
+  if (isClientDischarged(client)) return false;
+
+  const myNameLower = loggedInStaff.name.trim().toLowerCase();
+  const role = getStaffAssignmentRoleForClient(client, loggedInStaff);
+  const decision = getHandlingDecisionForClient(client, handlingDecisions);
+
+  // Konselor utama: belum memutuskan "Tangani Sendiri" atau "Serahkan ke Asisten"
+  if (role === 'KONSELOR') {
+    if (hasClientAssignedAssistant(client)) return false;
+    return !decision || decision.status === 'belum_ditangani';
+  }
+
+  // Asisten konselor: sudah diserahkan/dioper ke asisten ini tetapi belum menekan "Terima"
+  if (role === 'ASISTEN') {
+    if (!decision) return false;
+    if (
+      decision.status === 'diserahkan_asisten' &&
+      !decision.acceptedAt &&
+      (!decision.assignedAssistant ||
+        decision.assignedAssistant.trim().toLowerCase() === myNameLower)
+    ) {
+      return true;
+    }
+    if (
+      decision.status === 'diterima_asisten' &&
+      decision.acceptedByAssistant &&
+      decision.acceptedByAssistant.trim().toLowerCase() !== myNameLower
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  return false;
+}
+
+/**
  * Aturan visibilitas Tahap Ke-2 & Cukup 1x:
  * - Jika klien diserahkan ke Asisten (ada ASST. KONSELOR): hanya Asisten & Admin yang melihat tombol/status Cukup 1x;
  *   Konselor TIDAK melihat tombol/status Cukup 1x dan Tahap Ke-2 tidak dihitung di label status Konselor.

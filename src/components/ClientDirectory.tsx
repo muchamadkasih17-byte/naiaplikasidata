@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeftRight,
   Bell,
   Check,
   ChevronDown,
@@ -34,8 +35,10 @@ import {
   getRunningCareDayInfo,
   getTodayIsoLocal,
   hasClientAssignedAssistant,
+  isClientPendingUserDecision,
   isStepDoneLate,
   MIN_CARE_DAYS,
+  normalizeTahapanRm,
 } from '../utils/tahapan';
 import {
   exportClientsToCsv,
@@ -92,6 +95,8 @@ interface ClientDirectoryProps {
   onRequestDischarge?: (client: ClientRecord) => void;
   onUndoDischarge?: (client: ClientRecord) => Promise<void>;
   onManageAssistant?: (client: ClientRecord) => void;
+  onTakeOverClient?: (client: ClientRecord) => Promise<void> | void;
+  pendingNotifClientKeys?: Set<string>;
 }
 
 export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
@@ -115,12 +120,13 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
   tahapanRows = [],
   tahapanDecisions = {},
   handlingDecisions = {},
-  onSaveTahapanStep,
   onToggleCukup1x,
   onOpenTahapanClient,
   onRequestDischarge,
   onUndoDischarge,
   onManageAssistant,
+  onTakeOverClient,
+  pendingNotifClientKeys,
 }) => {
   const [staffScope, setStaffScope] = useState<'MINE' | 'ASISTEN_SAYA' | 'ALL'>('MINE');
   const [statusTab, setStatusTab] = useState<StatusTab>(
@@ -128,10 +134,10 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
   );
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({});
-  const [editingDateKey, setEditingDateKey] = useState<string | null>(null);
-  const [savingStepKey, setSavingStepKey] = useState<string | null>(null);
   const [savingCukupKey, setSavingCukupKey] = useState<string | null>(null);
   const [undoingDischargeKey, setUndoingDischargeKey] = useState<string | null>(null);
+  const [confirmTakeOverKey, setConfirmTakeOverKey] = useState<string | null>(null);
+  const [takingOverKey, setTakingOverKey] = useState<string | null>(null);
 
   const todayIso = useMemo(() => getTodayIsoLocal(), []);
 
@@ -165,8 +171,31 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
     }
   }, [isAsistenAccount, staffScope]);
 
+  const isClientPendingNotif = useMemo(() => {
+    return (client: ClientRecord): boolean => {
+      if (isSuperAdmin) return false;
+      if (pendingNotifClientKeys && pendingNotifClientKeys.size > 0) {
+        const key = getClientHandlingKey(client);
+        const rmNorm = normalizeTahapanRm(client['NO REKAM MEDIS']);
+        if (key && pendingNotifClientKeys.has(key)) return true;
+        if (rmNorm && pendingNotifClientKeys.has(`rm:${rmNorm}`)) return true;
+        if (typeof client._rowNumber === 'number' && pendingNotifClientKeys.has(`row:${client._rowNumber}`)) {
+          return true;
+        }
+      }
+      return isClientPendingUserDecision(client, effectiveStaff, handlingDecisions);
+    };
+  }, [isSuperAdmin, pendingNotifClientKeys, effectiveStaff, handlingDecisions]);
+
+  // Klien yang belum dijawab di Notifikasi tidak pernah ditampilkan di menu Klien
+  const availableClients = useMemo(() => {
+    if (isSuperAdmin) return clients;
+    return clients.filter((c) => !isClientPendingNotif(c));
+  }, [clients, isSuperAdmin, isClientPendingNotif]);
+
   const isDirectMineClient = useMemo(() => {
     return (client: ClientRecord): boolean => {
+      if (isClientPendingNotif(client)) return false;
       const role = getStaffRoleForClient
         ? getStaffRoleForClient(client)
         : effectiveStaff
@@ -182,6 +211,7 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
       return canEditClient(client);
     };
   }, [
+    isClientPendingNotif,
     getStaffRoleForClient,
     effectiveStaff,
     isAsistenAccount,
@@ -193,6 +223,7 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
   const isMyAssistantClient = useMemo(() => {
     return (client: ClientRecord): boolean => {
       if (!isKonselorAccount) return false;
+      if (isClientPendingNotif(client)) return false;
       const role = getStaffRoleForClient
         ? getStaffRoleForClient(client)
         : effectiveStaff
@@ -200,25 +231,25 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
           : null;
       return role === 'KONSELOR' && hasClientAssignedAssistant(client);
     };
-  }, [isKonselorAccount, getStaffRoleForClient, effectiveStaff]);
+  }, [isKonselorAccount, isClientPendingNotif, getStaffRoleForClient, effectiveStaff]);
 
   const mineClientsCount = useMemo(() => {
-    if (isSuperAdmin) return clients.length;
-    return clients.filter(isDirectMineClient).length;
-  }, [clients, isSuperAdmin, isDirectMineClient]);
+    if (isSuperAdmin) return availableClients.length;
+    return availableClients.filter(isDirectMineClient).length;
+  }, [availableClients, isSuperAdmin, isDirectMineClient]);
 
   const myAssistantClientsCount = useMemo(() => {
     if (!isKonselorAccount) return 0;
-    return clients.filter(isMyAssistantClient).length;
-  }, [clients, isKonselorAccount, isMyAssistantClient]);
+    return availableClients.filter(isMyAssistantClient).length;
+  }, [availableClients, isKonselorAccount, isMyAssistantClient]);
 
   const scopedClients = useMemo(() => {
-    if (isSuperAdmin || staffScope === 'ALL') return clients;
+    if (isSuperAdmin || staffScope === 'ALL') return availableClients;
     if (staffScope === 'ASISTEN_SAYA') {
-      return clients.filter(isMyAssistantClient);
+      return availableClients.filter(isMyAssistantClient);
     }
-    return clients.filter(isDirectMineClient);
-  }, [clients, isSuperAdmin, staffScope, isDirectMineClient, isMyAssistantClient]);
+    return availableClients.filter(isDirectMineClient);
+  }, [availableClients, isSuperAdmin, staffScope, isDirectMineClient, isMyAssistantClient]);
 
   const activeCount = useMemo(
     () => scopedClients.filter((c) => !isClientDischarged(c)).length,
@@ -303,56 +334,6 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
     setExpandedKeys((prev) => ({ ...prev, [cardKey]: !prev[cardKey] }));
   };
 
-  const handleStepCircleClick = async (params: {
-    client: ClientRecord;
-    cardKey: string;
-    stepKey: TahapanStepKey;
-    currentlyChecked: boolean;
-  }) => {
-    if (!onSaveTahapanStep) return;
-    const lockId = `${params.cardKey}:${params.stepKey}`;
-    setSavingStepKey(lockId);
-    try {
-      await onSaveTahapanStep({
-        client: params.client,
-        stepKey: params.stepKey,
-        date: params.currentlyChecked ? '' : todayIso,
-        checked: !params.currentlyChecked,
-      });
-      if (params.currentlyChecked) {
-        setEditingDateKey((prev) => (prev === lockId ? null : prev));
-      }
-    } catch (err) {
-      onNotify?.(err instanceof Error ? err.message : 'Gagal memperbarui tahapan.');
-    } finally {
-      setSavingStepKey(null);
-    }
-  };
-
-  const handleStepDateChange = async (params: {
-    client: ClientRecord;
-    cardKey: string;
-    stepKey: TahapanStepKey;
-    newDate: string;
-  }) => {
-    if (!onSaveTahapanStep || !params.newDate) return;
-    const lockId = `${params.cardKey}:${params.stepKey}`;
-    setSavingStepKey(lockId);
-    try {
-      await onSaveTahapanStep({
-        client: params.client,
-        stepKey: params.stepKey,
-        date: params.newDate,
-        checked: true,
-      });
-      setEditingDateKey(null);
-    } catch (err) {
-      onNotify?.(err instanceof Error ? err.message : 'Gagal mengganti tanggal tahapan.');
-    } finally {
-      setSavingStepKey(null);
-    }
-  };
-
   const handleToggleCukup = async (params: {
     client: ClientRecord;
     cardKey: string;
@@ -378,14 +359,14 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       {/* Header & tombol Admin */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-lg sm:text-xl font-bold text-slate-900">Klien</h2>
-          <p className="text-xs text-slate-500">
+          <h2 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">Klien</h2>
+          <p className="text-[13px] text-slate-600 mt-0.5">
             {statusTab === 'AKTIF'
-              ? 'Diurutkan dari yang paling mendesak di atas.'
+              ? 'Diurutkan dari data terbaru di paling atas.'
               : 'Daftar klien yang sudah dipulangkan.'}
           </p>
         </div>
@@ -395,7 +376,7 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
             <button
               type="button"
               onClick={onOpenForm}
-              className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-bold text-white bg-[#8CC63F] hover:bg-[#6AAE1F] rounded-xl shadow-xs transition whitespace-nowrap"
+              className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-[#5A9718] hover:bg-[#497B12] rounded-xl shadow-xs transition whitespace-nowrap"
             >
               <UserPlus className="w-4 h-4" />
               <span>Tambah Klien</span>
@@ -405,21 +386,23 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
             <button
               type="button"
               onClick={onOpenUpload}
-              className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-semibold text-white bg-[#5E217A] hover:bg-[#3E1252] rounded-xl shadow-xs transition whitespace-nowrap"
+              className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-[#5E217A] hover:bg-[#47165E] rounded-xl shadow-xs transition whitespace-nowrap"
             >
               <FileSpreadsheet className="w-4 h-4" />
               <span>Upload Data</span>
             </button>
           )}
-          <button
-            type="button"
-            onClick={handleExport}
-            disabled={enrichedClients.length === 0 || isLoading}
-            className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-semibold text-slate-700 bg-white hover:bg-[#F7F9F2] border border-slate-300 rounded-xl transition whitespace-nowrap disabled:opacity-50"
-          >
-            <Download className="w-4 h-4 text-[#5E217A]" />
-            <span>Export</span>
-          </button>
+          {isSuperAdmin && (
+            <button
+              type="button"
+              onClick={handleExport}
+              disabled={enrichedClients.length === 0 || isLoading}
+              className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 rounded-xl transition whitespace-nowrap disabled:opacity-50"
+            >
+              <Download className="w-4 h-4 text-[#5E217A]" />
+              <span>Export</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -433,8 +416,8 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
               staffScope === 'MINE'
                 ? isAsistenAccount
                   ? 'bg-[#5E217A] text-white font-bold shadow-xs'
-                  : 'bg-[#6AAE1F] text-white font-bold shadow-xs'
-                : 'text-slate-600 hover:bg-[#F7F9F2] font-semibold'
+                  : 'bg-[#5A9718] text-white font-bold shadow-xs'
+                : 'text-slate-700 hover:bg-slate-100 font-semibold'
             }`}
           >
             <UserCheck className="w-4 h-4" />
@@ -466,8 +449,18 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
             }`}
           >
             <Users className="w-4 h-4" />
-            <span>Semua ({clients.length})</span>
+            <span>Semua ({availableClients.length})</span>
           </button>
+        </div>
+      )}
+
+      {/* Keterangan singkat tab Asisten Saya */}
+      {!isSuperAdmin && isKonselorAccount && staffScope === 'ASISTEN_SAYA' && (
+        <div className="bg-[#F7F2FA] border border-[#5E217A]/18 rounded-2xl px-4 py-3.5 text-[13px] text-slate-700 leading-relaxed">
+          Klien di bawah sedang ditangani asisten Anda. Ketuk{' '}
+          <strong className="text-[#497B12]">Ambil Alih</strong> untuk menangani sendiri atau{' '}
+          <strong className="text-[#5E217A]">Ganti</strong> untuk memindahkan ke asisten lain
+          — seluruh data yang sudah diisi tetap utuh.
         </div>
       )}
 
@@ -499,13 +492,13 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
         </div>
 
         <div className="relative flex-1 sm:max-w-xs">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Cari nama, RM, asal, konselor..."
-            className="w-full min-h-[40px] pl-9 pr-3 py-2 text-xs sm:text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#5E217A]"
+            className="w-full min-h-[44px] pl-10 pr-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 bg-slate-50/80 border border-slate-300/90 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#5E217A]/30 focus:border-[#5E217A]"
           />
         </div>
       </div>
@@ -562,7 +555,7 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
 
       {/* Daftar Kartu Klien (hanya 2 tombol: Pengingat & Data Klien) */}
       {!isLoading && !error && enrichedClients.length > 0 && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-5">
           {enrichedClients.map(({ client, tahapanInfo, cardKey, decision }) => {
             const nama =
               getClientDisplayName(client) ||
@@ -588,10 +581,6 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
             const assignedRole = effectiveStaff
               ? getStaffAssignmentRoleForClient(client, effectiveStaff)
               : null;
-            const canCheckSteps = Boolean(
-              onSaveTahapanStep &&
-                (isSuperAdmin || assignedRole === 'KONSELOR' || assignedRole === 'ASISTEN')
-            );
 
             const isBelumDitangani =
               !discharged &&
@@ -610,83 +599,159 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
 
             const borderClass =
               !discharged && tahapanInfo.statusTone === 'merah'
-                ? 'border-rose-300'
+                ? 'border-rose-300/90'
                 : !discharged && tahapanInfo.statusTone === 'kuning'
-                  ? 'border-amber-300'
-                  : 'border-slate-200';
+                  ? 'border-amber-300/90'
+                  : 'border-slate-200/90';
 
             return (
               <article
                 key={cardKey}
                 className={`bg-white rounded-2xl border ${borderClass} shadow-xs overflow-hidden flex flex-col justify-between`}
               >
-                <div className="p-4 sm:p-5 space-y-3">
+                {/* Keterangan ringkas penanggung jawab ala Xiaomi HyperOS / Redmi di atas nama klien */}
+                {!discharged &&
+                  Boolean(asisten) &&
+                  (onManageAssistant || onTakeOverClient) &&
+                  (isSuperAdmin || assignedRole === 'KONSELOR') && (
+                    <div className="bg-[#F5EEF8]/90 border-b border-[#5E217A]/18 px-4 sm:px-5 py-2.5 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2.5">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className="w-8 h-8 rounded-xl bg-[#5E217A]/12 text-[#5E217A] flex items-center justify-center shrink-0">
+                            <Users className="w-4 h-4" />
+                          </span>
+                          <div className="min-w-0 leading-tight">
+                            <span className="text-[11px] font-semibold text-[#5E217A]/80 block">
+                              Ditangani
+                            </span>
+                            <strong className="text-xs sm:text-sm font-semibold text-slate-900 truncate block">
+                              {asisten}
+                            </strong>
+                          </div>
+                        </div>
+
+                        {confirmTakeOverKey !== cardKey && (
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {onTakeOverClient && (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmTakeOverKey(cardKey)}
+                                className="min-h-[34px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-[11px] sm:text-xs font-semibold text-[#3F6B0E] bg-[#6AAE1F]/12 hover:bg-[#6AAE1F]/20 rounded-full transition"
+                              >
+                                <UserCheck className="w-3.5 h-3.5 shrink-0" />
+                                <span>Ambil Alih</span>
+                              </button>
+                            )}
+                            {onManageAssistant && (
+                              <button
+                                type="button"
+                                onClick={() => onManageAssistant(client)}
+                                className="min-h-[34px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-[11px] sm:text-xs font-semibold text-[#5E217A] bg-white hover:bg-[#5E217A]/8 border border-slate-200/90 rounded-full transition"
+                              >
+                                <ArrowLeftRight className="w-3.5 h-3.5 shrink-0" />
+                                <span>Ganti</span>
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      {confirmTakeOverKey === cardKey && (
+                        <div className="rounded-2xl border border-slate-200 bg-white p-2.5 flex flex-wrap items-center justify-between gap-2">
+                          <p className="text-[11px] font-medium text-slate-700 leading-snug">
+                            Ambil alih dari <strong className="text-slate-900">{asisten}</strong>? Data tetap utuh.
+                          </p>
+                          <div className="flex items-center gap-1.5 ml-auto">
+                            <button
+                              type="button"
+                              disabled={takingOverKey === cardKey}
+                              onClick={() => setConfirmTakeOverKey(null)}
+                              className="min-h-[32px] px-3 py-1 text-[11px] font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-full transition disabled:opacity-60"
+                            >
+                              Batal
+                            </button>
+                            <button
+                              type="button"
+                              disabled={takingOverKey === cardKey}
+                              onClick={async () => {
+                                if (!onTakeOverClient) return;
+                                setTakingOverKey(cardKey);
+                                try {
+                                  await onTakeOverClient(client);
+                                  setConfirmTakeOverKey(null);
+                                } finally {
+                                  setTakingOverKey(null);
+                                }
+                              }}
+                              className="min-h-[32px] inline-flex items-center justify-center gap-1 px-3 py-1 text-[11px] font-semibold text-white bg-[#6AAE1F] hover:bg-[#5B9819] rounded-full transition disabled:opacity-60"
+                            >
+                              {takingOverKey === cardKey ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                              ) : (
+                                <UserCheck className="w-3.5 h-3.5 shrink-0" />
+                              )}
+                              <span>Ya</span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                <div className="p-5 space-y-3.5 flex-1">
                   {/* Baris Nama + No RM + Kemajuan Tahapan */}
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <h3 className="text-base font-bold text-slate-900 leading-snug break-words">
+                      <h3 className="text-[17px] font-bold text-slate-900 leading-snug break-words">
                         {nama}
                       </h3>
-                      <p className="text-xs font-mono font-semibold text-[#5E217A] tabular-nums mt-0.5">
+                      <p className="text-[13px] font-mono font-semibold text-[#5E217A] tabular-nums mt-0.5">
                         {rm}
                       </p>
                     </div>
-                    <span className="shrink-0 text-xs font-bold font-mono tabular-nums text-slate-700 bg-slate-100 border border-slate-200 px-2.5 py-1 rounded-lg">
+                    <span className="shrink-0 text-xs font-semibold font-mono tabular-nums text-slate-700 bg-slate-100 border border-slate-200/90 px-2.5 py-1 rounded-lg">
                       {tahapanInfo.doneCount}/{tahapanInfo.totalCount} selesai
                     </span>
                   </div>
 
                   {/* Info ringkas */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 text-xs text-slate-600 pt-2 border-t border-slate-100">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2 text-[13px] text-slate-700 pt-3 border-t border-slate-100 leading-relaxed">
                     <div>
-                      <span className="text-slate-400">Kedatangan:</span>{' '}
-                      <strong className="font-mono text-slate-800 tabular-nums">
+                      <span className="text-slate-500">Kedatangan:</span>{' '}
+                      <strong className="font-mono font-semibold text-slate-900 tabular-nums">
                         {arrivalDisplay}
                       </strong>
                     </div>
                     <div>
-                      <span className="text-slate-400">Status:</span>{' '}
-                      <strong className="text-slate-800">{statusTat}</strong>
+                      <span className="text-slate-500">Status:</span>{' '}
+                      <strong className="font-semibold text-slate-900">{statusTat}</strong>
                     </div>
                     <div className="sm:col-span-2">
-                      <span className="text-slate-400">Asal:</span>{' '}
-                      <strong className="text-slate-800">{asal}</strong>
+                      <span className="text-slate-500">Asal:</span>{' '}
+                      <strong className="font-semibold text-slate-900">{asal}</strong>
                     </div>
                     {assignedRole === 'ASISTEN' && !isSuperAdmin ? (
                       <div className="sm:col-span-2">
-                        <span className="text-slate-400">Asisten Konselor:</span>{' '}
-                        <strong className="text-[#5E217A]">
+                        <span className="text-slate-500">Asisten Konselor:</span>{' '}
+                        <strong className="font-semibold text-[#5E217A]">
                           {asisten || effectiveStaff?.name || '-'}
                         </strong>
                       </div>
                     ) : (
                       <>
                         <div>
-                          <span className="text-slate-400">Konselor:</span>{' '}
-                          <strong className="text-slate-800">{konselor}</strong>
+                          <span className="text-slate-500">Konselor:</span>{' '}
+                          <strong className="font-semibold text-slate-900">{konselor}</strong>
                         </div>
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="min-w-0 truncate">
-                            {asisten ? (
-                              <>
-                                <span className="text-slate-400">Asisten:</span>{' '}
-                                <strong className="text-[#5E217A]">{asisten}</strong>
-                              </>
-                            ) : (
-                              <span className="text-slate-400">Tanpa asisten</span>
-                            )}
-                          </div>
-                          {!discharged &&
-                            onManageAssistant &&
-                            (isSuperAdmin || assignedRole === 'KONSELOR') && (
-                              <button
-                                type="button"
-                                onClick={() => onManageAssistant(client)}
-                                className="shrink-0 text-[11px] font-bold text-[#5E217A] hover:underline"
-                              >
-                                {asisten ? 'Ganti / Lepas' : 'Pilih Asisten'}
-                              </button>
-                            )}
+                        <div className="min-w-0 truncate">
+                          {asisten ? (
+                            <>
+                              <span className="text-slate-500">Asisten:</span>{' '}
+                              <strong className="font-semibold text-[#5E217A]">{asisten}</strong>
+                            </>
+                          ) : (
+                            <span className="text-slate-500">Tanpa asisten</span>
+                          )}
                         </div>
                       </>
                     )}
@@ -746,10 +811,10 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
                     <button
                       type="button"
                       onClick={() => toggleExpand(cardKey)}
-                      className={`min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-bold rounded-xl border transition ${
+                      className={`min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-[13px] sm:text-sm font-semibold rounded-xl border transition ${
                         isExpanded
-                          ? 'bg-rose-700 text-white border-rose-700 shadow-xs'
-                          : 'bg-rose-600 text-white border-rose-600 hover:bg-rose-700 shadow-xs'
+                          ? 'bg-rose-600 text-white border-rose-600 shadow-xs'
+                          : 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'
                       }`}
                     >
                       <Bell className="w-4 h-4 shrink-0" />
@@ -764,7 +829,7 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
                     <button
                       type="button"
                       onClick={() => openDataKlienModal(client)}
-                      className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-bold text-slate-800 bg-white border border-slate-300 hover:bg-[#F7F9F2] rounded-xl transition"
+                      className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-[13px] sm:text-sm font-semibold text-white bg-[#5E217A] hover:bg-[#491860] border border-[#5E217A] rounded-xl shadow-xs transition"
                     >
                       <span>Data Klien</span>
                     </button>
@@ -780,26 +845,113 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
                       </p>
                     ) : (
                       <>
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-medium text-slate-600 px-1">
+                          <span className="inline-flex items-center gap-1">
+                            <span className="w-3.5 h-3.5 rounded-full bg-white border-2 border-slate-300 inline-block" />
+                            Masih lama
+                          </span>
+                          <span className="inline-flex items-center gap-1">
+                            <span className="w-3.5 h-3.5 rounded-full bg-amber-400 border-2 border-amber-500 inline-block" />
+                            2–3 hari
+                          </span>
+                          <span className="inline-flex items-center gap-1">
+                            <span className="w-3.5 h-3.5 rounded-full bg-orange-500 border-2 border-orange-600 inline-block" />
+                            0–1 hari
+                          </span>
+                          <span className="inline-flex items-center gap-1">
+                            <span className="w-3.5 h-3.5 rounded-full bg-rose-500 border-2 border-rose-600 inline-block" />
+                            Terlambat
+                          </span>
+                          <span className="inline-flex items-center gap-1">
+                            <span className="w-3.5 h-3.5 rounded-full bg-emerald-500 border-2 border-emerald-600 text-white inline-flex items-center justify-center">
+                              <Check className="w-2 h-2" strokeWidth={3.5} />
+                            </span>
+                            Tepat waktu
+                          </span>
+                          <span className="inline-flex items-center gap-1">
+                            <span className="w-3.5 h-3.5 rounded-full bg-rose-600 border-2 border-rose-700 text-white inline-flex items-center justify-center">
+                              <Check className="w-2 h-2" strokeWidth={3.5} />
+                            </span>
+                            Selesai telat
+                          </span>
+                        </div>
+
                         <ul className="divide-y divide-slate-200/80 bg-white rounded-xl border border-slate-200 overflow-hidden">
                           {tahapanInfo.visibleSteps.map((step) => {
-                            const stepLockId = `${cardKey}:${step.def.key}`;
-                            const isSavingThis = savingStepKey === stepLockId;
                             const isAutoAssist =
                               step.def.key === 'assist' && Boolean(step.actualDateIso);
                             const doneLate = !isAutoAssist && isStepDoneLate(step);
-                            const isEditingDate = editingDateKey === stepLockId;
                             const daysDiff = step.daysDiff;
-                            const showSoonLabel =
+                            const isCukup1x = step.status === 'cukup_1x';
+                            const isOverdue =
                               !step.checked &&
-                              step.status !== 'cukup_1x' &&
-                              daysDiff !== null &&
-                              daysDiff >= 0 &&
-                              daysDiff <= 3;
-                            const showLateLabel =
-                              !step.checked &&
-                              step.status !== 'cukup_1x' &&
+                              !isCukup1x &&
                               daysDiff !== null &&
                               daysDiff < 0;
+                            const isCritical =
+                              !step.checked &&
+                              !isCukup1x &&
+                              daysDiff !== null &&
+                              daysDiff >= 0 &&
+                              daysDiff <= 1;
+                            const isSoon =
+                              !step.checked &&
+                              !isCukup1x &&
+                              daysDiff !== null &&
+                              daysDiff >= 2 &&
+                              daysDiff <= 3;
+
+                            const circleClass = step.checked
+                              ? doneLate
+                                ? 'bg-rose-600 border-rose-700 text-white'
+                                : 'bg-emerald-500 border-emerald-600 text-white'
+                              : isCukup1x
+                                ? 'bg-[#5E217A]/15 border-[#5E217A]/50 text-[#5E217A]'
+                                : isOverdue
+                                  ? step.def.wajib
+                                    ? 'bg-rose-500 border-rose-600'
+                                    : 'bg-slate-400 border-slate-500'
+                                  : isCritical
+                                    ? 'bg-orange-500 border-orange-600'
+                                    : isSoon
+                                      ? 'bg-amber-400 border-amber-500'
+                                      : 'bg-white border-slate-300';
+
+                            const dateColorClass = step.checked
+                              ? doneLate
+                                ? 'font-bold text-rose-700'
+                                : 'font-bold text-emerald-700'
+                              : isCukup1x
+                                ? 'font-semibold text-[#5E217A]'
+                                : isOverdue
+                                  ? step.def.wajib
+                                    ? 'font-bold text-rose-600'
+                                    : 'font-semibold text-slate-500'
+                                  : isCritical
+                                    ? 'font-bold text-orange-700'
+                                    : isSoon
+                                      ? 'font-bold text-amber-700'
+                                      : 'text-slate-600';
+
+                            const circleTitle = isAutoAssist
+                              ? `${step.def.label} — otomatis selesai sama dengan Tgl Kedatangan`
+                              : step.checked
+                                ? doneLate
+                                  ? `${step.def.label} — selesai terlambat (${step.actualDateDisplay || '-'})`
+                                  : `${step.def.label} — selesai tepat waktu (${step.actualDateDisplay || '-'})`
+                                : isCukup1x
+                                  ? `${step.def.label} — cukup 1x`
+                                  : isOverdue
+                                    ? step.def.wajib
+                                      ? `${step.def.label} — terlambat ${Math.abs(daysDiff ?? 0)} hari`
+                                      : `${step.def.label} — opsional lewat batas ${Math.abs(daysDiff ?? 0)} hari`
+                                    : isCritical
+                                      ? daysDiff === 0
+                                        ? `${step.def.label} — batas hari ini`
+                                        : `${step.def.label} — sisa 1 hari`
+                                      : isSoon
+                                        ? `${step.def.label} — sisa ${daysDiff} hari`
+                                        : `${step.def.label} — belum jatuh tempo`;
 
                             return (
                               <li
@@ -807,41 +959,16 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
                                 className="flex items-center justify-between gap-2.5 px-3 py-2.5"
                               >
                                 <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                                  <button
-                                    type="button"
-                                    disabled={!canCheckSteps || isSavingThis || isAutoAssist}
-                                    onClick={() => {
-                                      if (isAutoAssist) return;
-                                      void handleStepCircleClick({
-                                        client,
-                                        cardKey,
-                                        stepKey: step.def.key,
-                                        currentlyChecked: step.checked,
-                                      });
-                                    }}
-                                    aria-label={
-                                      isAutoAssist
-                                        ? `${step.def.label} otomatis tercentang`
-                                        : step.checked
-                                          ? `Batalkan ${step.def.label}`
-                                          : `Tandai selesai ${step.def.label}`
-                                    }
-                                    className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 transition border-2 ${
-                                      step.checked
-                                        ? doneLate
-                                          ? 'bg-rose-500 border-rose-600 text-white'
-                                          : 'bg-emerald-500 border-emerald-600 text-white'
-                                        : step.status === 'cukup_1x'
-                                          ? 'bg-[#5E217A]/15 border-[#5E217A]/50 text-[#5E217A]'
-                                          : 'bg-white border-slate-300 hover:border-[#6AAE1F]'
-                                    } ${isAutoAssist ? 'cursor-default' : 'disabled:opacity-60 disabled:cursor-not-allowed'}`}
+                                  <span
+                                    role="img"
+                                    aria-label={circleTitle}
+                                    title={circleTitle}
+                                    className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 border-2 select-none ${circleClass}`}
                                   >
-                                    {isSavingThis ? (
-                                      <Loader2 className="w-3 h-3 animate-spin" />
-                                    ) : step.checked || step.status === 'cukup_1x' ? (
+                                    {step.checked || isCukup1x ? (
                                       <Check className="w-3.5 h-3.5" strokeWidth={3} />
                                     ) : null}
-                                  </button>
+                                  </span>
 
                                   <div className="min-w-0 flex-1">
                                     <p className="text-xs sm:text-sm font-semibold text-slate-800 leading-snug">
@@ -852,89 +979,51 @@ export const ClientDirectory: React.FC<ClientDirectoryProps> = ({
                                         Otomatis sama dgn Tgl Kedatangan
                                       </p>
                                     )}
-                                    {!isAutoAssist && step.status === 'cukup_1x' && (
+                                    {!isAutoAssist && isCukup1x && (
                                       <p className="text-[11px] font-semibold text-[#5E217A]">
                                         Cukup 1x
                                       </p>
                                     )}
-                                    {!isAutoAssist && !step.checked && showLateLabel && (
-                                      <p className="text-[11px] font-bold text-rose-600">
-                                        {step.def.wajib ? 'Terlambat' : 'Opsional lewat batas'}
+                                    {!isAutoAssist && isOverdue && (
+                                      <p className={`text-[11px] font-bold ${step.def.wajib ? 'text-rose-600' : 'text-slate-500'}`}>
+                                        {step.def.wajib
+                                          ? `Terlambat ${Math.abs(daysDiff ?? 0)} hari`
+                                          : `Opsional lewat ${Math.abs(daysDiff ?? 0)} hari`}
                                       </p>
                                     )}
-                                    {!isAutoAssist && !step.checked && showSoonLabel && (
-                                      <p className="text-[11px] font-bold text-amber-700">
+                                    {!isAutoAssist && isCritical && (
+                                      <p className="text-[11px] font-bold text-orange-700">
                                         {daysDiff === 0
                                           ? 'Batas hari ini'
-                                          : `Sisa ${daysDiff} hari`}
+                                          : 'Sisa 1 hari (mendesak)'}
+                                      </p>
+                                    )}
+                                    {!isAutoAssist && isSoon && (
+                                      <p className="text-[11px] font-bold text-amber-700">
+                                        Sisa {daysDiff} hari
                                       </p>
                                     )}
                                   </div>
                                 </div>
 
                                 <div className="shrink-0 text-right">
-                                  {step.checked ? (
-                                    !isAutoAssist && isEditingDate && canCheckSteps ? (
-                                      <input
-                                        type="date"
-                                        autoFocus
-                                        defaultValue={step.actualDateIso || todayIso}
-                                        onBlur={(e) => {
-                                          const val = e.target.value;
-                                          if (val && val !== step.actualDateIso) {
-                                            void handleStepDateChange({
-                                              client,
-                                              cardKey,
-                                              stepKey: step.def.key,
-                                              newDate: val,
-                                            });
-                                          } else {
-                                            setEditingDateKey(null);
-                                          }
-                                        }}
-                                        onChange={(e) => {
-                                          const val = e.target.value;
-                                          if (val) {
-                                            void handleStepDateChange({
-                                              client,
-                                              cardKey,
-                                              stepKey: step.def.key,
-                                              newDate: val,
-                                            });
-                                          }
-                                        }}
-                                        className="px-2 py-1 text-xs font-mono border border-[#5E217A] rounded-lg bg-white"
-                                      />
-                                    ) : isAutoAssist ? (
-                                      <span className="text-xs font-mono font-bold tabular-nums px-2 py-1 text-emerald-700">
-                                        {step.actualDateDisplay || '-'}
-                                      </span>
-                                    ) : (
-                                      <button
-                                        type="button"
-                                        disabled={!canCheckSteps}
-                                        onClick={() => setEditingDateKey(stepLockId)}
-                                        title="Tekan untuk mengganti tanggal pelaksanaan"
-                                        className={`text-xs font-mono font-bold tabular-nums px-2 py-1 rounded-lg transition ${
-                                          doneLate
-                                            ? 'text-rose-700 hover:bg-rose-50'
-                                            : 'text-emerald-700 hover:bg-emerald-50'
-                                        } disabled:cursor-default`}
-                                      >
-                                        {step.actualDateDisplay || '-'}
-                                      </button>
-                                    )
-                                  ) : (
-                                    <span className="text-xs font-mono text-slate-600 tabular-nums px-2 py-1">
-                                      {step.deadlineDisplay || '-'}
-                                    </span>
-                                  )}
+                                  <span
+                                    className={`text-xs font-mono tabular-nums px-2 py-1 ${dateColorClass}`}
+                                  >
+                                    {step.checked
+                                      ? step.actualDateDisplay || '-'
+                                      : step.deadlineDisplay || '-'}
+                                  </span>
                                 </div>
                               </li>
                             );
                           })}
                         </ul>
 
+                        <p className="text-[11px] font-medium text-slate-500 px-1">
+                          Status dan warna lingkaran hanya dapat diubah melalui tombol{' '}
+                          <span className="font-bold text-[#5E217A]">Lakukan Tindakan</span>.
+                        </p>
                       </>
                     )}
 

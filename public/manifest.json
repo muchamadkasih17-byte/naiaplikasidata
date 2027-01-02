@@ -1,36 +1,30 @@
 {
   "id": "/",
-  "name": "NAI - Yayasan Rehabilitasi Nawasena Arsa Indonesia",
-  "short_name": "NAI Rehab",
+  "name": "DATA KLIEN",
+  "short_name": "DATA KLIEN",
   "description": "Sistem Informasi Manajemen & Rekam Medis Klien - Yayasan Rehabilitasi Nawasena Arsa Indonesia.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait-primary",
   "background_color": "#FFFFFF",
-  "theme_color": "#8CC63F",
+  "theme_color": "#589119",
   "lang": "id",
   "dir": "ltr",
   "prefer_related_applications": false,
   "categories": ["medical", "health", "productivity"],
   "icons": [
     {
-      "src": "/pwa-192x192.png",
+      "src": "/pwa-192x192.png?v=3",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/pwa-512x512.png",
+      "src": "/pwa-512x512.png?v=3",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
-    },
-    {
-      "src": "/pwa-maskable-512x512.png",
-      "sizes": "512x512",
-      "type": "image/png",
-      "purpose": "maskable"
     }
   ]
 }
